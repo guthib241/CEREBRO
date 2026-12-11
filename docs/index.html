@@ -1,0 +1,1232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CEREBRO: a complete offline copy of a website you log into</title>
+<meta name="description" content="CEREBRO signs in to a website you use, maps every page, lists every file, downloads within your allowance and checks that nothing was missed.">
+<meta property="og:title" content="CEREBRO">
+<meta property="og:description" content="A complete offline copy of a website you log into.">
+<meta property="og:image" content="https://raw.githubusercontent.com/guthib241/CEREBRO/main/assets/cerebro-social.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#000000">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23000'/%3E%3Cg fill='%23E9ECEF'%3E%3Crect x='7' y='7' width='18' height='3'/%3E%3Crect x='7' y='12' width='18' height='3'/%3E%3Crect x='7' y='17' width='18' height='3'/%3E%3Crect x='7' y='22' width='18' height='3'/%3E%3C/g%3E%3Cg fill='%23000'%3E%3Crect x='14' y='12' width='11' height='8'/%3E%3C/g%3E%3C/svg%3E">
+<style>
+@font-face{font-family:Archivo;src:url(assets/fonts/archivo.woff2) format('woff2');font-weight:100 900;font-stretch:62% 125%;font-display:swap}
+@font-face{font-family:'Cascadia Mono';src:url(assets/fonts/cascadia-mono.woff2) format('woff2');font-weight:400;font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:'Cascadia Mono';src:url(assets/fonts/cascadia-mono-blocks.woff2) format('woff2');font-weight:400;font-display:swap;unicode-range:U+2500-259F}
+
+:root{
+  --scan:#000;          /* the scanner field */
+  --film:#E9ECEF;       /* lightbox white */
+  --slice:#8C939C;      /* secondary text */
+  --grid:#1B1F25;       /* hairlines */
+  --line:#2A2F37;       /* borders */
+  --t1:#FF3B5C; --t2:#F048D2; --t3:#7466FF; --t4:#2E9BFF; --t5:#29E0A4;
+  --mono:'Cascadia Mono',ui-monospace,Consolas,monospace;
+  --wide:125%;
+}
+*{box-sizing:border-box}
+html{background:var(--scan);color:var(--film);scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+body{margin:0;font:400 17px/1.6 Archivo,system-ui,sans-serif;font-stretch:100%;-webkit-font-smoothing:antialiased}
+a{color:inherit}
+:focus-visible{outline:2px solid var(--film);outline-offset:3px;border-radius:4px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.wrap{max-width:1180px;margin:0 auto;padding:0 28px}
+code,kbd,pre{font-family:var(--mono)}
+
+/* ---------- nav ---------- */
+.nav{position:sticky;top:0;z-index:20;background:rgba(0,0,0,.86);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-bottom:1px solid var(--grid)}
+.nav .wrap{display:flex;align-items:center;justify-content:space-between;height:56px;max-width:1440px}
+.brand{font-weight:800;font-stretch:var(--wide);letter-spacing:.02em;text-decoration:none;font-size:15px}
+.nav ul{display:flex;gap:26px;list-style:none;margin:0;padding:0;font-size:15px}
+.nav a{text-decoration:none;color:var(--slice)}
+.nav a:hover{color:var(--film)}
+@media (max-width:700px){.nav ul li:not(:last-child){display:none}}
+
+/* ---------- hero: the live map ---------- */
+.replay{position:relative}
+.stage{position:relative;max-width:1440px;margin:0 auto;container-type:inline-size}
+#map{display:block;width:100%;aspect-ratio:1280/540;cursor:crosshair;touch-action:pan-y}
+#map.over-file{cursor:pointer}
+.hero-copy{position:absolute;left:5.625%;top:57%;width:46%;pointer-events:none}
+.hero-copy > *{pointer-events:auto}
+.lede{margin:0;font-size:max(17px,2.05cqw);line-height:1.2;font-weight:400;letter-spacing:-.005em}
+.sub{margin:.8cqw 0 0;font-size:max(14px,1.25cqw);line-height:1.5;color:var(--slice);max-width:34em}
+.cta{display:flex;gap:12px;flex-wrap:wrap;margin-top:1.9cqw}
+.btn{white-space:nowrap;display:inline-flex;align-items:center;gap:8px;height:42px;padding:0 18px;border-radius:999px;border:1px solid var(--line);background:transparent;color:var(--film);font:600 15px Archivo,sans-serif;text-decoration:none;cursor:pointer}
+.btn:hover{border-color:var(--film)}
+.btn.primary{background:var(--film);color:#000;border-color:var(--film)}
+.btn.primary:hover{background:#fff}
+.hint{margin:1.4cqw 0 0;font-size:13px;color:var(--slice)}
+@media (max-width:760px){
+  .hero-copy{position:static;width:auto;padding:18px 22px 6px}
+  .lede{font-size:24px}.sub{font-size:15px;margin-top:8px}.cta{margin-top:16px}.hint{margin-top:12px}
+}
+.tip{position:absolute;z-index:5;min-width:200px;max-width:300px;padding:10px 12px;border-radius:8px;background:rgba(10,12,15,.94);border:1px solid var(--line);font-size:13.5px;line-height:1.45;pointer-events:none;transform:translate(14px,14px)}
+.tip b{display:block;font-weight:600;font-size:14.5px}
+.tip code{display:block;color:var(--slice);font-size:12px;margin-top:2px;word-break:break-all}
+.tip .st{margin-top:6px;display:flex;align-items:center;gap:7px}
+.tip .dot{width:8px;height:8px;border-radius:2px;flex:none}
+
+/* ---------- transport (sticks while the console is in view) ---------- */
+.transport{position:sticky;top:56px;z-index:15;background:rgba(0,0,0,.9);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-top:1px solid var(--grid);border-bottom:1px solid var(--grid)}
+.transport .wrap{max-width:1440px;display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:18px;padding-top:12px;padding-bottom:12px}
+#play{width:40px;height:40px;border-radius:50%;border:1px solid var(--line);background:transparent;color:var(--film);cursor:pointer;display:grid;place-items:center}
+#play:hover{border-color:var(--film)}
+#play svg{width:14px;height:14px}
+.track{position:relative}
+.marks{display:flex;position:relative;height:22px;margin-bottom:4px}
+.marks button{position:absolute;transform:translateX(0);background:none;border:0;padding:0 2px;color:var(--slice);font:500 13px Archivo,sans-serif;cursor:pointer;white-space:nowrap}
+.marks button.on{color:var(--film)}
+.marks button:hover{color:var(--film)}
+#scrub{width:100%;margin:0;appearance:none;-webkit-appearance:none;background:transparent;height:18px;cursor:pointer}
+#scrub::-webkit-slider-runnable-track{height:3px;background:linear-gradient(90deg,var(--film) var(--p,0%),var(--line) var(--p,0%));border-radius:3px}
+#scrub::-moz-range-track{height:3px;background:var(--line);border-radius:3px}
+#scrub::-moz-range-progress{height:3px;background:var(--film);border-radius:3px}
+#scrub::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:14px;border-radius:50%;background:var(--film);margin-top:-5.5px;border:0}
+#scrub::-moz-range-thumb{width:14px;height:14px;border-radius:50%;background:var(--film);border:0}
+.readout{display:flex;flex-direction:column;align-items:flex-end;min-width:116px}
+#clock{font:400 22px var(--mono);letter-spacing:.02em}
+#phase{font-size:13px;color:var(--slice)}
+@media (max-width:640px){.transport .wrap{gap:12px}.readout{min-width:0}#clock{font-size:17px}.marks{display:flex;justify-content:space-between}.marks button{position:static;font-size:12.5px}.screen{font-size:11.5px;line-height:17px;height:360px;padding:10px 12px}}
+
+/* ---------- console ---------- */
+.console-sec{padding:44px 0 110px}
+.console-sec .wrap{max-width:1180px}
+.cap{display:flex;justify-content:space-between;align-items:baseline;gap:20px;flex-wrap:wrap;margin:0 0 16px}
+.cap p{margin:0;color:var(--slice);font-size:15px;max-width:60ch}
+.term{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#000}
+.tbar{display:flex;align-items:center;height:40px;border-bottom:1px solid var(--grid);padding:0 8px;gap:10px;font-size:13px}
+.ttab{display:flex;align-items:center;gap:9px;height:30px;padding:0 12px;border-radius:7px;background:#111418;min-width:170px}
+.ttab svg{width:13px;height:13px}
+.tctl{margin-left:auto;display:flex;gap:30px;padding-right:10px;color:var(--slice)}
+.screen{height:396px;overflow:auto;padding:12px 16px 8px;font:400 13px/19px var(--mono);color:#cfcfcf;white-space:pre-wrap;overflow-wrap:anywhere;scrollbar-width:thin;scrollbar-color:#333 transparent}
+.screen div{min-height:19px}
+.screen .ok{color:#fff}
+.screen .dim{color:var(--slice)}
+.screen .warn{color:#FFC24B}
+.screen .cmd{color:#fff}
+.screen .hide{display:none}
+.tstatus{height:34px;border-top:1px solid var(--grid);padding:0 16px;display:flex;align-items:center;font:400 13px var(--mono);white-space:pre;overflow:hidden;color:#fff}
+
+/* ---------- sections ---------- */
+section.s{border-top:1px solid var(--grid);padding:110px 0}
+.s h2{font-weight:800;font-stretch:var(--wide);font-size:clamp(30px,3.6vw,44px);line-height:1.08;letter-spacing:-.01em;margin:0 0 18px;max-width:24ch;text-wrap:balance}
+.s .intro{color:var(--slice);font-size:18px;max-width:62ch;margin:0 0 56px}
+.s h3{font-weight:700;font-stretch:112%;font-size:21px;line-height:1.25;margin:0 0 10px}
+
+/* steps: a real sequence, so it is numbered */
+.steps{display:grid;grid-template-columns:repeat(4,1fr);gap:0;border-top:1px solid var(--line)}
+.step{padding:26px 26px 30px 0;border-right:1px solid var(--grid);margin-right:26px}
+.step:last-child{border-right:0;margin-right:0}
+.step .n{font:400 14px var(--mono);color:var(--slice);display:flex;align-items:center;gap:10px;margin-bottom:18px}
+.step .n i{display:block;width:26px;height:3px;border-radius:2px}
+.step p{margin:0 0 14px;color:#C9CDD2;font-size:16px}
+.step ul{margin:0 0 20px;padding:0 0 0 18px;color:var(--slice);font-size:15px}
+.step li{margin:6px 0}
+.linkbtn{background:none;border:0;padding:0;color:var(--film);font:600 15px Archivo,sans-serif;cursor:pointer;text-decoration:underline;text-underline-offset:4px;text-decoration-color:var(--line)}
+.linkbtn:hover{text-decoration-color:var(--film)}
+@media (max-width:980px){.steps{grid-template-columns:1fr 1fr}.step:nth-child(2){border-right:0;margin-right:0}.step{border-bottom:1px solid var(--grid)}}
+@media (max-width:620px){.steps{grid-template-columns:1fr}.step{border-right:0;margin-right:0}}
+
+/* explorer */
+.explorer{display:grid;grid-template-columns:minmax(260px,380px) 1fr;border:1px solid var(--line);border-radius:12px;overflow:hidden;min-height:520px}
+.tree{border-right:1px solid var(--grid);padding:14px 8px;font:400 13.5px/1.2 var(--mono);overflow:auto;max-height:640px}
+.tree button{display:flex;align-items:center;gap:8px;width:100%;text-align:left;background:none;border:0;border-radius:6px;color:#CFD3D8;padding:7px 10px;font:inherit;cursor:pointer}
+.tree button:hover{background:#0E1115}
+.tree button[aria-selected=true]{background:#151920;color:#fff}
+.tree .ind1{padding-left:28px}.tree .ind2{padding-left:46px}
+.tree svg{width:14px;height:14px;flex:none;color:var(--slice)}
+.detail{padding:32px 36px}
+.detail h3{font:400 18px var(--mono);margin:0 0 12px;word-break:break-word}
+.detail p{color:#C9CDD2;margin:0 0 20px;max-width:60ch}
+.detail .warnbox{border-left:3px solid #FFC24B;padding:2px 0 2px 14px;color:#F3D9A4}
+.preview{border:1px solid var(--grid);border-radius:10px;padding:16px 18px;font:400 13px/1.7 var(--mono);color:#cfcfcf;overflow:auto;background:#05070A}
+.preview table{border-collapse:collapse;width:100%;font:inherit}
+.preview th,.preview td{text-align:left;padding:4px 14px 4px 0;border-bottom:1px solid var(--grid);white-space:nowrap}
+.preview th{color:var(--slice);font-weight:400}
+@media (max-width:820px){.explorer{grid-template-columns:1fr}.tree{border-right:0;border-bottom:1px solid var(--grid);max-height:300px}}
+
+/* never pressed */
+.arena{position:relative;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#fff;color:#1d2330}
+.fake-bar{display:flex;align-items:center;gap:10px;height:48px;padding:0 16px;border-bottom:1px solid #e6e8ec;font:600 14px Archivo,sans-serif;color:#1d2330;background:#f7f8fa}
+.fake-bar span{width:10px;height:10px;border-radius:50%;background:#d9dce1}
+.fake-bar em{font-style:normal;margin-left:8px;color:#69707c;font-weight:500}
+.field{position:relative;height:360px}
+.fb{position:absolute;left:0;top:0;height:42px;padding:0 18px;border-radius:8px;border:1px solid transparent;font:600 15px Archivo,sans-serif;cursor:pointer;white-space:nowrap;will-change:transform}
+.fb.k1{background:#E5484D;color:#fff}.fb.k2{background:#1d2330;color:#fff}.fb.k3{background:#fff;color:#1d2330;border-color:#cfd3da}
+.fb.k4{background:#3E63DD;color:#fff}.fb.k5{background:#F2F3F5;color:#1d2330}.fb.ok{background:#12A594;color:#fff}
+.fb.shake{animation:shake .42s}
+@keyframes shake{20%{translate:-7px 0}40%{translate:6px 0}60%{translate:-4px 0}80%{translate:2px 0}}
+.verdict{min-height:64px;margin-top:22px;font-size:18px;max-width:64ch}
+.verdict b{font-weight:700}
+
+/* allowance planner */
+.planner{display:grid;grid-template-columns:minmax(280px,380px) 1fr;gap:48px}
+.ctrl{display:grid;gap:22px}
+.ctrl label{display:grid;gap:8px;font-size:15px}
+.ctrl .row{display:flex;justify-content:space-between;gap:12px}
+.ctrl output{font:400 15px var(--mono)}
+.ctrl input[type=range]{width:100%;accent-color:var(--film)}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:999px;padding:3px}
+.seg button{border:0;background:none;color:var(--slice);font:500 14px Archivo,sans-serif;padding:6px 14px;border-radius:999px;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--film);color:#000}
+.result{display:grid;gap:6px;margin-bottom:26px}
+.big{font-weight:800;font-stretch:var(--wide);font-size:clamp(28px,3vw,38px);line-height:1.1}
+.result p{margin:0;color:var(--slice)}
+.days{display:grid;gap:14px}
+.day{display:grid;grid-template-columns:96px 1fr;gap:14px;align-items:start}
+.day .lab{font:400 13px/18px var(--mono);color:var(--slice);padding-top:2px}
+.cells{display:flex;flex-wrap:wrap;gap:4px}
+.cells i{width:12px;height:12px;border-radius:2px;background:var(--film)}
+.cells i.p{background:transparent;border:1.5px solid var(--t4)}
+.cells i.k{background:var(--t2)}
+.legend{display:flex;gap:20px;flex-wrap:wrap;margin-top:22px;font-size:14px;color:var(--slice)}
+.legend span{display:inline-flex;align-items:center;gap:8px}
+.legend i{width:12px;height:12px;border-radius:2px;display:inline-block}
+@media (max-width:860px){.planner{grid-template-columns:1fr}}
+
+/* command builder */
+.builder{display:grid;grid-template-columns:1fr 1fr;gap:48px}.builder>*,.form,.form label,.pair>*{min-width:0}
+.form{display:grid;gap:16px}
+.form label{display:grid;gap:6px;font-size:14.5px;color:#C9CDD2}
+.form input[type=text],.form input[type=number],.form select{width:100%;min-width:0;height:42px;border-radius:8px;border:1px solid var(--line);background:#06080B;color:var(--film);padding:0 12px;font:400 14px var(--mono)}
+.form input:focus,.form select:focus{outline:2px solid var(--film);outline-offset:1px}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.checks{display:grid;gap:10px;margin-top:4px}
+.checks label{display:flex;align-items:center;gap:10px;color:#C9CDD2;font-size:15px}
+.checks input{width:18px;height:18px;accent-color:var(--film)}
+.checks code{color:var(--slice);font-size:12.5px}
+.out{position:sticky;top:150px;align-self:start}
+.out pre{margin:0;border:1px solid var(--line);border-radius:12px;background:#05070A;padding:20px 20px 64px;font:400 14px/1.7 var(--mono);white-space:pre-wrap;word-break:break-all;color:#fff;min-height:160px}
+.codebox{position:relative}.out .copy{position:absolute;right:14px;bottom:14px}
+.out p{color:var(--slice);font-size:14px;margin:14px 0 0}
+@media (max-width:900px){.builder{grid-template-columns:1fr}.out{position:relative;top:0}}
+
+/* run it */
+.run{display:grid;grid-template-columns:1.2fr 1fr;gap:56px}
+.run ol{margin:0;padding:0;list-style:none;counter-reset:r;display:grid;gap:22px}
+.run li{counter-increment:r;display:grid;grid-template-columns:34px 1fr;gap:12px}
+.run li::before{content:counter(r);font:400 15px/1.6 var(--mono);color:var(--slice)}
+.run li p{margin:0;color:#C9CDD2}
+.run code{background:#0E1115;border:1px solid var(--grid);border-radius:5px;padding:1px 6px;font-size:14px}
+.oscards{display:grid;gap:12px}
+.os{border:1px solid var(--line);border-radius:12px;padding:20px 22px}
+.os b{display:block;margin-bottom:6px}
+.os p{margin:0;color:var(--slice);font-size:15px}
+@media (max-width:860px){.run{grid-template-columns:1fr}}
+
+footer{border-top:1px solid var(--grid);padding:56px 0 80px;color:var(--slice);font-size:15px}
+footer .wrap{display:flex;justify-content:space-between;gap:24px;flex-wrap:wrap}
+footer p{margin:0;max-width:64ch}
+</style>
+</head>
+<body>
+<nav class="nav" aria-label="Main">
+  <div class="wrap">
+    <a class="brand" href="#top">CEREBRO</a>
+    <ul>
+      <li><a href="#how">How it works</a></li>
+      <li><a href="#output">What you get</a></li>
+      <li><a href="#allowance">Allowances</a></li>
+      <li><a href="#build">Command</a></li>
+      <li><a href="#run">Run it</a></li>
+      <li><a href="https://github.com/guthib241/CEREBRO">GitHub</a></li>
+    </ul>
+  </div>
+</nav>
+
+<div class="replay" id="top">
+  <header class="stage" id="stage">
+    <h1 class="sr">CEREBRO</h1>
+    <canvas id="map" role="img" aria-label="A website's map drawn as brain tracts: five sections fan out from the CEREBRO wordmark into 27 pages and 33 files. The replay below plays a full run: map, list, download, check."></canvas>
+    <div class="hero-copy">
+      <p class="lede">A complete offline copy of a website you log into.</p>
+      <p class="sub">It maps every page, lists every file, downloads within your allowance, then checks that nothing was missed.</p>
+      <div class="cta">
+        <a class="btn primary" href="#run">Run it</a>
+        <a class="btn" href="https://github.com/guthib241/CEREBRO">View on GitHub</a>
+      </div>
+      <p class="hint" id="hint">Move over the map: the tracts make way. Click to send a pulse. Hover a file to see when it was saved.</p>
+    </div>
+    <div class="tip" id="tip" hidden></div>
+  </header>
+
+  <div class="transport" role="group" aria-label="Replay controls">
+    <div class="wrap">
+      <button id="play" aria-label="Pause replay"><svg viewBox="0 0 14 14" aria-hidden="true"><rect x="2" y="1" width="3.5" height="12" fill="currentColor"/><rect x="8.5" y="1" width="3.5" height="12" fill="currentColor"/></svg></button>
+      <div class="track">
+        <div class="marks" id="marks"></div>
+        <input type="range" id="scrub" min="0" max="29.5" step="0.01" value="0" aria-label="Replay position">
+      </div>
+      <div class="readout" aria-live="off"><span id="clock">17:41</span><span id="phase">Signing in</span></div>
+    </div>
+  </div>
+
+  <section class="console-sec" aria-label="The console during this run">
+    <div class="wrap">
+      <div class="cap">
+        <p>The console during this run, word for word. It starts after school, maps 33 pages, uses up a 20-a-day allowance, waits for midnight and finishes by itself.</p>
+      </div>
+      <div class="term">
+        <div class="tbar"><div class="ttab"><svg viewBox="0 0 13 13" aria-hidden="true"><rect x=".6" y=".6" width="11.8" height="11.8" rx="1.5" fill="none" stroke="#8C939C"/><path d="M3 4.5l2.2 2-2.2 2" fill="none" stroke="#8C939C"/></svg>Site Grabber</div><div class="tctl" aria-hidden="true"><span>&#8212;</span><span>&#9633;</span><span>&#10005;</span></div></div>
+        <div class="screen" id="screen" tabindex="0" aria-label="Console output"></div>
+        <div class="tstatus" id="tstatus" aria-hidden="true"></div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<section class="s" id="how">
+  <div class="wrap">
+    <h2>Four steps, always in this order</h2>
+    <p class="intro">Stop it whenever you like. Run it again and it continues in the same step, without mapping a page twice or downloading a file twice.</p>
+    <div class="steps">
+      <article class="step">
+        <div class="n"><i style="background:var(--t1)"></i>1</div>
+        <h3>Map</h3>
+        <p>Visits every page once and finds everything. Downloads nothing yet.</p>
+        <ul>
+          <li>Reads each page three ways: the source, the page as shown, and the data it loads in the background.</li>
+          <li>Opens every tab, section button, "Show more", "Load more", "Read more" and &#8964; button.</li>
+          <li>Presses Download and Print buttons to see which file each gives, and stops the request before it reaches the site.</li>
+          <li>Plays the site's own videos for a moment to see their files, and reads the sitemap.</li>
+        </ul>
+        <button class="linkbtn" data-seek="map">Watch the map</button>
+      </article>
+      <article class="step">
+        <div class="n"><i style="background:var(--t2)"></i>2</div>
+        <h3>List</h3>
+        <p>One list of everything found, with counts.</p>
+        <ul>
+          <li><code>LIST.csv</code> has every file, one row each. Delete a row to leave it out.</li>
+          <li><code>LIST summary.html</code> counts everything by type, page by page.</li>
+          <li>With <code>--review</code> it stops here, so you can check first.</li>
+        </ul>
+        <button class="linkbtn" data-seek="list">Watch the list</button>
+      </article>
+      <article class="step">
+        <div class="n"><i style="background:var(--t4)"></i>3</div>
+        <h3>Download</h3>
+        <p>One file at a time, packs first, within your allowance.</p>
+        <ul>
+          <li>Three seconds between files, by default.</li>
+          <li>A file that is already inside a pack is taken from the pack, with no extra download.</li>
+          <li>Expired links get a fresh link. Files from buttons get the button pressed again.</li>
+        </ul>
+        <button class="linkbtn" data-seek="download">Watch the downloads</button>
+      </article>
+      <article class="step">
+        <div class="n"><i style="background:var(--t5)"></i>4</div>
+        <h3>Check</h3>
+        <p>Proof that nothing was missed.</p>
+        <ul>
+          <li>Tries again every page and file that failed.</li>
+          <li>Checks every saved file is on disk and not empty, and every page has its offline copy.</li>
+          <li><code>COMPLETENESS_CHECK.md</code> says COMPLETE, or lists exactly what's left.</li>
+        </ul>
+        <button class="linkbtn" data-seek="check">Watch the check</button>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section class="s" id="output">
+  <div class="wrap">
+    <h2>What you get</h2>
+    <p class="intro">Everything goes into one folder, inside your Google Drive if you like, so the copy is on every device you use. Pick an item to see what it's for.</p>
+    <div class="explorer">
+      <div class="tree" id="tree" role="listbox" aria-label="SiteBackup folder"></div>
+      <div class="detail" id="detail" aria-live="polite"></div>
+    </div>
+  </div>
+</section>
+
+<section class="s" id="safe">
+  <div class="wrap">
+    <h2>Buttons it never presses</h2>
+    <p class="intro">CEREBRO presses a lot of buttons while it maps a site, but never one that changes your account. Try pressing these yourself.</p>
+    <div class="arena">
+      <div class="fake-bar" aria-hidden="true"><span></span><span></span><span></span><em>yoursite.com/units/art/lesson-3</em></div>
+      <div class="field" id="field"></div>
+    </div>
+    <p class="verdict" id="verdict" aria-live="polite">Your mouse is faster than you think. Keyboard works too: Tab to a button and press Enter.</p>
+  </div>
+</section>
+
+<section class="s" id="allowance">
+  <div class="wrap">
+    <h2>Download allowances, planned</h2>
+    <p class="intro">Many platforms allow only so many downloads a day. CEREBRO counts every file it downloads and stops at your limit; the rest waits for the next run. Packs come first, because one pack can hold many files.</p>
+    <div class="planner">
+      <div class="ctrl">
+        <label><span class="row"><span>Files on the list</span><output id="o-files">33</output></span><input type="range" id="files" min="5" max="400" value="33"></label>
+        <label><span class="row"><span>ZIP packs among them</span><output id="o-packs">3</output></span><input type="range" id="packs" min="0" max="30" value="3"></label>
+        <label><span class="row"><span>Files inside those packs</span><output id="o-inside">9</output></span><input type="range" id="inside" min="0" max="200" value="9"></label>
+        <label><span class="row"><span>Your allowance</span><output id="o-allow">20</output></span><input type="range" id="allow" min="1" max="100" value="20"></label>
+        <div><div style="font-size:15px;margin-bottom:8px">It resets every</div>
+          <div class="seg" id="period" role="group" aria-label="Allowance period">
+            <button aria-pressed="true" data-p="day">day</button><button aria-pressed="false" data-p="week">week</button><button aria-pressed="false" data-p="month">month</button>
+          </div>
+        </div>
+      </div>
+      <div>
+        <div class="result" aria-live="polite">
+          <div class="big" id="r-big">2 days</div>
+          <p id="r-text">24 downloads at 20 a day. 9 files come out of packs without a download.</p>
+        </div>
+        <div class="days" id="days"></div>
+        <div class="legend">
+          <span><i style="background:var(--t2)"></i>a pack</span>
+          <span><i style="background:var(--film)"></i>a download</span>
+          <span><i style="border:1.5px solid var(--t4)"></i>taken from a pack, no download</span>
+        </div>
+        <p style="color:var(--slice);font-size:15px;margin-top:26px;max-width:60ch">Mapping and listing use none of your allowance. Pages, text, screenshots and images don't count, and a presentation saved slide by slide counts as one. With <code>--keep-going</code> it waits for the reset by itself; leave the computer on.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="s" id="build">
+  <div class="wrap">
+    <h2>Build your command</h2>
+    <p class="intro">Double-clicking the starter asks all of this as plain questions. To run it from a terminal instead, set the options here and copy the line.</p>
+    <div class="builder">
+      <form class="form" id="form" onsubmit="return false">
+        <div class="seg" id="os" role="group" aria-label="Your computer" style="justify-self:start">
+          <button type="button" aria-pressed="true" data-os="win">Windows</button><button type="button" aria-pressed="false" data-os="mac">Mac or Linux</button>
+        </div>
+        <label>Website address, the page you see after logging in<input type="text" id="f-url" value="https://www.yoursite.com/dashboard" spellcheck="false"></label>
+        <label>Login page, if it's on a different address<input type="text" id="f-login" placeholder="same website" spellcheck="false"></label>
+        <label>Folder to save everything in<input type="text" id="f-out" spellcheck="false"></label>
+        <div class="pair">
+          <label>Download limit<input type="number" id="f-max" min="0" value="20"></label>
+          <label>It resets every<select id="f-period"><option>day</option><option>week</option><option>month</option><option>run</option></select></label>
+        </div>
+        <div class="pair">
+          <label>Only pages under<input type="text" id="f-only" placeholder="/units/" spellcheck="false"></label>
+          <label>Seconds between downloads<input type="number" id="f-delay" min="0" step="0.5" value="3"></label>
+        </div>
+        <div class="checks">
+          <label><input type="checkbox" id="c-auto" checked> Type my username and password for me <code>--auto-login</code></label>
+          <label><input type="checkbox" id="c-review"> Stop after the list so I can check it <code>--review</code></label>
+          <label><input type="checkbox" id="c-hide" checked> Hide the browser after I sign in <code>--hide-browser</code></label>
+          <label><input type="checkbox" id="c-keep" checked> Wait for the limit to reset and carry on <code>--keep-going</code></label>
+          <label><input type="checkbox" id="c-list"> Only map and list, download later <code>--list-only</code></label>
+          <label><input type="checkbox" id="c-noimg"> Leave out images <code>--no-images</code></label>
+          <label><input type="checkbox" id="c-novid"> Leave out videos <code>--no-videos</code></label>
+        </div>
+      </form>
+      <div class="out">
+        <div class="codebox"><pre id="cmd" aria-live="polite"></pre>
+        <button class="btn copy" id="copy" type="button">Copy</button></div>
+        <p id="cmd-note">Run it in the CEREBRO folder. The password is typed into the window, hidden, and never written to a file.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="s" id="run">
+  <div class="wrap">
+    <h2>Run it</h2>
+    <p class="intro">About ten minutes of setup, once. After that it's a double-click.</p>
+    <div class="run">
+      <ol>
+        <li><p>Install <b>Python 3.10 or newer</b> from <a href="https://www.python.org/downloads/">python.org</a>. On Windows, tick <b>Add python.exe to PATH</b> on the installer's first screen.</p></li>
+        <li><p>Install <b>ffmpeg</b> for videos that stream in pieces: <code>winget install ffmpeg</code> on Windows, <code>brew install ffmpeg</code> on a Mac.</p></li>
+        <li><p>Optional: install <b>Google Drive for desktop</b> and sign in, then save into your Drive folder.</p></li>
+        <li><div><p>Download CEREBRO, unzip it, and start it. The first start installs what it needs (Playwright, its Chromium browser and three small libraries). Then it asks its questions.</p>
+          <div class="cta" style="margin-top:18px"><a class="btn primary" href="https://github.com/guthib241/CEREBRO/archive/refs/heads/main.zip">Download ZIP</a><a class="btn" href="https://github.com/guthib241/CEREBRO">View on GitHub</a></div></div></li>
+      </ol>
+      <div class="oscards">
+        <div class="os"><b>Windows</b><p>Double-click <code>start_windows.bat</code> in the unzipped folder, not inside the ZIP.</p></div>
+        <div class="os"><b>Mac or Linux</b><p>Open Terminal in the folder and run <code>bash start_mac_linux.sh</code>.</p></div>
+        <div class="os"><b>Keep it private</b><p><code>_agent_state/login_session.json</code> holds your signed-in session. Delete <code>_agent_state</code> before you share the folder.</p></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <p>Only use CEREBRO on a site whose content you're allowed to keep. Teacher-resource platforms usually license their materials for your own school's use, so keep the copy for that.</p>
+    <a href="https://github.com/guthib241/CEREBRO">CEREBRO on GitHub</a>
+  </div>
+</footer>
+
+<script>
+'use strict';
+(() => {
+const $ = (s, r = document) => r.querySelector(s);
+const REDUCE = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const VW = 1280, VH = 540;
+const COLORS = ['#FF3B5C', '#F048D2', '#7466FF', '#2E9BFF', '#29E0A4'];
+const FILM = '#E9ECEF';
+const WM = { d: "M48.7 1.2000000000000002Q34.300000000000004 1.2000000000000002 24.700000000000003 -2.85Q15.100000000000001 -6.9 10.3 -14.8Q5.5 -22.700000000000003 5.5 -34.4Q5.5 -51.5 16.55 -60.75Q27.6 -70.0 48.800000000000004 -70.0Q60.6 -70.0 69.60000000000001 -66.45Q78.60000000000001 -62.900000000000006 83.65 -56.45Q88.7 -50.0 88.7 -41.2H68.9Q68.9 -45.5 66.35000000000001 -48.55Q63.800000000000004 -51.6 59.2 -53.25Q54.6 -54.900000000000006 48.5 -54.900000000000006Q41.300000000000004 -54.900000000000006 36.400000000000006 -52.45Q31.5 -50.0 28.950000000000003 -45.7Q26.400000000000002 -41.400000000000006 26.400000000000002 -35.7V-33.2Q26.400000000000002 -27.5 28.950000000000003 -23.15Q31.5 -18.8 36.35 -16.35Q41.2 -13.9 48.2 -13.9Q54.800000000000004 -13.9 59.55 -15.45Q64.3 -17.0 66.85 -20.0Q69.4 -23.0 69.4 -27.200000000000003H88.80000000000001Q88.80000000000001 -18.7 83.9 -12.3Q79.0 -5.9 70.05 -2.35Q61.1 1.2000000000000002 48.7 1.2000000000000002Z M101.7 0.0V-68.8H173.3V-53.7H122.10000000000001V-42.1H166.9V-27.5H122.10000000000001V-15.100000000000001H174.10000000000002V0.0Z M187.0 0.0V-68.8H244.2Q251.7 -68.8 256.6 -65.7Q261.5 -62.6 264.0 -57.55Q266.5 -52.5 266.5 -46.5Q266.5 -40.0 263.4 -34.65Q260.3 -29.3 254.10000000000002 -26.200000000000003L268.1 0.0H245.10000000000002L233.7 -22.900000000000002H207.3V0.0ZM207.3 -37.9H237.5Q241.2 -37.9 243.4 -40.1Q245.60000000000002 -42.300000000000004 245.60000000000002 -46.0Q245.60000000000002 -48.400000000000006 244.60000000000002 -50.150000000000006Q243.60000000000002 -51.900000000000006 241.8 -52.800000000000004Q240.0 -53.7 237.5 -53.7H207.3Z M279.2 0.0V-68.8H350.8V-53.7H299.59999999999997V-42.1H344.4V-27.5H299.59999999999997V-15.100000000000001H351.6V0.0Z M364.5 0.0V-68.8H421.0Q426.6 -68.8 431.1 -66.65Q435.6 -64.5 438.25 -60.7Q440.9 -56.900000000000006 440.9 -51.800000000000004Q440.9 -47.300000000000004 439.29999999999995 -44.10000000000001Q437.7 -40.900000000000006 434.95 -38.900000000000006Q432.2 -36.9 428.9 -35.9V-35.5Q432.8 -34.7 435.9 -32.650000000000006Q439.0 -30.6 440.8 -27.1Q442.6 -23.6 442.6 -18.6Q442.6 -12.700000000000001 439.75 -8.55Q436.9 -4.4 432.1 -2.2Q427.3 0.0 421.3 0.0ZM384.8 -14.5H414.5Q417.7 -14.5 419.7 -16.25Q421.7 -18.0 421.7 -21.6Q421.7 -23.5 420.85 -25.0Q420.0 -26.5 418.3 -27.35Q416.6 -28.200000000000003 414.2 -28.200000000000003H384.8ZM384.8 -41.6H412.8Q415.1 -41.6 416.70000000000005 -42.45Q418.3 -43.300000000000004 419.20000000000005 -44.800000000000004Q420.1 -46.300000000000004 420.1 -48.400000000000006Q420.1 -51.300000000000004 418.1 -53.050000000000004Q416.1 -54.800000000000004 413.1 -54.800000000000004H384.8Z M454.90000000000003 0.0V-68.8H512.1Q519.6 -68.8 524.5 -65.7Q529.4000000000001 -62.6 531.9000000000001 -57.55Q534.4000000000001 -52.5 534.4000000000001 -46.5Q534.4000000000001 -40.0 531.3000000000001 -34.65Q528.2 -29.3 522.0 -26.200000000000003L536.0 0.0H513.0L501.6 -22.900000000000002H475.20000000000005V0.0ZM475.20000000000005 -37.9H505.40000000000003Q509.1 -37.9 511.3 -40.1Q513.5 -42.300000000000004 513.5 -46.0Q513.5 -48.400000000000006 512.5 -50.150000000000006Q511.50000000000006 -51.900000000000006 509.70000000000005 -52.800000000000004Q507.90000000000003 -53.7 505.40000000000003 -53.7H475.20000000000005Z M589.2 1.2000000000000002Q575.4 1.2000000000000002 565.25 -3.0500000000000003Q555.1 -7.300000000000001 549.6 -15.250000000000002Q544.1 -23.200000000000003 544.1 -34.4Q544.1 -45.6 549.6 -53.55Q555.1 -61.5 565.25 -65.75Q575.4 -70.0 589.2 -70.0Q603.2 -70.0 613.3000000000001 -65.75Q623.4000000000001 -61.5 628.9000000000001 -53.55Q634.4000000000001 -45.6 634.4000000000001 -34.4Q634.4000000000001 -23.200000000000003 628.9000000000001 -15.250000000000002Q623.4000000000001 -7.300000000000001 613.3000000000001 -3.0500000000000003Q603.2 1.2000000000000002 589.2 1.2000000000000002ZM589.2 -13.9Q594.6 -13.9 599.05 -15.2Q603.5 -16.5 606.7 -19.0Q609.9 -21.5 611.65 -25.15Q613.4 -28.8 613.4 -33.300000000000004V-35.7Q613.4 -40.1 611.65 -43.7Q609.9 -47.300000000000004 606.7 -49.800000000000004Q603.5 -52.300000000000004 599.05 -53.60000000000001Q594.6 -54.900000000000006 589.2 -54.900000000000006Q583.8000000000001 -54.900000000000006 579.4000000000001 -53.60000000000001Q575.0 -52.300000000000004 571.75 -49.800000000000004Q568.5 -47.300000000000004 566.8 -43.7Q565.1 -40.1 565.1 -35.7V-33.300000000000004Q565.1 -28.8 566.8 -25.15Q568.5 -21.5 571.75 -19.0Q575.0 -16.5 579.4000000000001 -15.2Q583.8000000000001 -13.9 589.2 -13.9Z", b: [5.5, -70.0, 634.4, 1.2] };
+const WM_SIZE = 104, WM_X = 72, WM_BASE = 252, S = WM_SIZE / 100;
+const wmPath = new Path2D(WM.d);
+const wb = { x0: WM_X + WM.b[0] * S, y0: WM_BASE + WM.b[1] * S, x1: WM_X + WM.b[2] * S, y1: WM_BASE + WM.b[3] * S };
+const SITE_URL = 'https://www.yoursite.com';
+const OUT = 'G:\\My Drive\\SiteBackup';
+
+// ------------------------------------------------------------------ random
+function mulberry(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const rnd = mulberry(11);
+const U = (a, b) => a + (b - a) * rnd();
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+// ------------------------------------------------------------------ the example site
+const SITE = [
+  ['units', [
+    ['units/art/lesson-1', ['Lesson plan.docx', 'Types of lines - activity.pdf']],
+    ['units/art/lesson-2', ['Knowledge organiser.pdf']],
+    ['units/art/lesson-3', ['Unit 4 resources.zip', 'Bridget Riley - all slides.pdf']],
+    ['units/art/lesson-4', ['Colour wheel - worksheet.pdf']],
+    ['units/science/lesson-1', ['Lesson plan.docx', 'Plant parts - labels.pdf']],
+    ['units/science/lesson-2', ['Science resources.zip']],
+    ['units/science/lesson-3', ['Seed diary - template.docx']],
+    ['units/history/lesson-1', ['Timeline cards.pdf']]]],
+  ['subjects', [
+    ['subjects/art', ['Progression document.pdf']],
+    ['subjects/science', ['Curriculum plan.docx', 'Mapping guide.pdf']],
+    ['subjects/history', ['Knowledge organiser.pdf']],
+    ['subjects/geography', ['Fieldwork checklist.pdf']],
+    ['subjects/music', ['Long-term plan.xlsx']]]],
+  ['cpd', [
+    ['cpd/assessment-basics', ['Teacher guide.pdf']],
+    ['cpd/subject-leaders', ['Deep dive questions.docx']],
+    ['cpd/watch', []],
+    ['cpd/early-years', ['Observation template.docx']]]],
+  ['resources', [
+    ['resources/display', ['Display lettering.pdf', 'Word mat.pdf']],
+    ['resources/parents', ['Parent letter.docx', 'Home learning menu.pdf']],
+    ['resources/send', ['Adapted worksheets.zip']],
+    ['resources/printables', ['Certificates.pdf']],
+    ['resources/planning', ['Medium-term plan.docx']],
+    ['resources/vocabulary', ['Vocabulary cards.pdf']]]],
+  ['assessment', [
+    ['assessment/quizzes', ['End of unit quiz.pdf']],
+    ['assessment/tracking', ['Tracking sheet.xlsx', 'Pupil progress.xlsx']],
+    ['assessment/moderation', ['Moderation examples.pdf']],
+    ['assessment/reports', ['Report comments.docx']]]],
+];
+const PACKS = {
+  'units/art/lesson-3|Unit 4 resources.zip': ['units/art/lesson-1|Lesson plan.docx', 'units/art/lesson-1|Types of lines - activity.pdf', 'units/art/lesson-4|Colour wheel - worksheet.pdf'],
+  'units/science/lesson-2|Science resources.zip': ['units/science/lesson-1|Lesson plan.docx', 'units/science/lesson-1|Plant parts - labels.pdf', 'units/science/lesson-3|Seed diary - template.docx'],
+  'resources/send|Adapted worksheets.zip': ['resources/display|Word mat.pdf', 'resources/printables|Certificates.pdf', 'resources/vocabulary|Vocabulary cards.pdf'],
+};
+const CAT = n => n.endsWith('.zip') ? 'ZIP packs' : n.endsWith('.docx') ? 'Word' : n.endsWith('.xlsx') ? 'Excel' : 'PDF';
+
+// ------------------------------------------------------------------ wordmark geometry
+const probe = document.createElement('canvas'); probe.width = VW; probe.height = VH;
+const pctx = probe.getContext('2d');
+pctx.setTransform(S, 0, 0, S, WM_X, WM_BASE);
+const edgeCache = new Map();
+function rightEdge(y) {
+  const k = Math.round(y * 2) / 2;
+  if (edgeCache.has(k)) return edgeCache.get(k);
+  let e = wb.x1;
+  for (let x = wb.x1 + 2; x > wb.x1 - 90; x -= 0.5) if (pctx.isPointInPath(wmPath, x, k)) { e = x; break; }
+  edgeCache.set(k, e); return e;
+}
+const N_SLICES = 11, GAP = 1.9;
+const wTop = wb.y0 - 0.5, wBot = wb.y1 + 0.5;
+const sliceH = (wBot - wTop - GAP * (N_SLICES - 1)) / N_SLICES;
+const slices = Array.from({ length: N_SLICES }, (_, k) => wTop + k * (sliceH + GAP));
+const bandH = (wBot - wTop) / 5;
+const bands = Array.from({ length: 5 }, (_, i) => [wTop + i * bandH + 1.5, wTop + (i + 1) * bandH - 1.5]);
+const exitX = wb.x1 + 1;
+
+// ------------------------------------------------------------------ layout + fibers
+const AREA = { xs: exitX + 136, xp: exitX + 268, xf0: exitX + 360, xf1: exitX + 462, y0: 34, y1: 506 };
+const sections = [], pages = [], files = [], fibers = [];
+const fileByKey = new Map();
+(function layout() {
+  const weights = SITE.map(([, ps]) => ps.reduce((a, [, fs]) => a + Math.max(fs.length, 0.34), 0));
+  const gap = 16, unit = (AREA.y1 - AREA.y0 - gap * 4) / weights.reduce((a, b) => a + b, 0);
+  let cur = AREA.y0;
+  SITE.forEach(([name, ps], si) => {
+    const h = weights[si] * unit, sy = cur + h / 2;
+    sections.push({ name, i: si, y: sy, top: cur, h, color: COLORS[si], pages: ps.length, files: ps.reduce((a, [, f]) => a + f.length, 0) });
+    let pc = cur;
+    ps.forEach(([path, fs]) => {
+      const ph = Math.max(fs.length, 0.34) * unit, py = pc + ph / 2, px = AREA.xp + U(-18, 18);
+      const page = { path, section: si, x: px, y: py, files: [] };
+      pages.push(page);
+      fs.forEach((name, fi) => {
+        const fy = pc + (fi + 0.5) * (ph / fs.length), fx = U(AREA.xf0, AREA.xf1);
+        const key = path + '|' + name;
+        const f = { key, name, page, section: si, x: fx, y: fy, pack: key in PACKS, fibers: [], cat: CAT(name), mb: +(name.endsWith('.zip') ? U(8, 22) : U(0.1, 3.4)).toFixed(1) };
+        files.push(f); fileByKey.set(key, f); page.files.push(f);
+      });
+      pc += ph;
+    });
+    cur += h + gap;
+  });
+})();
+
+function band(si) { const [a, b] = bands[si]; const y = U(a + 1, b - 1); return [rightEdge(y) - 2.5, y]; }
+function flow(points) {
+  // horizontal-tangent cubic chain, sampled to a polyline
+  const out = [];
+  for (let i = 0; i < points.length - 1; i++) {
+    const [x0, y0] = points[i], [x1, y1] = points[i + 1], t = U(0.42, 0.58), dx = x1 - x0;
+    const c1x = x0 + dx * t, c2x = x1 - dx * t;
+    const n = Math.max(6, Math.round(Math.hypot(dx, y1 - y0) / 9));
+    for (let k = i === 0 ? 0 : 1; k <= n; k++) {
+      const u = k / n, v = 1 - u;
+      out.push(v * v * v * x0 + 3 * v * v * u * c1x + 3 * v * u * u * c2x + u * u * u * x1,
+               v * v * v * y0 + 3 * v * v * u * y0 + 3 * v * u * u * y1 + u * u * u * y1);
+    }
+  }
+  return Float32Array.from(out);
+}
+function hexMix(hex, dl) {
+  let r = parseInt(hex.slice(1, 3), 16), g = parseInt(hex.slice(3, 5), 16), b = parseInt(hex.slice(5, 7), 16);
+  const f = 1 + dl; r = clamp(r * f, 0, 255); g = clamp(g * f, 0, 255); b = clamp(b * f, 0, 255);
+  return `rgb(${r | 0},${g | 0},${b | 0})`;
+}
+function addFiber(pts, si, file, w, o, page) {
+  const p = flow(pts), n = p.length / 2, len = new Float32Array(n);
+  for (let i = 1; i < n; i++) len[i] = len[i - 1] + Math.hypot(p[2 * i] - p[2 * i - 2], p[2 * i + 1] - p[2 * i - 1]);
+  const fb = { p, len, n, si, file, page, w, o, color: hexMix(COLORS[si], U(-0.16, 0.12)) };
+  fibers.push(fb); if (file) file.fibers.push(fb); return fb;
+}
+sections.forEach((s, si) => {
+  pages.filter(p => p.section === si).forEach(pg => {
+    const ph = pg.files.length ? Math.max(pg.files.length, 1) : 0.34;
+    pg.files.forEach(f => {
+      const k = 6 + Math.floor(rnd() * 4);
+      for (let j = 0; j < k; j++) {
+        const a = band(si), b = [exitX + 26 + U(-6, 10), U(bands[si][0], bands[si][1])];
+        const c = [AREA.xs + U(-14, 14), s.y + U(-s.h * 0.16, s.h * 0.16)];
+        const d = [pg.x + U(-8, 8), pg.y + U(-6, 6)];
+        const m = [(c[0] + d[0]) / 2, (c[1] + d[1]) / 2 + U(-5, 5)];
+        addFiber([a, b, c, m, d, [f.x - 1, f.y + U(-1.4, 1.4)]], si, f, U(0.7, 1.25), U(0.45, 0.85), pg);
+      }
+    });
+    if (!pg.files.length) for (let j = 0; j < 3; j++) {
+      addFiber([band(si), [exitX + 26, U(bands[si][0], bands[si][1])], [AREA.xs + U(-14, 14), s.y + U(-s.h * .16, s.h * .16)], [pg.x, pg.y + U(-1, 1)]], si, null, 0.8, 0.5, pg);
+    }
+  });
+  const ambient = Math.round(s.files * 2.2) + 4;
+  for (let j = 0; j < ambient; j++) {
+    const fb = addFiber([band(si), [exitX + 26 + U(-6, 10), U(bands[si][0], bands[si][1])], [AREA.xs + U(-18, 18), s.y + U(-s.h * .2, s.h * .2)], [U(AREA.xs + 30, AREA.xp + 40), s.y + U(-s.h * .42, s.h * .42)]], si, null, U(0.5, 0.9), U(0.18, 0.4), null);
+    fb.ambient = true;
+  }
+});
+
+// ------------------------------------------------------------------ the run: one timeline drives map, console and status
+const lines = [];          // {t, text, cls}
+const say = (t, text, cls = '') => lines.push({ t, text, cls });
+const bar = (d, k, w = 24) => { const f = k <= 0 ? 0 : Math.min(1, d / k), n = Math.round(f * w); return '[' + '\u2588'.repeat(n) + '\u2591'.repeat(w - n) + '] ' + String(Math.floor(f * 100)).padStart(3) + '%'; };
+const CLOCK = [];          // (timeline seconds, wall-clock seconds) anchors
+const anchor = (t, s) => { const [h, m, x] = s.split(':').map(Number); CLOCK.push([t, h * 3600 + m * 60 + x]); };
+function secsAt(t) {
+  for (let i = 1; i < CLOCK.length; i++) if (t <= CLOCK[i][0]) {
+    const [t0, s0] = CLOCK[i - 1], [t1, s1] = CLOCK[i];
+    return s0 + (s1 - s0) * (t - t0) / Math.max(1e-6, t1 - t0);
+  }
+  return CLOCK[CLOCK.length - 1][1];
+}
+const hhmm = (s, sec) => { s = Math.floor(s) % 86400; const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = s % 60; return String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0') + (sec ? ':' + String(x).padStart(2, '0') : ''); };
+const stamp = t => hhmm(secsAt(t), true);
+function howLong(s) { s = Math.max(0, Math.floor(s)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return h ? h + ' h ' + m + ' min' : Math.max(m, 1) + ' min'; }
+
+// timeline, part 1: sign in, map, list
+const MAP0 = 3.25, MAPDT = 0.21;
+const visit = [{ path: 'dashboard', section: -1, root: true }];
+sections.forEach(s => visit.push({ path: s.name, section: s.i, sectionNode: true }));
+pages.forEach(p => visit.push({ path: p.path, section: p.section, page: p }));
+const MAP_END = MAP0 + visit.length * MAPDT, LIST_T = MAP_END + 0.27, DL_T = LIST_T + 1.4;
+anchor(0, '17:41:00'); anchor(3.0, '17:41:19'); anchor(MAP_END, '17:58:35'); anchor(DL_T, '17:58:41');
+
+say(0, 'C:\\Users\\you\\Desktop\\CEREBRO>python site_grabber.py ' + SITE_URL + '/dashboard --login-url ' + SITE_URL + '/login --auto-login --out "' + OUT + '" --max-downloads 20 --keep-going --hide-browser --no-images', 'cmd');
+say(0.35, stamp(0.35) + ' Site Grabber started: ' + SITE_URL + '/dashboard -> ' + OUT);
+say(0.45, stamp(0.45) + " The computer won't go to sleep while the agent works.");
+say(0.7, stamp(0.7) + ' Opening ' + SITE_URL + '/login');
+say(1.0, 'Username / email: you@school.example');
+say(1.3, 'Password (hidden): ');
+say(1.5, ''); say(1.5, '='.repeat(70), 'dim');
+say(1.55, "Check the browser window. If you're not fully logged in yet");
+say(1.6, "(2-step code, captcha, 'choose account', ...), finish it there.");
+say(1.65, 'When you can see the logged-in site, press Enter here to start... ');
+say(2.4, '='.repeat(70), 'dim'); say(2.4, '');
+say(2.6, stamp(2.6) + ' Signed in. The browser now works hidden, so it keeps going when you close the Remote Desktop window or the screen goes off. Progress: the bars here, and CHECKLIST.html.');
+say(3.0, stamp(3.0) + ' STEP 1 of 4 - MAP: visiting every page to find everything. Nothing is downloaded yet.', 'ok');
+
+// breadth first, and "known" counted the way the program counts it: visited + waiting + 1
+{
+  const queue = visit.slice(0, 1); let visited = 0, found = 0;
+  const kids = v => v.root ? visit.filter(x => x.sectionNode) : v.sectionNode ? visit.filter(x => x.page && x.section === v.section) : [];
+  visit.forEach((v, i) => {
+    queue.shift();
+    v.t = MAP0 + i * MAPDT; v.known = visited + queue.length + 1; v.done = visited;
+    say(v.t, stamp(v.t) + ' MAP ' + bar(visited, v.known) + '  page ' + (visited + 1) + ' of ' + v.known + ' found so far \u00b7 ' + found + ' files found \u00b7 ' + SITE_URL + '/' + v.path);
+    visited++; queue.push(...kids(v));
+    if (v.page) { v.page.t = v.t; found += v.page.files.length; }
+    if (v.sectionNode) sections[v.section].t = v.t;
+  });
+}
+fibers.forEach(fb => {
+  const t0 = fb.ambient || !fb.page ? sections[fb.si].t : fb.page.t;
+  fb.t0 = t0 + U(0, 0.12); fb.dur = fb.ambient ? U(0.6, 0.9) : U(0.75, 1.0);
+});
+
+say(LIST_T, stamp(LIST_T) + ' STEP 2 of 4 - LIST: writing the list of everything found.', 'ok');
+const counts = {}; files.forEach(f => counts[f.cat] = (counts[f.cat] || 0) + 1);
+const docs = ['PDF', 'Word', 'Excel', 'ZIP packs'].filter(c => counts[c]).map(c => c + ' ' + counts[c]).join(', ');
+const mbTotal = files.reduce((a, f) => a + f.mb, 0);
+[[''], ['='.repeat(26) + ' THE LIST ' + '='.repeat(26), 'dim'], ['Pages:                  33'], ['Documents:              33  (' + docs + ')'],
+ ['Presentations:          0'], ['Images:                 0'], ["Videos (site's own):    0"], ['Audio:                  0'],
+ ['Vimeo/YouTube videos:   4 (listed with links, not downloaded)'], ['Outside websites:       9'],
+ ['Size known so far:      about ' + (mbTotal / 1000).toFixed(2) + ' GB'],
+ ["Downloads still needed: 33 (these count toward your download allowance; images don't)"],
+ ['Full list: ' + OUT + '\\LIST.csv'], ['Summary:   ' + OUT + '\\LIST summary.html'], ['='.repeat(62), 'dim'], ['']]
+  .forEach(([s, c], i) => say(LIST_T + 0.05 + i * 0.06, s, c || ''));
+files.forEach((f, i) => f.tList = LIST_T + 0.1 + i * 0.025);
+
+// timeline, part 2: packs first, then the website's own order; a file inside a pack comes out of it
+const inPack = new Map();
+Object.entries(PACKS).forEach(([pk, list]) => list.forEach(k => inPack.set(k, fileByKey.get(pk))));
+const order = [...files.filter(f => f.pack), ...files.filter(f => !f.pack)];
+const dlEvents = [], day2 = [];
+let t = DL_T + 0.4, used = 0;
+order.forEach((f, idx) => {
+  if (used >= 20) { day2.push(f); return; }
+  const pk = inPack.get(f.key);
+  if (pk) { f.how = 'taken'; f.from = pk; f.tSave = t; dlEvents.push({ t, i: idx + 1, total: 33, f }); t += 0.1; }
+  else { used++; f.how = 'saved'; f.tSave = t + 0.2; dlEvents.push({ t, i: idx + 1, total: 33, f }); t += 0.3; }
+});
+const LIMIT_T = t + 0.05, WAIT0 = LIMIT_T + 0.4, WAIT1 = WAIT0 + 2.4, RESUME = WAIT1 + 0.1;
+const D2 = RESUME + 0.55, CHECK_T = D2 + day2.length * 0.32 + 0.35, SWEEP = [CHECK_T + 0.05, CHECK_T + 1.4];
+const DONE_T = SWEEP[1] + 0.1, T_END = DONE_T + 2.8;
+anchor(LIMIT_T, '18:04:27'); anchor(WAIT0, '18:04:28'); anchor(WAIT1, '24:09:59'); anchor(RESUME, '24:10:00');
+anchor(CHECK_T, '24:10:58'); anchor(DONE_T, '24:12:40'); anchor(T_END, '24:12:43');
+
+say(DL_T, stamp(DL_T) + ' STEP 3 of 4 - DOWNLOAD: 33 file(s), one at a time, 3 s apart - ZIP packs first.', 'ok');
+say(DL_T + 0.1, stamp(DL_T + 0.1) + ' Download allowance: 20 of 20 left (this day).');
+dlEvents.forEach(e => {
+  const f = e.f;
+  say(f.tSave, stamp(f.tSave) + ' DOWNLOAD ' + bar(e.i, 33) + '  ' + e.i + '/33 ' + (f.how === 'taken' ? 'taken from ' + f.from.name + ': ' + f.name + ' (no download needed)' : 'saved ' + f.cat + ': ' + f.name + ' (' + f.mb.toFixed(1) + ' MB)'));
+});
+say(LIMIT_T, stamp(LIMIT_T) + ' DOWNLOAD LIMIT: reached your allowance of 20 downloads today.', 'warn');
+say(LIMIT_T + 0.08, stamp(LIMIT_T) + '   No more files will be downloaded now (pages, text, slides and the offline copy are still saved). Run again after your limit resets - it carries on from here.');
+say(WAIT0, stamp(WAIT0) + ' ' + day2.length + ' file(s) still to get. Waiting for the download limit to reset: carrying on at 00:10 (in ' + howLong(secsAt(RESUME) - secsAt(WAIT0)) + '). Leave the computer on; press Ctrl+C to stop instead.');
+say(RESUME, stamp(RESUME) + ' Carrying on with the downloads.');
+say(RESUME + 0.1, stamp(RESUME + 0.1) + ' STEP 3 of 4 - DOWNLOAD: ' + day2.length + ' file(s), one at a time, 3 s apart - ZIP packs first.', 'ok');
+say(RESUME + 0.2, stamp(RESUME + 0.2) + ' Download allowance: 20 of 20 left (this day).');
+day2.forEach((f, k) => {
+  f.how = 'saved'; f.day2 = true; f.tSave = D2 + k * 0.32;
+  dlEvents.push({ t: f.tSave - 0.2, i: k + 1, total: day2.length, f });
+  say(f.tSave, stamp(f.tSave) + ' DOWNLOAD ' + bar(k + 1, day2.length) + '  ' + (k + 1) + '/' + day2.length + ' saved ' + f.cat + ': ' + f.name + ' (' + f.mb.toFixed(1) + ' MB)');
+});
+say(CHECK_T, stamp(CHECK_T) + ' STEP 4 of 4 - CHECK: linking the offline copy to the saved files.', 'ok');
+say(DONE_T, stamp(DONE_T) + ' COMPLETENESS: COMPLETE - nothing missing.', 'ok');
+say(DONE_T + 0.12, stamp(DONE_T + 0.12) + ' ALL OF IT ' + bar(33, 33) + '  33 of 33 files saved');
+say(DONE_T + 0.2, stamp(DONE_T + 0.2) + ' Pages: 33 \u00b7 files saved: 33 (' + (mbTotal / 1000).toFixed(2) + ' GB) \u00b7 everything is in: ' + OUT);
+say(DONE_T + 0.28, stamp(DONE_T + 0.28) + ' Checklist of every page and file: ' + OUT + '\\CHECKLIST.html');
+say(DONE_T + 0.5, ''); say(DONE_T + 0.55, 'Finished for now.');
+lines.sort((a, b) => a.t - b.t);
+
+const PAGE_STEPS = [[0, 5, 'opening'], [0.15, 15, 'reading the page'], [0.3, 25, 'offline copy'], [0.42, 30, 'download buttons'], [0.66, 75, 'presentations'], [0.8, 85, 'other buttons and cards']];
+const day1Ev = dlEvents.filter(e => !e.f.day2), day2Ev = dlEvents.filter(e => e.f.day2);
+function statusAt(t) {
+  if (t >= MAP0 && t < MAP_END) {
+    const i = Math.min(visit.length - 1, Math.floor((t - MAP0) / MAPDT)), v = visit[i], u = (t - v.t) / MAPDT;
+    let st = PAGE_STEPS[0]; for (const s of PAGE_STEPS) if (u >= s[0]) st = s;
+    return 'ALL PAGES ' + bar(v.done, v.known, 16) + ' ' + v.done + '/' + v.known + '  |  THIS PAGE ' + bar(st[1], 100, 16) + ' ' + st[2];
+  }
+  for (const [evs, from, to] of [[day1Ev, DL_T + 0.3, LIMIT_T], [day2Ev, RESUME + 0.3, CHECK_T - 0.05]]) if (t >= from && t < to && evs.length) {
+    let cur = evs[0]; for (const e of evs) if (e.t <= t) cur = e;
+    return 'ALL FILES ' + bar(cur.i - 1, cur.total, 16) + ' ' + (cur.i - 1) + '/' + cur.total + '  |  now: ' + cur.f.name.slice(0, 60);
+  }
+  if (t >= WAIT0 && t < RESUME) return 'WAITING for the download limit to reset - carrying on in ' + howLong(secsAt(RESUME) - secsAt(t));
+  return '';
+}
+function phaseAt(t) {
+  return t < 3.0 ? 'Signing in' : t < LIST_T ? 'Map' : t < DL_T ? 'List' : t < LIMIT_T ? 'Download' : t < RESUME ? 'Waiting for midnight' : t < CHECK_T ? 'Download, day two' : t < DONE_T ? 'Check' : 'Complete';
+}
+const SEEK = { map: 3.05, list: LIST_T + 0.02, download: DL_T + 0.02, check: CHECK_T + 0.02 };
+
+// ------------------------------------------------------------------ canvas
+const cv = $('#map'), ctx = cv.getContext('2d');
+const layer = document.createElement('canvas'), lctx = layer.getContext('2d');
+const glow = document.createElement('canvas'), gctx = glow.getContext('2d');
+const canFilter = 'filter' in ctx;
+let DPR = 1, scale = 1, cw = 0, ch = 0;
+function resize() {
+  const r = cv.getBoundingClientRect();
+  DPR = Math.min(2, window.devicePixelRatio || 1);
+  cw = Math.max(1, Math.round(r.width * DPR)); ch = Math.max(1, Math.round(r.width * VH / VW * DPR));
+  cv.width = layer.width = cw; cv.height = layer.height = ch;
+  glow.width = Math.ceil(cw / 2); glow.height = Math.ceil(ch / 2);
+  scale = cw / VW; dirty = true;
+}
+
+// pointer field: the tracts make way for the cursor
+const mouse = { x: -999, y: -999, sx: -999, sy: -999, in: 0, str: 0 };
+const pulses = [];        // {fb, start, dur}
+const flashes = [];       // {f, start, color}
+let hoverFile = null, hoverSection = -1, dirty = true;
+const R = 105, PUSH = 30;
+
+function displaced(x, y, wgt) {
+  if (mouse.str < 0.01 || wgt <= 0) return [x, y];
+  const dx = x - mouse.sx, dy = y - mouse.sy, d2 = dx * dx + dy * dy;
+  if (d2 > R * R || d2 < 0.01) return [x, y];
+  const d = Math.sqrt(d2), f = (1 - d / R) ** 2 * PUSH * mouse.str * wgt;
+  return [x + dx / d * f, y + dy / d * f];
+}
+
+function drawFiber(c, fb, frac, alpha, width) {
+  const p = fb.p, n = fb.n, L = fb.len[n - 1] * frac;
+  if (L <= 0) return;
+  c.globalAlpha = alpha; c.strokeStyle = fb.color; c.lineWidth = width;
+  c.beginPath();
+  const startX = p[0];
+  for (let i = 0; i < n; i++) {
+    let x = p[2 * i], y = p[2 * i + 1];
+    const wgt = clamp((x - startX - 10) / 90, 0, 1);    // anchored at the wordmark
+    if (wgt > 0 && mouse.str > 0.01) [x, y] = displaced(x, y, wgt);
+    if (fb.len[i] > L) {
+      const a = fb.len[i - 1], u = (L - a) / (fb.len[i] - a);
+      let px = p[2 * i - 2], py = p[2 * i - 1];
+      const w2 = clamp((px - startX - 10) / 90, 0, 1);
+      if (w2 > 0 && mouse.str > 0.01) [px, py] = displaced(px, py, w2);
+      c.lineTo(px + (x - px) * u, py + (y - py) * u); break;
+    }
+    if (i === 0) c.moveTo(x, y); else c.lineTo(x, y);
+  }
+  c.stroke();
+}
+function pointOn(fb, frac) {
+  const n = fb.n, L = fb.len[n - 1] * clamp(frac, 0, 1);
+  let i = 1; while (i < n - 1 && fb.len[i] < L) i++;
+  const a = fb.len[i - 1], u = (L - a) / Math.max(1e-6, fb.len[i] - a);
+  let x = fb.p[2 * i - 2] + (fb.p[2 * i] - fb.p[2 * i - 2]) * u, y = fb.p[2 * i - 1] + (fb.p[2 * i + 1] - fb.p[2 * i - 1]) * u;
+  const wgt = clamp((x - fb.p[0] - 10) / 90, 0, 1);
+  return displaced(x, y, wgt);
+}
+
+function drawWordmark(c, now) {
+  // colored gap lines inside the letters, then the white slices; slices near the pointer slide
+  c.save(); c.setTransform(scale, 0, 0, scale, 0, 0);
+  c.save(); c.translate(WM_X, WM_BASE); c.scale(S, S); c.clip(wmPath); c.setTransform(scale, 0, 0, scale, 0, 0);
+  for (let k = 0; k < N_SLICES - 1; k++) {
+    const gy = slices[k] + sliceH + GAP / 2, bi = Math.min(4, Math.floor((gy - wTop) / bandH));
+    c.fillStyle = COLORS[bi]; c.fillRect(wb.x0 - 4, gy - GAP / 2 - 0.1, wb.x1 - wb.x0 + 8, GAP + 0.2);
+  }
+  c.restore();
+  const near = mouse.str > 0.01 && mouse.sx > wb.x0 - 80 && mouse.sx < wb.x1 + 60 && mouse.sy > wb.y0 - 90 && mouse.sy < wb.y1 + 90;
+  for (let k = 0; k < N_SLICES; k++) {
+    let off = 0;
+    if (near) { const cy = slices[k] + sliceH / 2, dy = cy - mouse.sy; off = 22 * mouse.str * Math.exp(-(dy * dy) / (2 * 22 * 22)) * Math.sign(mouse.sx - (wb.x0 + wb.x1) / 2 || 1); }
+    c.save(); c.beginPath(); c.rect(wb.x0 - 40, slices[k], wb.x1 - wb.x0 + 80, sliceH); c.clip();
+    c.translate(WM_X + off, WM_BASE); c.scale(S, S); c.fillStyle = FILM; c.fill(wmPath); c.restore();
+  }
+  c.restore();
+}
+
+function render(t, now) {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, cw, ch);
+  const night = t >= WAIT0 && t < RESUME ? Math.min(1, (t - WAIT0) / 0.4, (RESUME - t) / 0.3) : 0;
+  // fibers on their own layer, so the glow can be made from them
+  lctx.setTransform(1, 0, 0, 1, 0, 0); lctx.clearRect(0, 0, cw, ch);
+  lctx.setTransform(scale, 0, 0, scale, 0, 0);
+  lctx.globalCompositeOperation = 'lighter'; lctx.lineCap = 'butt'; lctx.lineJoin = 'round';
+  for (const fb of fibers) {
+    const frac = clamp((t - fb.t0) / fb.dur, 0, 1);
+    if (frac <= 0) continue;
+    let a = fb.o * 0.78 * (1 - 0.58 * night);
+    if (hoverSection >= 0) a *= fb.si === hoverSection ? 1.35 : 0.22;
+    if (hoverFile) a *= fb.file === hoverFile ? 2.2 : 0.6;
+    drawFiber(lctx, fb, frac, Math.min(1, a), fb.w);
+  }
+  // pulses race down the tracts
+  for (let i = pulses.length - 1; i >= 0; i--) {
+    const pu = pulses[i], u = (now - pu.start) / pu.dur;
+    if (u >= 1.18) { pulses.splice(i, 1); continue; }
+    if (u < 0) continue;
+    const head = clamp(u, 0, 1), tail = clamp(u - 0.16, 0, 1);
+    lctx.globalAlpha = 0.95 * (1 - clamp((u - 1) / 0.18, 0, 1));
+    lctx.strokeStyle = '#fff'; lctx.lineWidth = 1.6;
+    lctx.beginPath();
+    for (let k = 0; k <= 8; k++) { const [x, y] = pointOn(pu.fb, tail + (head - tail) * k / 8); k ? lctx.lineTo(x, y) : lctx.moveTo(x, y); }
+    lctx.stroke();
+    if (u <= 1) { const [x, y] = pointOn(pu.fb, head); lctx.fillStyle = pu.fb.color; lctx.globalAlpha = 0.9; lctx.beginPath(); lctx.arc(x, y, 2.6, 0, 7); lctx.fill(); }
+    else if (pu.fb.file && !pu.flashed) { pu.flashed = true; flashes.push({ f: pu.fb.file, start: now, color: pu.fb.color }); }
+  }
+  lctx.globalAlpha = 1; lctx.globalCompositeOperation = 'source-over';
+  if (canFilter) {
+    gctx.setTransform(1, 0, 0, 1, 0, 0); gctx.clearRect(0, 0, glow.width, glow.height);
+    gctx.drawImage(layer, 0, 0, glow.width, glow.height);
+    ctx.save(); ctx.filter = 'blur(' + (3.2 * scale) + 'px)'; ctx.globalAlpha = 0.62; ctx.globalCompositeOperation = 'lighter';
+    ctx.drawImage(glow, 0, 0, cw, ch); ctx.restore();
+  }
+  ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.drawImage(layer, 0, 0); ctx.restore();
+
+
+  // file squares
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  for (const f of files) {
+    if (t < f.tList) continue;
+    const sz = f.pack ? 8 : 5.4;
+    const [x, y] = displaced(f.x + sz / 2, f.y, 1);
+    let fill = t >= f.tSave ? 1 : 0;
+    let stroke = f.pack ? COLORS[1] : COLORS[f.section];
+    ctx.globalAlpha = clamp((t - f.tList) / 0.15, 0, 1);
+    if (!fill && f.day2 && t >= LIMIT_T && t < D2) ctx.globalAlpha = 0.45 + 0.55 * Math.abs(Math.sin(now / 420));
+    ctx.lineWidth = 1.2; ctx.strokeStyle = stroke; ctx.fillStyle = FILM;
+    if (fill) ctx.fillRect(x - sz / 2, y - sz / 2, sz, sz);
+    ctx.strokeRect(x - sz / 2, y - sz / 2, sz, sz);
+    // a ring as each file lands; files taken from a pack ring in the pack's color
+    const since = t - f.tSave;
+    if (since >= 0 && since < 0.5) {
+      const r = sz / 2 + since * 22; ctx.globalAlpha = (1 - since / 0.5) * 0.9;
+      ctx.strokeStyle = f.how === 'taken' ? COLORS[1] : FILM; ctx.lineWidth = 1;
+      ctx.strokeRect(x - r, y - r, r * 2, r * 2);
+    }
+    if (hoverFile === f) { ctx.globalAlpha = 1; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.3; ctx.strokeRect(x - sz / 2 - 4, y - sz / 2 - 4, sz + 8, sz + 8); }
+  }
+  for (let i = flashes.length - 1; i >= 0; i--) {
+    const fl = flashes[i], u = (now - fl.start) / 600;
+    if (u >= 1) { flashes.splice(i, 1); continue; }
+    const sz = fl.f.pack ? 8 : 5.4, [x, y] = displaced(fl.f.x + sz / 2, fl.f.y, 1), r = sz / 2 + u * 18;
+    ctx.globalAlpha = 1 - u; ctx.strokeStyle = fl.color; ctx.lineWidth = 1.4; ctx.strokeRect(x - r, y - r, r * 2, r * 2);
+  }
+  // the check: a scan sweeps the map
+  if (t >= SWEEP[0] && t <= SWEEP[1] + 0.15) {
+    const u = clamp((t - SWEEP[0]) / (SWEEP[1] - SWEEP[0]), 0, 1), x = exitX + u * (AREA.xf1 + 40 - exitX);
+    const g = ctx.createLinearGradient(x - 90, 0, x, 0);
+    g.addColorStop(0, 'rgba(233,236,239,0)'); g.addColorStop(0.9, 'rgba(233,236,239,.14)'); g.addColorStop(1, 'rgba(233,236,239,.9)');
+    ctx.globalAlpha = t > SWEEP[1] ? 1 - (t - SWEEP[1]) / 0.15 : 1; ctx.fillStyle = g; ctx.fillRect(x - 90, AREA.y0 - 10, 90, AREA.y1 - AREA.y0 + 20);
+  }
+  ctx.globalAlpha = 1;
+  // section label while a bundle is under the pointer
+  if (hoverSection >= 0 && !hoverFile) {
+    const s = sections[hoverSection];
+    ctx.font = '600 14px Archivo, sans-serif'; ctx.fillStyle = FILM; ctx.textBaseline = 'middle';
+    const [lx, ly] = displaced(AREA.xs - 2, s.y, 1);
+    const label = '/' + s.name, sub = s.pages + ' pages, ' + s.files + ' files';
+    ctx.fillStyle = 'rgba(0,0,0,.75)'; const w = Math.max(ctx.measureText(label).width, 110) + 18;
+    ctx.fillRect(lx - 9, ly - 22, w, 42);
+    ctx.fillStyle = FILM; ctx.fillText(label, lx, ly - 8);
+    ctx.font = '400 12.5px Archivo, sans-serif'; ctx.fillStyle = '#AEB4BB'; ctx.fillText(sub, lx, ly + 10);
+  }
+  drawWordmark(ctx, now);
+}
+
+// ------------------------------------------------------------------ console + readouts
+const screen = $('#screen'), tstatus = $('#tstatus'), clockEl = $('#clock'), phaseEl = $('#phase');
+const lineEls = lines.map(l => { const d = document.createElement('div'); d.textContent = l.text; d.className = (l.cls || '') + ' hide'; screen.appendChild(d); return d; });
+let shown = 0, lastStatus = null, lastClock = '', lastPhase = '';
+function updateText(t) {
+  let n = 0; while (n < lines.length && lines[n].t <= t + 1e-6) n++;
+  if (n !== shown) {
+    if (n > shown) for (let i = shown; i < n; i++) lineEls[i].classList.remove('hide');
+    else for (let i = n; i < shown; i++) lineEls[i].classList.add('hide');
+    shown = n; screen.scrollTop = screen.scrollHeight;
+  }
+  const st = statusAt(t); if (st !== lastStatus) { tstatus.textContent = st; lastStatus = st; }
+  const ck = hhmm(secsAt(t)); if (ck !== lastClock) { clockEl.textContent = ck; lastClock = ck; }
+  const ph = phaseAt(t); if (ph !== lastPhase) { phaseEl.textContent = ph; lastPhase = ph; markOn(t); }
+}
+
+// ------------------------------------------------------------------ transport
+const scrub = $('#scrub'), playBtn = $('#play'), marksEl = $('#marks');
+const MARKS = [['Map', SEEK.map], ['List', SEEK.list], ['Download', SEEK.download], ['Check', SEEK.check]];
+scrub.max = T_END;
+MARKS.forEach(([label, mt]) => {
+  const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.dataset.t = mt;
+  b.style.left = 'calc(' + (mt / T_END * 100) + '% - 2px)'; b.addEventListener('click', () => { seek(mt); play(); });
+  marksEl.appendChild(b);
+});
+function markOn(t) { [...marksEl.children].forEach((b, i) => b.classList.toggle('on', t >= MARKS[i][1] && (i === 3 || t < MARKS[i + 1][1]))); }
+let time = 0, playing = false, lastFrame = 0, holdUntil = 0, userTouched = false, visible = true;
+function seek(v) { time = clamp(v, 0, T_END); scrub.value = time; scrub.style.setProperty('--p', (time / T_END * 100) + '%'); updateText(time); dirty = true; kick(); }
+function play() { playing = true; playBtn.setAttribute('aria-label', 'Pause replay'); playBtn.innerHTML = '<svg viewBox="0 0 14 14" aria-hidden="true"><rect x="2" y="1" width="3.5" height="12" fill="currentColor"/><rect x="8.5" y="1" width="3.5" height="12" fill="currentColor"/></svg>'; if (time >= T_END) seek(0); kick(); }
+function pause() { playing = false; playBtn.setAttribute('aria-label', 'Play replay'); playBtn.innerHTML = '<svg viewBox="0 0 14 14" aria-hidden="true"><path d="M3 1.5v11l9-5.5z" fill="currentColor"/></svg>'; }
+playBtn.addEventListener('click', () => { userTouched = true; playing ? pause() : play(); });
+scrub.addEventListener('input', () => { userTouched = true; pause(); seek(+scrub.value); });
+document.querySelectorAll('[data-seek]').forEach(b => b.addEventListener('click', () => {
+  seek(SEEK[b.dataset.seek]); play(); $('#top').scrollIntoView({ behavior: REDUCE ? 'auto' : 'smooth' });
+}));
+
+// ------------------------------------------------------------------ pointer
+function toVirtual(e) { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * VW, (e.clientY - r.top) / r.height * VH]; }
+function pick(x, y) {
+  let best = null, bd = 12 * 12;
+  for (const f of files) {
+    if (time < f.tList) continue;
+    const [fx, fy] = displaced(f.x + 3, f.y, 1), d = (fx - x) ** 2 + (fy - y) ** 2;
+    if (d < bd) { bd = d; best = f; }
+  }
+  if (best) return { file: best, section: best.section };
+  if (x < exitX - 4) return { file: null, section: -1 };
+  let bs = -1, bdd = 16 * 16;
+  for (let j = 0; j < fibers.length; j += 2) {
+    const fb = fibers[j]; if (time < fb.t0) continue;
+    for (let i = 0; i < fb.n; i += 3) { const d = (fb.p[2 * i] - x) ** 2 + (fb.p[2 * i + 1] - y) ** 2; if (d < bdd) { bdd = d; bs = fb.si; } }
+  }
+  return { file: null, section: bs };
+}
+const tip = $('#tip');
+function showTip(e, f) {
+  if (!f) { tip.hidden = true; return; }
+  const st = time < f.tList ? ['not found yet', '#5A616B'] : time < f.tSave ? (f.day2 && time >= LIMIT_T ? ["waiting for tomorrow's allowance", COLORS[3]] : ['on the list, waiting', COLORS[f.section]])
+    : f.how === 'taken' ? ['taken from ' + f.from.name + ' at ' + hhmm(secsAt(f.tSave)) + ', no download', COLORS[1]] : ['saved at ' + hhmm(secsAt(f.tSave)) + (f.day2 ? ', the next day' : '') + ', ' + f.mb.toFixed(1) + ' MB', FILM];
+  tip.innerHTML = '';
+  const b = document.createElement('b'); b.textContent = f.name;
+  const c = document.createElement('code'); c.textContent = 'Files/' + (f.cat === 'Word' || f.cat === 'Excel' ? 'Microsoft documents' : f.cat === 'ZIP packs' ? 'ZIP files' : 'PDF') + '/' + f.page.path + '/';
+  const s = document.createElement('div'); s.className = 'st'; const dot = document.createElement('i'); dot.className = 'dot'; dot.style.background = st[1]; s.append(dot, document.createTextNode(st[0]));
+  const hint = document.createElement('div'); hint.style.cssText = 'color:#8C939C;font-size:12px;margin-top:6px'; hint.textContent = 'Click to jump to this moment';
+  tip.append(b, c, s, hint);
+  const r = $('#stage').getBoundingClientRect(); let x = e.clientX - r.left, y = e.clientY - r.top;
+  tip.hidden = false; const tw = tip.offsetWidth, th = tip.offsetHeight;
+  if (x + tw + 30 > r.width) x -= tw + 28; if (y + th + 30 > r.height) y -= th + 28;
+  tip.style.left = x + 'px'; tip.style.top = y + 'px';
+}
+cv.addEventListener('pointermove', e => {
+  const [x, y] = toVirtual(e); mouse.x = x; mouse.y = y; mouse.in = 1;
+  if (mouse.sx < -900) { mouse.sx = x; mouse.sy = y; }
+  const p = pick(x, y);
+  if (p.file !== hoverFile || p.section !== hoverSection) { hoverFile = p.file; hoverSection = p.section; }
+  cv.classList.toggle('over-file', !!hoverFile);
+  showTip(e, hoverFile); dirty = true; kick();
+});
+cv.addEventListener('pointerleave', () => { mouse.in = 0; hoverFile = null; hoverSection = -1; tip.hidden = true; cv.classList.remove('over-file'); dirty = true; kick(); });
+function fire(list, stagger = 0.5) {
+  const now = performance.now();
+  list.forEach(fb => pulses.push({ fb, start: now + rnd() * stagger * 1000, dur: U(650, 1050) }));
+  if (pulses.length > 900) pulses.splice(0, pulses.length - 900);
+  kick();
+}
+cv.addEventListener('click', e => {
+  const [x, y] = toVirtual(e);
+  const onWordmark = x > wb.x0 - 10 && x < wb.x1 + 10 && y > wb.y0 - 14 && y < wb.y1 + 14;
+  if (onWordmark) { fire(fibers.filter(fb => !fb.ambient || rnd() < 0.5), 0.9); return; }
+  const p = pick(x, y);
+  if (p.file) { userTouched = true; seek(p.file.tSave + 0.02); pause(); fire(p.file.fibers, 0.15); showTip(e, p.file); return; }
+  const si = p.section >= 0 ? p.section : sections.reduce((a, s) => Math.abs(s.y - y) < Math.abs(sections[a].y - y) ? s.i : a, 0);
+  fire(fibers.filter(fb => fb.si === si), 0.45);
+});
+
+// ------------------------------------------------------------------ loop
+let raf = 0;
+function kick() { if (!raf) raf = requestAnimationFrame(frame); }
+function frame(now) {
+  raf = 0;
+  const dt = lastFrame ? Math.min(0.05, (now - lastFrame) / 1000) : 0; lastFrame = now;
+  if (playing && visible) {
+    if (time >= T_END) { if (!holdUntil) holdUntil = now + 2600; if (now >= holdUntil && !userTouched) { holdUntil = 0; seek(0); } else if (userTouched) pause(); }
+    else { time = Math.min(T_END, time + dt); scrub.value = time; scrub.style.setProperty('--p', (time / T_END * 100) + '%'); updateText(time); dirty = true; }
+  }
+  // the pointer's pull eases in and out, so the tracts move like they have weight
+  const target = mouse.in ? 1 : 0;
+  mouse.str += (target - mouse.str) * Math.min(1, dt * 7 || 0.12);
+  if (mouse.in) { mouse.sx += (mouse.x - mouse.sx) * Math.min(1, dt * 14 || 0.3); mouse.sy += (mouse.y - mouse.sy) * Math.min(1, dt * 14 || 0.3); }
+  const moving = Math.abs(target - mouse.str) > 0.003 || (mouse.in && Math.hypot(mouse.x - mouse.sx, mouse.y - mouse.sy) > 0.3);
+  const waiting = time >= LIMIT_T && time < D2;
+  if (dirty || moving || pulses.length || flashes.length || waiting) { render(time, now); dirty = false; }
+  if ((playing && visible) || moving || pulses.length || flashes.length || (waiting && visible)) kick();
+  else lastFrame = 0;
+}
+new IntersectionObserver(es => { visible = es[0].isIntersecting; if (visible) kick(); }, { threshold: 0.02 }).observe($('#top'));
+window.addEventListener('resize', () => { resize(); kick(); });
+document.fonts && document.fonts.ready.then(() => { dirty = true; kick(); });
+resize();
+if (matchMedia('(hover: none)').matches) $('#hint').textContent = 'Drag across the map and the tracts make way. Tap to send a pulse; tap a file to see when it was saved.';
+if (REDUCE) { seek(T_END); pause(); $('#hint').textContent = 'Press play to watch a full run. Hover a file to see when it was saved.'; }
+else { seek(0); play(); }
+
+// ------------------------------------------------------------------ what you get
+const ICON = { dir: '<svg viewBox="0 0 14 14" aria-hidden="true"><path d="M1.5 3.5h4l1.2 1.3h5.8v6.7h-11z" fill="none" stroke="currentColor"/></svg>', file: '<svg viewBox="0 0 14 14" aria-hidden="true"><path d="M3 1.5h5.5l2.5 2.5v8.5h-8z M8.5 1.5V4H11" fill="none" stroke="currentColor"/></svg>' };
+const TREE = [
+  ['SiteBackup/', 0, 'dir', 'The folder you chose. Put it inside Google Drive for desktop and the copy is on every device you use; right-click it and choose Offline access to keep it on your laptop too.'],
+  ['OPEN WEBSITE OFFLINE.html', 1, 'file', 'Double-click to use the website offline. Links and menus work, tabs and section buttons switch, "Read more" buttons and cards open their pages, and Download and Print buttons open the saved file.'],
+  ['Open website offline (Windows).bat', 1, 'file', 'The same website at its best: it runs a tiny private web server on your computer so the copy behaves exactly like the real site. Close the black window when you\'re done. On a Mac: Open website offline (Mac-Linux).command.'],
+  ['CHECKLIST.html', 1, 'file', 'The whole site as a tree: the main site, its sections, every page and every file, each with a box that ticks itself while it runs. Every level shows its counts, and every page links to the site and to its offline copy.', 'checklist'],
+  ['TO DO BY HAND.html', 1, 'file', 'Only there if something needs you: a file that failed three times, a page that never opened, a presentation it couldn\'t step through. Each one has the exact link, what to click, and which folder to save the file in.'],
+  ['LIST summary.html', 1, 'file', 'Counts of everything found: pages, documents by type, packs, presentations, images, videos and outside websites, page by page.'],
+  ['LIST.csv', 1, 'file', 'Every file, one row each. It opens in Excel. To leave something out, delete its row and save as CSV, keeping the ID column.', 'csv'],
+  ['COMPLETENESS_CHECK.md', 1, 'file', 'Proof that nothing was missed: the list count next to the saved count for each type, and COMPLETE, or exactly what\'s missing, including files waiting for your allowance.', 'check'],
+  ['INDEX.md', 1, 'file', 'A map of the whole site.'],
+  ['files_manifest.csv', 1, 'file', 'Every saved file, with its size and the page it came from.'],
+  ['streamed_videos.csv', 1, 'file', 'Every Vimeo and YouTube video: its title, its page and its link. These are listed, not downloaded; in the offline copy they play when you\'re online.'],
+  ['outside_websites.csv', 1, 'file', 'Every other website the pages link to, with the links. Listed, not visited.'],
+  ['ZIP_CONTENTS.csv', 1, 'file', 'What\'s inside each ZIP pack. Files on a page that are already in a pack are taken out of it instead of being downloaded again.'],
+  ['NOT_SAVED.md', 1, 'file', 'Anything not saved, and why.'],
+  ['Files/', 1, 'dir', 'Every downloaded file, one folder per type. Inside each, files follow the website\'s own order (unit, then lesson), so each file stays with its lesson.', 'files'],
+  ['site/', 1, 'dir', 'Each page\'s text and pictures, laid out like the website: all the text with every tab and section, screenshots, the page as shown, the original page source, and a network log of every request the page made.', 'site'],
+  ['offline/', 1, 'dir', 'The offline website. It opens the files from Files/.'],
+  ['source/', 1, 'dir', 'The site\'s background data, CSS, JavaScript and fonts. Sign-in data such as tokens is never written here.'],
+  ['_agent_state/', 1, 'dir', 'What it has done, so a page is never mapped twice and a file never downloaded twice. log.txt is what to send if you need help. login_session.json is your signed-in session: anyone with it could use your account.', 'private'],
+];
+const PREVIEW = {
+  checklist: '<div>\u2705 yoursite.com <span style="color:#8C939C">6/6 sections \u2713 \u00b7 33/33 files \u2713</span></div><div style="padding-left:18px">\u2705 units <span style="color:#8C939C">8/8 pages \u2713 \u00b7 11/11 files \u2713</span></div><div style="padding-left:36px">\u2705 Lesson 3 Types of lines</div><div style="padding-left:54px">\u2705 Unit 4 resources.zip</div><div style="padding-left:54px">\u23f3 Bridget Riley - all slides.pdf</div><div style="padding-left:18px">\u2b1c assessment <span style="color:#8C939C">0/4 pages</span></div><div style="padding-left:36px">\u274c Moderation examples.pdf <span style="color:#8C939C">(failed 3 times, see TO DO BY HAND)</span></div>',
+  csv: '<table><tr><th>No</th><th>Type</th><th>File name</th><th>Size (MB)</th><th>How it was found</th><th>Status</th></tr>' +
+    files.slice(0, 7).map((f, i) => '<tr><td>' + (i + 1) + '</td><td>' + f.cat + '</td><td>' + f.name + '</td><td>' + f.mb.toFixed(1) + '</td><td>' + (f.pack ? 'button' : 'link') + '</td><td>saved</td></tr>').join('') + '</table>',
+  check: '<div>## Result</div><div style="color:#fff">**RESULT: COMPLETE** - every page and every file on the list has been saved.</div><br><div>| Type | On the list | Saved |</div><div>| PDF | 18 | 18 |</div><div>| Word | 9 | 9 |</div><div>| Excel | 3 | 3 |</div><div>| ZIP packs | 3 | 3 |</div>',
+  files: '<div>PDF/units/art/lesson-3/Bridget Riley - all slides.pdf</div><div>Microsoft documents/units/art/lesson-1/Lesson plan.docx</div><div>Slides/units/art/lesson-3/Bridget Riley/slide 001.jpg \u2026 all slides.pdf</div><div>Videos/units/art/lesson-3/demo.mp4</div><div>ZIP files/units/art/lesson-3/Unit 4 resources.zip</div><div>Images/  Audio/  Other/</div>',
+  site: '<div>site/units/art/lesson-3/</div><div style="padding-left:18px">Lesson 3 Types of lines.md</div><div style="padding-left:18px">test.md</div><div style="padding-left:18px">screenshot.png, screenshot - tab 3 Print.png</div><div style="padding-left:18px">page - as shown.html</div><div style="padding-left:18px">page - original source.html</div><div style="padding-left:18px">network log.json</div>',
+};
+const treeEl = $('#tree'), detailEl = $('#detail');
+TREE.forEach((it, i) => {
+  const b = document.createElement('button'); b.type = 'button'; b.setAttribute('role', 'option');
+  b.className = 'ind' + it[1]; b.innerHTML = ICON[it[2]]; b.append(document.createTextNode(it[0]));
+  b.addEventListener('click', () => select(i)); treeEl.appendChild(b);
+});
+function select(i) {
+  [...treeEl.children].forEach((b, j) => b.setAttribute('aria-selected', i === j));
+  const it = TREE[i]; detailEl.innerHTML = '';
+  const h = document.createElement('h3'); h.textContent = it[0];
+  const p = document.createElement('p'); p.textContent = it[3]; if (it[4] === 'private') p.className = 'warnbox';
+  detailEl.append(h, p);
+  if (PREVIEW[it[4]]) { const pv = document.createElement('div'); pv.className = 'preview'; pv.innerHTML = PREVIEW[it[4]]; detailEl.append(pv); }
+}
+treeEl.addEventListener('keydown', e => {
+  const items = [...treeEl.children], i = items.indexOf(document.activeElement);
+  if (e.key === 'ArrowDown' && i < items.length - 1) { items[i + 1].focus(); select(i + 1); e.preventDefault(); }
+  if (e.key === 'ArrowUp' && i > 0) { items[i - 1].focus(); select(i - 1); e.preventDefault(); }
+});
+select(3);
+
+// ------------------------------------------------------------------ buttons it never presses (they run from the pointer)
+const BTNS = [
+  ['Log out', 'k2', 'Never pressed. Links that log out or sign out are never opened either, so your session stays put.'],
+  ['Delete', 'k1', 'Never pressed. Delete, remove and destroy are all skipped.'],
+  ['Submit', 'k4', 'Never pressed. It saves a test\'s questions and options but never submits one, so the answers it never displays stay hidden.'],
+  ['Buy', 'k2', 'Never pressed. Buy, pay, checkout and cart are never opened.'],
+  ['Mark as complete', 'k3', 'Never pressed. Your progress on the site stays exactly as it was.'],
+  ['Like', 'k5', 'Never pressed. Likes, favourites, bookmarks and ratings are left alone.'],
+  ['Share', 'k3', 'Never pressed. Nothing is shared, e-mailed or sent.'],
+  ['Assign', 'k4', 'Never pressed. Nothing is assigned to a class.'],
+  ['Download', 'ok', 'This one it does press, while mapping, to see which file it gives, and it stops the request before it reaches the site. The real download happens in step 3, within your allowance.'],
+];
+const field = $('#field'), verdict = $('#verdict');
+const fbs = BTNS.map(([label, k, msg], i) => {
+  const b = document.createElement('button'); b.type = 'button'; b.className = 'fb ' + k; b.textContent = label;
+  b.addEventListener('click', () => {
+    verdict.innerHTML = ''; const s = document.createElement('b'); s.textContent = label + ': '; verdict.append(s, document.createTextNode(msg));
+    if (k !== 'ok') { b.classList.remove('shake'); void b.offsetWidth; b.classList.add('shake'); }
+  });
+  field.appendChild(b); return { el: b, i, flee: k !== 'ok', hx: 0, hy: 0, x: 0, y: 0, vx: 0, vy: 0, w: 0, h: 0 };
+});
+function home() {
+  const W = field.clientWidth, H = field.clientHeight, cols = W > 700 ? 3 : 2;
+  fbs.forEach((b, i) => {
+    b.w = b.el.offsetWidth; b.h = b.el.offsetHeight;
+    const c = i % cols, r = Math.floor(i / cols), rows = Math.ceil(fbs.length / cols);
+    b.hx = (W / cols) * (c + 0.5) - b.w / 2; b.hy = (H / (rows + 0.4)) * (r + 0.7) - b.h / 2;
+    if (!b.x && !b.y) { b.x = b.hx; b.y = b.hy; }
+    b.el.style.transform = 'translate(' + b.x + 'px,' + b.y + 'px)';
+  });
+}
+let fx = -999, fy = -999, fieldRaf = 0;
+field.addEventListener('pointermove', e => { const r = field.getBoundingClientRect(); fx = e.clientX - r.left; fy = e.clientY - r.top; if (!fieldRaf) fieldRaf = requestAnimationFrame(fieldStep); });
+field.addEventListener('pointerleave', () => { fx = fy = -999; if (!fieldRaf) fieldRaf = requestAnimationFrame(fieldStep); });
+function fieldStep() {
+  fieldRaf = 0; if (REDUCE) return;
+  const W = field.clientWidth, H = field.clientHeight; let active = false;
+  fbs.forEach(b => {
+    let tx = b.hx, ty = b.hy;
+    if (b.flee && fx > -900) {
+      const cx = b.x + b.w / 2, cy = b.y + b.h / 2, dx = cx - fx, dy = cy - fy, d = Math.hypot(dx, dy) || 1, reach = 90 + b.w / 2;
+      if (d < reach) { const push = (reach - d) * 1.6; tx = b.x + dx / d * push; ty = b.y + dy / d * push; }
+    }
+    tx = clamp(tx, 6, W - b.w - 6); ty = clamp(ty, 6, H - b.h - 6);
+    b.vx = (b.vx + (tx - b.x) * 0.16) * 0.72; b.vy = (b.vy + (ty - b.y) * 0.16) * 0.72;
+    b.x += b.vx; b.y += b.vy;
+    if (Math.abs(b.vx) + Math.abs(b.vy) > 0.05 || Math.abs(tx - b.x) + Math.abs(ty - b.y) > 0.5) active = true;
+    b.el.style.transform = 'translate(' + b.x.toFixed(1) + 'px,' + b.y.toFixed(1) + 'px)';
+  });
+  if (active) fieldRaf = requestAnimationFrame(fieldStep);
+}
+home(); window.addEventListener('resize', home);
+document.fonts && document.fonts.ready.then(home);
+
+// ------------------------------------------------------------------ allowance planner
+const ids = ['files', 'packs', 'inside', 'allow'], el = Object.fromEntries(ids.map(i => [i, $('#' + i)]));
+let period = 'day';
+$('#period').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; period = b.dataset.p; [...$('#period').children].forEach(x => x.setAttribute('aria-pressed', x === b)); plan(); });
+ids.forEach(i => el[i].addEventListener('input', plan));
+function plan() {
+  let files = +el.files.value, packs = Math.min(+el.packs.value, files);
+  el.packs.max = Math.min(30, files); el.inside.max = Math.max(0, files - packs);
+  let inside = Math.min(+el.inside.value, files - packs); if (!packs) inside = 0;
+  el.inside.disabled = !packs; el.inside.value = inside;
+  const allow = +el.allow.value, downloads = files - inside, runs = Math.max(1, Math.ceil(downloads / allow));
+  ids.forEach(i => $('#o-' + i).textContent = ({ files, packs, inside, allow })[i]);
+  const unit = { day: ['day', 'days'], week: ['week', 'weeks'], month: ['month', 'months'] }[period];
+  $('#r-big').textContent = runs + ' ' + unit[runs === 1 ? 0 : 1];
+  $('#r-text').textContent = downloads + ' download' + (downloads === 1 ? '' : 's') + ' at ' + allow + ' a ' + unit[0] + '. ' +
+    (inside ? inside + ' file' + (inside === 1 ? '' : 's') + ' come out of packs without a download.' : 'No files come out of packs.') + (runs > 1 ? ' Run it again each ' + unit[0] + ', or let --keep-going wait for you.' : '');
+  const days = $('#days'); days.innerHTML = '';
+  let left = downloads, packsLeft = packs, insideLeft = inside, shownRuns = Math.min(runs, 8);
+  for (let r = 0; r < shownRuns; r++) {
+    const row = document.createElement('div'); row.className = 'day';
+    const lab = document.createElement('div'); lab.className = 'lab'; lab.textContent = unit[0][0].toUpperCase() + unit[0].slice(1) + ' ' + (r + 1);
+    const cells = document.createElement('div'); cells.className = 'cells';
+    let n = Math.min(allow, left); left -= n;
+    const pk = Math.min(packsLeft, n); packsLeft -= pk;
+    const html = [];
+    for (let k = 0; k < pk; k++) html.push('<i class="k"></i>');
+    if (r === 0) for (let k = 0; k < Math.min(insideLeft, 160); k++) html.push('<i class="p"></i>');
+    for (let k = 0; k < Math.min(n - pk, 160); k++) html.push('<i></i>');
+    cells.innerHTML = html.join(''); row.append(lab, cells); days.append(row);
+  }
+  if (runs > shownRuns) { const more = document.createElement('div'); more.className = 'lab'; more.style.cssText = 'font:400 13px var(--mono);color:#8C939C'; more.textContent = '\u2026 and ' + (runs - shownRuns) + ' more'; days.append(more); }
+}
+plan();
+
+// ------------------------------------------------------------------ command builder
+let os = 'win';
+const F = id => $('#' + id);
+F('os').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; const was = os; os = b.dataset.os; [...F('os').children].forEach(x => x.setAttribute('aria-pressed', x === b)); if (was !== os) F('f-out').value = os === 'win' ? 'G:\\My Drive\\SiteBackup' : '~/Google Drive/My Drive/SiteBackup'; build(); });
+F('f-out').value = 'G:\\My Drive\\SiteBackup';
+F('form').addEventListener('input', build); F('form').addEventListener('change', build);
+function q(v) { return /[\s"'&|^<>]/.test(v) ? '"' + v.replace(/"/g, '\\"') + '"' : v; }
+function build() {
+  let url = F('f-url').value.trim() || 'https://www.yoursite.com/dashboard';
+  if (!/^https?:\/\//i.test(url)) url = 'https://' + url.replace(/^\/+/, '');
+  const parts = [[os === 'win' ? 'python' : 'python3', 'site_grabber.py', q(url)]];
+  const add = (...a) => parts.push(a);
+  const login = F('f-login').value.trim(); if (login) add('--login-url', q(/^https?:\/\//i.test(login) ? login : 'https://' + login));
+  if (F('c-auto').checked) add('--auto-login');
+  add('--out', q(F('f-out').value.trim() || 'SiteBackup'));
+  const max = +F('f-max').value || 0; if (max > 0) { add('--max-downloads', String(max)); if (F('f-period').value !== 'day') add('--limit-period', F('f-period').value); }
+  const delay = F('f-delay').value; if (delay !== '' && +delay !== 3) add('--download-delay', String(+delay));
+  const only = F('f-only').value.trim(); if (only) add('--only-under', q(only));
+  if (F('c-review').checked) add('--review');
+  if (F('c-list').checked) add('--list-only');
+  if (F('c-hide').checked) add('--hide-browser');
+  if (F('c-keep').checked && max > 0) add('--keep-going');
+  if (F('c-noimg').checked) add('--no-images');
+  if (F('c-novid').checked) add('--no-videos');
+  const cont = os === 'win' ? ' ^' : ' \\';
+  const out = []; let line = '';
+  parts.forEach((p, i) => {
+    const s = p.join(' ');
+    if (i === 0) { line = s; return; }
+    if ((line + ' ' + s).length > 64) { out.push(line + cont); line = '    ' + s; } else line += ' ' + s;
+  });
+  out.push(line);
+  F('cmd').textContent = out.join('\n');
+  F('cmd-note').textContent = (F('c-keep').checked && !max ? '--keep-going only matters with a download limit, so it is left out. ' : '') +
+    'Run it in the CEREBRO folder. ' + (F('c-auto').checked ? 'It asks for your username and password in the window (the password stays hidden and is never written to a file), or reads SITE_USER and SITE_PASS.' : 'You sign in yourself in the browser window, then press Enter in the black window.');
+}
+build();
+F('copy').addEventListener('click', async () => {
+  const text = F('cmd').textContent;
+  try { await navigator.clipboard.writeText(text); }
+  catch { const r = document.createRange(); r.selectNodeContents(F('cmd')); const s = getSelection(); s.removeAllRanges(); s.addRange(r); document.execCommand('copy'); s.removeAllRanges(); }
+  F('copy').textContent = 'Copied'; setTimeout(() => F('copy').textContent = 'Copy', 1600);
+});
+})();
+</script>
+</body>
+</html>
