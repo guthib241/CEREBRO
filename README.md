@@ -1,22 +1,21 @@
 <div align="center">
 
-<a href="https://guthib241.github.io/CEREBRO/"><img src="assets/cerebro-banner.svg" alt="CEREBRO: a complete offline copy of a website you log into" width="100%"></a>
+<img src="assets/cerebro-banner.svg" alt="CEREBRO: a complete offline copy of a website you log into" width="100%">
 
 <p>
-<a href="https://guthib241.github.io/CEREBRO/"><img alt="Live site: open it" src="https://img.shields.io/badge/live_site-open_it-FF3B5C?style=flat-square&labelColor=000000"></a>
-<a href="#run-it"><img alt="Python 3.10 or newer" src="https://img.shields.io/badge/python-3.10%2B-F048D2?style=flat-square&labelColor=000000"></a>
-<a href="#run-it"><img alt="Runs on Windows, macOS and Linux" src="https://img.shields.io/badge/runs_on-Windows_%7C_macOS_%7C_Linux-7466FF?style=flat-square&labelColor=000000"></a>
-<a href="#download-allowances"><img alt="Download limits respected" src="https://img.shields.io/badge/download_limits-respected-2E9BFF?style=flat-square&labelColor=000000"></a>
-<a href="#when-something-goes-wrong"><img alt="Resumes where it stopped" src="https://img.shields.io/badge/resumes-where_it_stopped-29E0A4?style=flat-square&labelColor=000000"></a>
-<a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-E9ECEF?style=flat-square&labelColor=000000"></a>
+<a href="#run-it"><img alt="Python 3.10 or newer" src="https://img.shields.io/badge/python-3.10%2B-FF3B5C?style=flat-square&labelColor=000000"></a>
+<a href="#run-it"><img alt="Runs on Windows, macOS and Linux" src="https://img.shields.io/badge/runs_on-Windows_%7C_macOS_%7C_Linux-F048D2?style=flat-square&labelColor=000000"></a>
+<a href="#download-allowances"><img alt="Download limits respected" src="https://img.shields.io/badge/download_limits-respected-7466FF?style=flat-square&labelColor=000000"></a>
+<a href="#when-something-goes-wrong"><img alt="Resumes where it stopped" src="https://img.shields.io/badge/resumes-where_it_stopped-2E9BFF?style=flat-square&labelColor=000000"></a>
+<a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-29E0A4?style=flat-square&labelColor=000000"></a>
 </p>
 
-<a href="https://guthib241.github.io/CEREBRO/"><b>Live site</b></a>&emsp;
 <a href="#run-it"><b>Run it</b></a>&emsp;
 <a href="#how-it-works"><b>How it works</b></a>&emsp;
 <a href="#what-you-get"><b>What you get</b></a>&emsp;
 <a href="#every-option"><b>Options</b></a>&emsp;
-<a href="docs/GUIDE.md"><b>Full guide</b></a>
+<a href="docs/GUIDE.md"><b>Full guide</b></a>&emsp;
+<a href="LICENSE"><b>License</b></a>
 
 </div>
 
@@ -27,7 +26,7 @@ CEREBRO opens a browser, signs in to a website you have an account on, and makes
 It is slow on purpose. It maps the whole site before it downloads anything, it never goes over your download allowance, and it never presses anything that changes your account. It finishes with a report that says **COMPLETE**, or lists exactly what is still missing.
 
 > [!TIP]
-> **Try it without installing anything.** The [live site](https://guthib241.github.io/CEREBRO/) replays a full run you can scrub through, with a site map you can explore and a command builder.
+> **Play with it.** After you download CEREBRO, open [`docs/index.html`](docs/index.html) in your browser. It replays a full run you can scrub through, and the site map reacts to your mouse: the tracts bend away from the cursor, a click sends pulses down them, and hovering a file shows when it was saved.
 
 ## How it works
 
@@ -291,7 +290,7 @@ Only use CEREBRO on a site whose content you're allowed to keep. Teacher-resourc
 
 ## License
 
-CEREBRO is released under the [MIT License](LICENSE). The two fonts the live site ships in `docs/assets/fonts` keep their own SIL Open Font License.
+CEREBRO is released under the [MIT License](LICENSE). The two fonts in `docs/assets/fonts` keep their own SIL Open Font License.
 
 <br>
 
