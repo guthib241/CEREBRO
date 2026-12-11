@@ -85,6 +85,14 @@ A browser window opens and signs in. If the site asks for a code or a captcha, c
 
 ## What you get
 
+<img src="assets/cerebro-output.svg" alt="The website's sections and pages on the left. On the right, the SiteBackup folder fills: the offline website, the checklist, the list, the completeness check saying COMPLETE, and every file sorted by type" width="100%">
+
+Everything goes into one folder, inside your Google Drive if you like. Each file lands in a folder for its type, in the website's own order, so it stays next to the rest of its lesson. Double-click **`OPEN WEBSITE OFFLINE.html`** to use the site without internet, or open **`CHECKLIST.html`** to see every page and file with a tick.
+
+<details>
+<summary><b>The whole folder, file by file</b></summary>
+<br>
+
 ```
 SiteBackup/                          (inside your Google Drive folder)
   OPEN WEBSITE OFFLINE.html          ← double-click to use the website offline
@@ -110,32 +118,32 @@ SiteBackup/                          (inside your Google Drive folder)
   source/                            ← the site's background data, CSS, JavaScript and fonts
 ```
 
-<details>
-<summary><b>Everything it finds on a site, and what it saves</b></summary>
-<br>
+</details>
+
+### Everything it finds on a site, and what it saves
 
 | On the website | What you get |
 |:--|:--|
-| Lesson plans, worksheets, templates, knowledge organisers, quizzes, tracking sheets, curriculum plans, checklists, teacher guides, parent letters (PDF and Word) | Every file, from links, **Download** buttons, **Print** buttons and **download menus**, so both the Word and PDF versions |
-| "Download all resources", unit and resource packs (.zip) | Every pack, saved once even if it appears on many pages, plus `ZIP_CONTENTS.csv`. Files on the page that are inside the pack are taken out of it, with no extra downloads |
-| Downloadable slide decks (PDF / PowerPoint) | Every file |
-| **Interactive presentations** with **Get started**, and classroom presentation mode | Stepped through **slide by slide**: a picture and the text of each slide, **one PDF of all slides**, and an offline slide viewer. It also opens **every hand-icon spot on every slide** and keeps a picture of what each one shows |
-| Pages, tabs, section buttons, accordions, ⌄ buttons, "Load more" lists, "Read more" buttons, cards | The full text of every page, tab and section, screenshots, and a working offline copy |
-| Images, and the site's own audio and video files | Saved |
-| Videos played through **Vimeo / YouTube** | **Listed, not downloaded**: title, page and link of each one in `streamed_videos.csv`. In the offline copy they play when you're online |
-| Links to other websites | Listed in `outside_websites.csv` (not visited) |
-| Tests and quizzes | Questions and answer options. It never submits anything |
-| What **Inspect** and **View page source** show | The original page source, the page as shown, the data the site loads, and the site's CSS, JavaScript and fonts |
-
-</details>
+| <img src="assets/icons/documents.svg" width="20" height="20" alt="">&nbsp; Lesson plans, worksheets, templates, knowledge organisers, quizzes, tracking sheets, curriculum plans, checklists, teacher guides, parent letters (PDF and Word) | Every file, from links, **Download** buttons, **Print** buttons and **download menus**, so both the Word and PDF versions |
+| <img src="assets/icons/packs.svg" width="20" height="20" alt="">&nbsp; "Download all resources", unit and resource packs (.zip) | Every pack, saved once even if it appears on many pages, plus `ZIP_CONTENTS.csv`. Files on the page that are inside the pack are taken out of it, with no extra downloads |
+| <img src="assets/icons/slides.svg" width="20" height="20" alt="">&nbsp; Downloadable slide decks (PDF / PowerPoint) | Every file |
+| <img src="assets/icons/presentations.svg" width="20" height="20" alt="">&nbsp; **Interactive presentations** with **Get started**, and classroom presentation mode | Stepped through **slide by slide**: a picture and the text of each slide, **one PDF of all slides**, and an offline slide viewer. It also opens **every hand-icon spot on every slide** and keeps a picture of what each one shows |
+| <img src="assets/icons/pages.svg" width="20" height="20" alt="">&nbsp; Pages, tabs, section buttons, accordions, ⌄ buttons, "Load more" lists, "Read more" buttons, cards | The full text of every page, tab and section, screenshots, and a working offline copy |
+| <img src="assets/icons/media.svg" width="20" height="20" alt="">&nbsp; Images, and the site's own audio and video files | Saved |
+| <img src="assets/icons/streamed.svg" width="20" height="20" alt="">&nbsp; Videos played through **Vimeo / YouTube** | **Listed, not downloaded**: title, page and link of each one in `streamed_videos.csv`. In the offline copy they play when you're online |
+| <img src="assets/icons/outside.svg" width="20" height="20" alt="">&nbsp; Links to other websites | Listed in `outside_websites.csv` (not visited) |
+| <img src="assets/icons/quizzes.svg" width="20" height="20" alt="">&nbsp; Tests and quizzes | Questions and answer options. It never submits anything |
+| <img src="assets/icons/source.svg" width="20" height="20" alt="">&nbsp; What **Inspect** and **View page source** show | The original page source, the page as shown, the data the site loads, and the site's CSS, JavaScript and fonts |
 
 ## What it never presses
 
-<kbd>Log out</kbd>&nbsp; <kbd>Delete</kbd>&nbsp; <kbd>Submit</kbd>&nbsp; <kbd>Buy</kbd>&nbsp; <kbd>Mark as complete</kbd>&nbsp; <kbd>Like</kbd>&nbsp; <kbd>Share</kbd>&nbsp; <kbd>Assign</kbd>
+<img src="assets/cerebro-never.svg" alt="A lesson page with Log out, Delete, Submit, Buy, Mark as complete, Like, Share, Assign and Download. The pointer tries Delete, Mark as complete and Assign, and each one is never pressed. Download is pressed while mapping, to see which file it gives, and the request is stopped before it reaches the site" width="100%">
 
-Nothing on your account changes. Links that would log out, delete, buy, cancel, unsubscribe or reset a password are never opened. While mapping, an icon button that might change your account, such as a heart or "add to planner", lets nothing through.
+Nothing on your account changes. CEREBRO never presses **Log out, Delete, Submit, Buy, Mark as complete, Like, Share** or **Assign**, and never opens a link that would log out, delete, buy, cancel, unsubscribe or reset a password. While mapping, an icon button that might change your account, such as a heart or "add to planner", lets nothing through.
 
 ## Download allowances
+
+<img src="assets/cerebro-allowance.svg" alt="One run with an allowance of 20 a day: it maps 33 pages without downloading anything, writes the list, downloads packs first, takes 9 files out of packs for free, stops at 20, waits for midnight, gets the last 4 files at 00:10 and reports COMPLETE at 00:12" width="100%">
 
 Many teacher platforms allow only a certain number of downloads per day or month. CEREBRO respects that limit and never tries to get around it.
 
