@@ -1,0 +1,297 @@
+<div align="center">
+
+<a href="https://guthib241.github.io/CEREBRO/"><img src="assets/cerebro-banner.svg" alt="CEREBRO: a complete offline copy of a website you log into" width="100%"></a>
+
+<p>
+<a href="https://guthib241.github.io/CEREBRO/"><img alt="Live site: open it" src="https://img.shields.io/badge/live_site-open_it-FF3B5C?style=flat-square&labelColor=000000"></a>
+<a href="#run-it"><img alt="Python 3.10 or newer" src="https://img.shields.io/badge/python-3.10%2B-F048D2?style=flat-square&labelColor=000000"></a>
+<a href="#run-it"><img alt="Runs on Windows, macOS and Linux" src="https://img.shields.io/badge/runs_on-Windows_%7C_macOS_%7C_Linux-7466FF?style=flat-square&labelColor=000000"></a>
+<a href="#download-allowances"><img alt="Download limits respected" src="https://img.shields.io/badge/download_limits-respected-2E9BFF?style=flat-square&labelColor=000000"></a>
+<a href="#when-something-goes-wrong"><img alt="Resumes where it stopped" src="https://img.shields.io/badge/resumes-where_it_stopped-29E0A4?style=flat-square&labelColor=000000"></a>
+</p>
+
+<a href="https://guthib241.github.io/CEREBRO/"><b>Live site</b></a>&emsp;
+<a href="#run-it"><b>Run it</b></a>&emsp;
+<a href="#how-it-works"><b>How it works</b></a>&emsp;
+<a href="#what-you-get"><b>What you get</b></a>&emsp;
+<a href="#every-option"><b>Options</b></a>&emsp;
+<a href="docs/GUIDE.md"><b>Full guide</b></a>
+
+</div>
+
+<br>
+
+CEREBRO opens a browser, signs in to a website you have an account on, and makes a complete copy that works without internet. It saves every page, tab and hidden section, and every worksheet, slide deck and resource pack. It was built for teacher-resource platforms, where the good material sits behind Download buttons, section tabs and daily download limits.
+
+It is slow on purpose. It maps the whole site before it downloads anything, it never goes over your download allowance, and it never presses anything that changes your account. It finishes with a report that says **COMPLETE**, or lists exactly what is still missing.
+
+> [!TIP]
+> **Try it without installing anything.** The [live site](https://guthib241.github.io/CEREBRO/) replays a full run you can scrub through, with a site map you can explore and a command builder.
+
+## How it works
+
+<img src="assets/cerebro-steps.svg" alt="The four steps: 1 Map, 2 List, 3 Download, 4 Check" width="100%">
+
+| | Step | What happens |
+|:-:|:--|:--|
+| **1** | **Map** | It visits every page once and finds everything, but downloads nothing yet. It reads each page three ways: the page source, the page as shown, and the data the page loads in the background (what *Inspect › Network* shows). It follows every link and opens every tab, section button, "Show more" and "Load more". It presses Download and Print buttons only to see which file each one gives, and stops the request before it reaches the site, so **mapping never uses your download allowance**. |
+| **2** | **List** | It writes one list of everything it found, with counts: pages, documents, packs, presentations, images, videos and outside websites. You can check the list first and leave things out. |
+| **3** | **Download** | It downloads the list one file at a time, 3 seconds apart. **Packs come first**, and a file that is already inside a pack is taken from the pack instead of being downloaded again. When your allowance is used up it stops, and the rest waits for the next run. |
+| **4** | **Check** | It links the offline copy to the saved files and compares what was saved with the list. The result is **COMPLETE**, or a list of exactly what is missing. |
+
+## Watch it work
+
+<img src="assets/cerebro-console.svg" alt="A run in the console: it reuses last time's answers, signs in, maps 33 pages, writes the list, downloads 33 files packs first and reports COMPLETE" width="100%">
+
+Everything the program prints is in plain words, and two progress bars update at the bottom of the window. While it runs, open **`CHECKLIST.html`** in your browser: it shows the whole site as a tree (main site, sections, every page, every file), and each box ticks itself when that item is done: ✅ done, ⬜ waiting, ⏳ working on it now, ❌ couldn't.
+
+## Run it
+
+**You need** Python 3.10 or newer, ffmpeg (for videos that stream in pieces), and about ten minutes for setup. Google Drive for desktop is optional: save into your Drive folder and the copy is on every device you use.
+
+1. Install **Python** from [python.org/downloads](https://www.python.org/downloads/). On Windows, tick **Add python.exe to PATH** on the installer's first screen.
+2. Install **ffmpeg**: `winget install ffmpeg` on Windows, or `brew install ffmpeg` on a Mac.
+3. Download this repository (**Code › Download ZIP**) and unzip it, for example onto your Desktop.
+4. Start it:
+
+| Windows | macOS and Linux |
+|:--|:--|
+| Double-click **`start_windows.bat`** in the unzipped folder (not inside the ZIP). | Open Terminal in the folder and run **`bash start_mac_linux.sh`**. |
+
+The first start installs what it needs: Playwright with its Chromium browser, and three small libraries (requests, markdownify and Pillow). Then the program asks its questions.
+
+<details>
+<summary><b>The questions it asks</b></summary>
+<br>
+
+Type the answers any way you like. Quotes and spaces are fine, and `https://` is added if you leave it out. Each answer is checked, and if something can't work it explains why and asks again.
+
+1. **Website address**: the page you see after logging in, for example `https://site.com/dashboard`.
+2. **Login page address**: press Enter if it's on the same website.
+3. **Folder to save everything in**: it suggests your Google Drive folder if it finds one, and checks that it can save there.
+4. **Download limit**: how many files your account may download per day. Press Enter if there's no limit.
+5. **Stop after the list?** `y` lets you check the list before anything is downloaded.
+6. **Hide the browser after you log in?** `y` is best for Remote Desktop and for running overnight.
+7. **When the download limit is used up, wait and carry on by itself?** `y` keeps it going day after day without you.
+8. **Username** and **password**: you type these into the program on your own computer. The password stays hidden while you type and is never written to a file. It is kept in memory only while the program runs, so it can sign in again by itself if the site logs it out in the night.
+
+Yes/no questions also accept `ha`, `haan` and `nahi`.
+
+Next time, it shows your answers and asks *"Use them again?"*: just press Enter. Answers are saved in `my_answers.json`, never the password.
+
+</details>
+
+A browser window opens and signs in. If the site asks for a code or a captcha, complete it **in that window**, then press **Enter** in the black window. After that the browser hides itself (if you said `y` to question 6) and the work starts.
+
+## What you get
+
+```
+SiteBackup/                          (inside your Google Drive folder)
+  OPEN WEBSITE OFFLINE.html          ← double-click to use the website offline
+  Open website offline (Windows).bat ← the same, best quality
+  CHECKLIST.html                     ← the whole site as a tree with tick boxes
+  TO DO BY HAND.html                 ← only if something needs you: each item with its link
+  LIST summary.html                  ← counts of everything found
+  LIST.csv                           ← every file, one row each (opens in Excel)
+  COMPLETENESS_CHECK.md              ← proof nothing was missed, or exactly what's left
+  INDEX.md                           ← map of the whole site
+  files_manifest.csv                 ← every saved file, with its size and page
+  streamed_videos.csv                ← every Vimeo / YouTube video, with page and link
+  outside_websites.csv               ← every other website the pages link to
+  ZIP_CONTENTS.csv                   ← what's inside each ZIP pack
+  NOT_SAVED.md                       ← anything not saved, and why
+
+  Files/                             ← every downloaded file, one folder per type:
+    PDF/   Microsoft documents/   Slides/   Videos/   ZIP files/   Images/   Audio/   Other/
+                                       inside each, files follow the website's own order
+                                       (unit, then lesson), so each file stays with its lesson
+  site/                              ← each page's text and pictures, laid out like the website
+  offline/                           ← the offline website; it opens the files from Files/
+  source/                            ← the site's background data, CSS, JavaScript and fonts
+```
+
+<details>
+<summary><b>Everything it finds on a site, and what it saves</b></summary>
+<br>
+
+| On the website | What you get |
+|:--|:--|
+| Lesson plans, worksheets, templates, knowledge organisers, quizzes, tracking sheets, curriculum plans, checklists, teacher guides, parent letters (PDF and Word) | Every file, from links, **Download** buttons, **Print** buttons and **download menus**, so both the Word and PDF versions |
+| "Download all resources", unit and resource packs (.zip) | Every pack, saved once even if it appears on many pages, plus `ZIP_CONTENTS.csv`. Files on the page that are inside the pack are taken out of it, with no extra downloads |
+| Downloadable slide decks (PDF / PowerPoint) | Every file |
+| **Interactive presentations** with **Get started**, and classroom presentation mode | Stepped through **slide by slide**: a picture and the text of each slide, **one PDF of all slides**, and an offline slide viewer. It also opens **every hand-icon spot on every slide** and keeps a picture of what each one shows |
+| Pages, tabs, section buttons, accordions, ⌄ buttons, "Load more" lists, "Read more" buttons, cards | The full text of every page, tab and section, screenshots, and a working offline copy |
+| Images, and the site's own audio and video files | Saved |
+| Videos played through **Vimeo / YouTube** | **Listed, not downloaded**: title, page and link of each one in `streamed_videos.csv`. In the offline copy they play when you're online |
+| Links to other websites | Listed in `outside_websites.csv` (not visited) |
+| Tests and quizzes | Questions and answer options. It never submits anything |
+| What **Inspect** and **View page source** show | The original page source, the page as shown, the data the site loads, and the site's CSS, JavaScript and fonts |
+
+</details>
+
+## What it never presses
+
+<kbd>Log out</kbd>&nbsp; <kbd>Delete</kbd>&nbsp; <kbd>Submit</kbd>&nbsp; <kbd>Buy</kbd>&nbsp; <kbd>Mark as complete</kbd>&nbsp; <kbd>Like</kbd>&nbsp; <kbd>Share</kbd>&nbsp; <kbd>Assign</kbd>
+
+Nothing on your account changes. Links that would log out, delete, buy, cancel, unsubscribe or reset a password are never opened. While mapping, an icon button that might change your account, such as a heart or "add to planner", lets nothing through.
+
+## Download allowances
+
+Many teacher platforms allow only a certain number of downloads per day or month. CEREBRO respects that limit and never tries to get around it.
+
+- **Mapping and listing use none of your allowance.** When it presses a Download button to see which file it gives, it stops the request before it reaches the site.
+- In step 3 it counts **every file it downloads** and stops when your allowance is used up. Pages, text, screenshots and images don't count. A presentation saved slide by slide counts as one download.
+- If the site says the limit is reached ("You have reached your daily download limit"), it stops at once, even if you didn't enter a number.
+- **Packs come first**, because one pack holds many resources for a single download.
+- Run it again after your limit resets, with the same answers. It downloads exactly the files still waiting, never the same file twice, until the check says **COMPLETE**. If your allowance resets monthly, add `--limit-period month`.
+
+## When something goes wrong
+
+It keeps its progress in the `_agent_state` folder, so every page and file has its own status. A page is never mapped twice and a file is **never downloaded twice**, however many times you run it.
+
+```mermaid
+flowchart LR
+    W(["Working"]) -->|"internet drops,<br/>browser crashes"| S["Saves everything"]
+    S --> P["Waits 30 seconds"]
+    P --> Q{"Got further than<br/>last time?"}
+    Q -->|"yes"| W
+    Q -->|"no, 5 times in a row"| X["Stops and says why<br/>in plain words"]
+    W -->|"site logs it out"| R["Signs in again by itself"]
+    R --> W
+    W -->|"site wants a code<br/>or a captcha"| B["Opens the browser<br/>window for you"]
+    B --> W
+```
+
+Press **Ctrl+C** at any time to stop. Start it again, press Enter to use the same answers, and it continues where it stopped, in the same step. If it ever has to give up, everything is written to `_agent_state/log.txt` inside your save folder: send that file if you need help.
+
+What it couldn't do is listed at the end, in the window and in **`TO DO BY HAND.html`**. Only real problems go there (a file that failed 3 times, a page that never opened), each with the exact link, what to click and which folder to save the file in.
+
+## More
+
+<details>
+<summary><b>Run it all night on another PC (Remote Desktop)</b></summary>
+<br>
+
+1. Start it on that PC as above, answer `y` to questions 6 and 7, and log in.
+2. When you see *"Signed in. The browser now works hidden"*, you can **close the Remote Desktop window** (the X at the top). That only disconnects, and the program keeps working. **Don't choose "Sign out"**: that closes everything.
+3. It **keeps that PC from going to sleep** while it works. The PC must stay switched on and connected to the internet.
+4. To check on it, connect again and look at the black window, or open `CHECKLIST.html`. If the save folder is in Google Drive, you can open the checklist from your laptop's Drive too.
+5. If the PC restarted in the night (Windows updates do that), just start it again. It continues where it stopped.
+
+Mapping takes about 10 to 60 seconds per page. Downloading takes a few seconds per file, because it pauses between files on purpose. A big site can take a night or more.
+
+</details>
+
+<details>
+<summary><b>Check the list before downloading</b></summary>
+<br>
+
+Answer `y` to *"Stop after the list?"* (or use `--review`) and it stops after step 2 and shows the counts. It also writes:
+
+- **`LIST summary.html`**: how many pages, documents (by type), packs, presentations, images, videos and outside websites were found, page by page.
+- **`LIST.csv`**: every file, one row each. To leave something out, **delete its row** in Excel and save the file as CSV (keep the `ID` column).
+
+Then press **Enter** to start downloading. Or close the window and run it again whenever you're ready: it starts with the download.
+
+</details>
+
+<details>
+<summary><b>Open the offline website</b></summary>
+<br>
+
+- **Simplest:** double-click **`OPEN WEBSITE OFFLINE.html`**.
+- **Best quality:** double-click **`Open website offline (Windows).bat`** (Mac: `Open website offline (Mac-Linux).command`). This runs a tiny private web server on your computer so the copy behaves exactly like the real site.
+
+In the offline copy, links and menus work, tabs and section buttons switch, Download and Print buttons open the saved file, the site's own videos play, and presentations open in a slide viewer (arrow keys, a click, or full screen).
+
+To keep it on your laptop without internet, right-click the `SiteBackup` folder in Google Drive for desktop and choose **Offline access › Available offline**.
+
+</details>
+
+<details>
+<summary><b>What can't be copied</b></summary>
+<br>
+
+- **Vimeo and YouTube videos.** The site only streams these, so each one is listed with its title, page and link instead.
+- **Protected (DRM) videos.** CEREBRO doesn't break that protection.
+- **Features that need the website's server**, such as search, filters, submitting a test, progress tracking and comments. The pages look as they did, but those buttons can't work offline.
+- **Things that only appear after typing or choosing a filter.** It doesn't type into search boxes or change filters. Resources are normally also reachable through unit and lesson pages, which it does visit.
+- **Test answers the site never displays.** Questions and options are saved; it never submits a test to reveal answers.
+- Pages on other websites are listed, not visited.
+- Rarely, a site counts a download as soon as a button *asks* for the file's link. On such a site, mapping may use a few downloads of your allowance.
+
+</details>
+
+### Every option
+
+Started with no website address (as `start_windows.bat` does), it asks its questions. Started with one, it uses these options instead:
+
+```bat
+python site_grabber.py https://site.com/dashboard --login-url https://site.com/login ^
+    --auto-login --out "G:\My Drive\SiteBackup" --max-downloads 20 --review
+```
+
+<details>
+<summary><b>All options, with their defaults</b></summary>
+<br>
+
+| Option | Default | What it does |
+|:--|:--|:--|
+| `URL` | asks | The start page, the one you see after logging in |
+| `--out FOLDER` | `SiteBackup` | Where to save. Point it inside your Google Drive folder |
+| `--login-url URL` | start page | The login page, if it's different |
+| `--auto-login` | off | Types your username and password in for you. It asks for them (password hidden), or reads `SITE_USER` and `SITE_PASS` |
+| `--review` | off | Stop after the list so you can check it |
+| `--list-only` | off | Only map the site and make the list; download on a later run |
+| `--max-downloads N` | `0` (no limit) | Your download allowance per period; the rest waits for the next run |
+| `--limit-period` | `day` | When your allowance resets: `day`, `week`, `month` or `run` |
+| `--download-delay S` | `3` | Seconds to wait between file downloads |
+| `--keep-going` | off | When the limit is used up, wait for it to reset and carry on |
+| `--hide-browser` | off | After you sign in, work with a hidden browser |
+| `--headless` | off | Hide the browser window from the start (only after a first run that saved the login) |
+| `--only-under PATH` | whole site | Only pages whose address starts with this, e.g. `/units/` |
+| `--also-host HOST` | none | Treat another domain as part of the site (repeatable) |
+| `--skip REGEX` | none | Leave out matching pages, e.g. `"forum\|blog"` |
+| `--max-pages N` | `0` (no limit) | Stop mapping after this many pages |
+| `--max-depth N` | no limit | How many links deep to follow from the start page |
+| `--delay S` | `1` | Seconds to wait on each page while mapping (raise it for slow sites) |
+| `--workers N` | `3` | Design files (CSS, JavaScript, fonts) fetched at the same time |
+| `--max-expand N` | `150` | Most accordions and "Show more" sections opened per page |
+| `--max-load-more N` | `100` | Most presses of "Load more" per page |
+| `--max-buttons N` | `150` | Most download and video buttons pressed per page while mapping |
+| `--max-explore N` | `80` | Most "Read more" buttons and cards tried per page |
+| `--max-slides N` | `300` | Most slides per presentation |
+| `--slide-wait MS` | `900` | Milliseconds to wait after moving to the next slide |
+| `--max-hotspots N` | `10` | Most interactive elements opened per slide |
+| `--no-hotspots` | off | Don't open interactive elements, only the slides themselves |
+| `--min-image-bytes N` | `0` | Skip images smaller than this, e.g. `3000` to drop tiny icons |
+| `--rclone REMOTE` | none | Upload with rclone when finished, e.g. `gdrive:SiteBackup` |
+| `--no-buttons` `--no-explore` `--no-tabs` `--no-slides` `--no-sitemap` | off | Skip that part of mapping |
+| `--no-source` | off | Don't save page source and background data |
+| `--no-offline` | off | Skip the offline website and just save the content |
+| `--no-images` `--no-videos` `--no-screenshots` | off | Leave those out |
+| `--restart` | off | Ignore saved progress and start from scratch |
+| `--relogin` | off | Log in again when continuing |
+
+`python site_grabber.py --help` prints the same list.
+
+</details>
+
+### Spin the wordmark
+
+GitHub opens `.stl` files in a 3D viewer you can rotate and zoom: **[open the CEREBRO wordmark in 3D](assets/cerebro-wordmark.stl)**. It's the logo's eleven slices, each stepped back like a stack of scans.
+
+## Keep it private, use it fairly
+
+> [!IMPORTANT]
+> `SiteBackup/_agent_state/login_session.json` holds your signed-in session, so anyone with it could use your account. Don't share the `SiteBackup` folder until you've deleted `_agent_state`; you can delete it once the check says **COMPLETE**. Sign-in data from the site, such as tokens, is never written into `source/` or the network logs.
+
+Only use CEREBRO on a site whose content you're allowed to keep. Teacher-resource platforms usually license their materials for your own school's use, so keep the copy for that.
+
+<br>
+
+<div align="center">
+
+<sub>The program inside is <code>site_grabber.py</code>, and its window still introduces itself by that original name. The full manual, section by section, is in <a href="docs/GUIDE.md">docs/GUIDE.md</a>.</sub>
+
+</div>
