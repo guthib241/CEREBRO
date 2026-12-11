@@ -271,7 +271,7 @@ footer p{margin:0;max-width:64ch}
         <p>The console during this run, word for word. It starts after school, maps 33 pages, uses up a 20-a-day allowance, waits for midnight and finishes by itself.</p>
       </div>
       <div class="term">
-        <div class="tbar"><div class="ttab"><svg viewBox="0 0 13 13" aria-hidden="true"><rect x=".6" y=".6" width="11.8" height="11.8" rx="1.5" fill="none" stroke="#8C939C"/><path d="M3 4.5l2.2 2-2.2 2" fill="none" stroke="#8C939C"/></svg>Site Grabber</div><div class="tctl" aria-hidden="true"><span>&#8212;</span><span>&#9633;</span><span>&#10005;</span></div></div>
+        <div class="tbar"><div class="ttab"><svg viewBox="0 0 13 13" aria-hidden="true"><rect x=".6" y=".6" width="11.8" height="11.8" rx="1.5" fill="none" stroke="#8C939C"/><path d="M3 4.5l2.2 2-2.2 2" fill="none" stroke="#8C939C"/></svg>CEREBRO</div><div class="tctl" aria-hidden="true"><span>&#8212;</span><span>&#9633;</span><span>&#10005;</span></div></div>
         <div class="screen" id="screen" tabindex="0" aria-label="Console output"></div>
         <div class="tstatus" id="tstatus" aria-hidden="true"></div>
       </div>
@@ -452,7 +452,7 @@ footer p{margin:0;max-width:64ch}
 <footer>
   <div class="wrap">
     <p>Only use CEREBRO on a site whose content you're allowed to keep. Teacher-resource platforms usually license their materials for your own school's use, so keep the copy for that.</p>
-    <a href="https://github.com/guthib241/CEREBRO">CEREBRO on GitHub</a>
+    <span><a href="https://github.com/guthib241/CEREBRO">CEREBRO on GitHub</a>&emsp;<a href="https://github.com/guthib241/CEREBRO/blob/main/LICENSE">MIT License</a></span>
   </div>
 </footer>
 
@@ -643,8 +643,8 @@ pages.forEach(p => visit.push({ path: p.path, section: p.section, page: p }));
 const MAP_END = MAP0 + visit.length * MAPDT, LIST_T = MAP_END + 0.27, DL_T = LIST_T + 1.4;
 anchor(0, '17:41:00'); anchor(3.0, '17:41:19'); anchor(MAP_END, '17:58:35'); anchor(DL_T, '17:58:41');
 
-say(0, 'C:\\Users\\you\\Desktop\\CEREBRO>python site_grabber.py ' + SITE_URL + '/dashboard --login-url ' + SITE_URL + '/login --auto-login --out "' + OUT + '" --max-downloads 20 --keep-going --hide-browser --no-images', 'cmd');
-say(0.35, stamp(0.35) + ' Site Grabber started: ' + SITE_URL + '/dashboard -> ' + OUT);
+say(0, 'C:\\Users\\you\\Desktop\\CEREBRO>python cerebro.py ' + SITE_URL + '/dashboard --login-url ' + SITE_URL + '/login --auto-login --out "' + OUT + '" --max-downloads 20 --keep-going --hide-browser --no-images', 'cmd');
+say(0.35, stamp(0.35) + ' CEREBRO started: ' + SITE_URL + '/dashboard -> ' + OUT);
 say(0.45, stamp(0.45) + " The computer won't go to sleep while the agent works.");
 say(0.7, stamp(0.7) + ' Opening ' + SITE_URL + '/login');
 say(1.0, 'Username / email: you@school.example');
@@ -1193,7 +1193,7 @@ function q(v) { return /[\s"'&|^<>]/.test(v) ? '"' + v.replace(/"/g, '\\"') + '"
 function build() {
   let url = F('f-url').value.trim() || 'https://www.yoursite.com/dashboard';
   if (!/^https?:\/\//i.test(url)) url = 'https://' + url.replace(/^\/+/, '');
-  const parts = [[os === 'win' ? 'python' : 'python3', 'site_grabber.py', q(url)]];
+  const parts = [[os === 'win' ? 'python' : 'python3', 'cerebro.py', q(url)]];
   const add = (...a) => parts.push(a);
   const login = F('f-login').value.trim(); if (login) add('--login-url', q(/^https?:\/\//i.test(login) ? login : 'https://' + login));
   if (F('c-auto').checked) add('--auto-login');

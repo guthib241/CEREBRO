@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Site Grabber - a complete offline copy of a website you can log into, in four steps:
+CEREBRO - a complete offline copy of a website you can log into, in four steps:
 
   1. MAP       visit every page once. Read the page source, the page as shown and the data
                it loads (Inspect > Network); follow every link; press tabs, section
@@ -29,7 +29,7 @@ TO DO BY HAND.html with the exact link of anything it couldn't do.
 
 It remembers what it has done, so nothing is downloaded twice. After an error it carries on by
 itself; stop at any time with Ctrl+C and run the same command again to continue where it stopped.
-Run `python site_grabber.py --help` for all options. See README.md.
+Run `python cerebro.py --help` for all options. See README.md.
 """
 
 import argparse
@@ -5428,7 +5428,7 @@ def ask_questions(args):
         old = {}
     line = "=" * 70
     print(line)
-    print("  SITE GRABBER - makes a copy of your website that works without internet")
+    print("  CEREBRO - makes a copy of your website that works without internet")
     print(line)
     if old.get("url") and old.get("out"):
         print("Your answers from last time:")
@@ -5490,7 +5490,7 @@ def ask_questions(args):
 
 def wait_to_close(asked):
     """Started by double-clicking the program itself: keep the window open to read it."""
-    if asked and not os.environ.get("SITE_GRABBER_STARTER"):
+    if asked and not os.environ.get("CEREBRO_STARTER"):
         try:
             input("\nPress Enter to close this window...")
         except (EOFError, KeyboardInterrupt):
@@ -5578,7 +5578,7 @@ def main():
             print("\nStopped.")
             return
     set_log_file(Path(args.out) / "_agent_state" / "log.txt")
-    log(f"Site Grabber started: {args.url} -> {args.out}")
+    log(f"CEREBRO started: {args.url} -> {args.out}")
     if keep_awake():
         log("The computer won't go to sleep while the agent works.")
     try:

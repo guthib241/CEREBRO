@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Site Grabber for Mac / Linux: it asks its questions itself.
+# CEREBRO for Mac / Linux: it asks its questions itself.
 cd "$(dirname "$0")" || exit 1
-export SITE_GRABBER_STARTER=1
+export CEREBRO_STARTER=1
 if ! command -v python3 >/dev/null 2>&1; then
   echo "Python 3 is not installed. Get it from https://www.python.org/downloads/ and run this again."
   read -r -p "Press Enter to close..." _
@@ -13,7 +13,7 @@ if ! python3 -c "import playwright, requests, markdownify, PIL" >/dev/null 2>&1;
 fi
 python3 -m playwright install chromium
 echo
-python3 site_grabber.py "$@"
+python3 cerebro.py "$@"
 status=$?
 echo
 if [ $status -ne 0 ]; then

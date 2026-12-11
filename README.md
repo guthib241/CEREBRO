@@ -8,6 +8,7 @@
 <a href="#run-it"><img alt="Runs on Windows, macOS and Linux" src="https://img.shields.io/badge/runs_on-Windows_%7C_macOS_%7C_Linux-7466FF?style=flat-square&labelColor=000000"></a>
 <a href="#download-allowances"><img alt="Download limits respected" src="https://img.shields.io/badge/download_limits-respected-2E9BFF?style=flat-square&labelColor=000000"></a>
 <a href="#when-something-goes-wrong"><img alt="Resumes where it stopped" src="https://img.shields.io/badge/resumes-where_it_stopped-29E0A4?style=flat-square&labelColor=000000"></a>
+<a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-E9ECEF?style=flat-square&labelColor=000000"></a>
 </p>
 
 <a href="https://guthib241.github.io/CEREBRO/"><b>Live site</b></a>&emsp;
@@ -227,7 +228,7 @@ To keep it on your laptop without internet, right-click the `SiteBackup` folder 
 Started with no website address (as `start_windows.bat` does), it asks its questions. Started with one, it uses these options instead:
 
 ```bat
-python site_grabber.py https://site.com/dashboard --login-url https://site.com/login ^
+python cerebro.py https://site.com/dashboard --login-url https://site.com/login ^
     --auto-login --out "G:\My Drive\SiteBackup" --max-downloads 20 --review
 ```
 
@@ -273,7 +274,7 @@ python site_grabber.py https://site.com/dashboard --login-url https://site.com/l
 | `--restart` | off | Ignore saved progress and start from scratch |
 | `--relogin` | off | Log in again when continuing |
 
-`python site_grabber.py --help` prints the same list.
+`python cerebro.py --help` prints the same list.
 
 </details>
 
@@ -288,10 +289,14 @@ GitHub opens `.stl` files in a 3D viewer you can rotate and zoom: **[open the CE
 
 Only use CEREBRO on a site whose content you're allowed to keep. Teacher-resource platforms usually license their materials for your own school's use, so keep the copy for that.
 
+## License
+
+CEREBRO is released under the [MIT License](LICENSE). The two fonts the live site ships in `docs/assets/fonts` keep their own SIL Open Font License.
+
 <br>
 
 <div align="center">
 
-<sub>The program inside is <code>site_grabber.py</code>, and its window still introduces itself by that original name. The full manual, section by section, is in <a href="docs/GUIDE.md">docs/GUIDE.md</a>.</sub>
+<sub>The full manual, section by section, is in <a href="docs/GUIDE.md">docs/GUIDE.md</a>.</sub>
 
 </div>

@@ -1,6 +1,6 @@
 # CEREBRO guide
 
-**A complete offline copy of a website you log into.** This is the full manual, section by section. For the short version, see the [README](../README.md). The program is `site_grabber.py`, and its window still introduces itself as Site Grabber, CEREBRO's original name.
+**A complete offline copy of a website you log into.** This is the full manual, section by section. For the short version, see the [README](../README.md). The program is `cerebro.py`.
 
 **Contents:** [What you get](#what-you-get) · [1. Setup](#1-one-time-setup-about-10-minutes) · [2. Run it](#2-run-it) · [3. Check the list](#3-checking-the-list-before-downloading) · [4. Download limits](#4-download-limits-getting-everything-without-going-over) · [5. Nothing-missed check](#5-nothing-missed-check) · [6. No internet](#6-using-it-with-no-internet) · [7. Offline website](#7-opening-the-offline-website) · [8. What can't be copied](#8-what-cant-be-copied-listed-in-not_savedmd-and-the-check) · [9. Options](#9-advanced-options) · [Keep private](#keep-private)
 
@@ -318,7 +318,7 @@ Started with no website address (as `start_windows.bat` does), it asks its quest
 Started with one, it uses these options instead:
 
 ```
-python site_grabber.py https://site.com/dashboard --login-url https://site.com/login ^
+python cerebro.py https://site.com/dashboard --login-url https://site.com/login ^
     --auto-login --out "G:\My Drive\SiteBackup" --max-downloads 20 --review
 ```
 
@@ -360,7 +360,7 @@ python site_grabber.py https://site.com/dashboard --login-url https://site.com/l
 | `--restart` | off | Ignore saved progress and start from scratch |
 | `--relogin` | off | Log in again when continuing |
 
-`python site_grabber.py --help` prints the same list.
+`python cerebro.py --help` prints the same list.
 
 ## Keep private
 `SiteBackup/_agent_state/login_session.json` holds your logged-in session, so anyone with

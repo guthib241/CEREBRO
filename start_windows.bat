@@ -1,10 +1,10 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-title Site Grabber
-set "SITE_GRABBER_STARTER=1"
+title CEREBRO
+set "CEREBRO_STARTER=1"
 
-if not exist "site_grabber.py" goto not_unzipped
+if not exist "cerebro.py" goto not_unzipped
 
 rem ---- find Python 3.8 or newer ----
 set "PY="
@@ -24,7 +24,7 @@ if errorlevel 1 goto browser_failed
 echo.
 
 rem ---- run it: it asks its questions itself ----
-%PY% site_grabber.py %*
+%PY% cerebro.py %*
 if errorlevel 1 goto crashed
 echo.
 echo  Finished for now. You can close this window.
@@ -45,7 +45,7 @@ exit /b 1
 :not_unzipped
 echo.
 echo  This is running from inside the ZIP file, so the program can't be found.
-echo  Right-click Site_Grabber.zip, choose "Extract All", open the new folder,
+echo  Right-click the CEREBRO ZIP file, choose "Extract All", open the new folder,
 echo  and double-click start_windows.bat in there.
 echo.
 pause
