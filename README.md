@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/cerebro-mascot.svg" alt="Cere, the CEREBRO mascot, a little brain, reads a website with a magnifier, tucks its legs in and rolls into the CEREBRO folder, then rolls back for more. Now and then it bumps into the folder instead" width="100%">
+<img src="assets/cerebro-mascot.svg" alt="Cere, the CEREBRO mascot, a little axolotl in a CEREBRO hoodie, reads a website with a magnifier, tucks its legs in and rolls into the CEREBRO folder, then rolls back for more. Now and then it bumps into the folder instead" width="100%">
 
 <img src="assets/cerebro-banner.svg" alt="CEREBRO: a complete offline copy of a website you log into" width="100%">
 
