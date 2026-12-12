@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="assets/cerebro-mascot.svg" alt="The CEREBRO mascot, a small dark tile with five coloured strands for hair, walks in, catches a page, carries it to the folder, gets a green tick and waves" width="100%">
+
 <img src="assets/cerebro-logo.svg" alt="The CEREBRO mark: a sliced C with five coloured tracts leaving through its opening" width="112">
 
 <br>
