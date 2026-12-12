@@ -170,9 +170,11 @@ answer and asks again, with an explanation, if something can't work.
 **Next time** it shows your answers and asks *"Use them again?"*: just press Enter.
 (Your answers are saved in `my_answers.json`, never the password.)
 
-A browser window opens and logs in. If the site asks for a code or a captcha, complete it
-**in that window**, then press **Enter** in the black window. After that the browser hides
-itself (if you said `y` to question 6) and the work starts.
+A browser window opens and signs in, and the work starts by itself as soon as the site shows
+you're in: there's nothing to press. If the site asks for a code or a captcha, complete it
+**in that window**; it notices when you're done. (Enter in the black window starts it at
+once.) After that the browser hides itself (if you said `y` to question 6). When you run it
+again it checks whether you're still signed in from last time, and then just carries on.
 
 **If something goes wrong**, the window stays open and says what happened in plain words. Everything is also written to
 `_agent_state\log.txt` inside your save folder. If you need help, send that file.
@@ -228,8 +230,13 @@ that still fail get **one more try at the end**.
 **If something else goes wrong** (the browser crashes, an unexpected error), it saves
 everything, waits 30 seconds and **carries on by itself from where it stopped**. It tries up
 to 5 times in a row; as long as it keeps getting further, it keeps going. If the site logs it
-out, it **signs in again by itself**. Only if the site wants something it can't do (a code, a
-captcha) does it open the browser window for you.
+out, it **signs in again by itself**, without stopping the run. Only if the site wants something
+it can't do (a code, a captcha) does it open the browser window for you.
+
+**A page that asks to sign in although you're signed in** (one that isn't part of your
+account, like another plan's pages or the site's own admin pages) is noted in `NOT_SAVED.md`
+and skipped: it checks that the rest of the site still works first, so it never mistakes such
+a page for being signed out.
 
 **The same page under several addresses** (one "Page not found" page behind many links, a
 redirect, an account page with ten tabs in its address) is saved once, and links to the other

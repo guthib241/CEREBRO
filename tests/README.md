@@ -5,7 +5,7 @@
 - WordPress-style `/wp-content/uploads/...` logos, arrows and buttons on every page, a stylesheet with pictures and a font in it, and pictures that only load when scrolled to
 - downloads through `/file-download.php?id=...`, each with its real file name
 - the same "Page not found" page behind many links, an account page with ten tabs in its address, short links that redirect to lessons
-- if you ask for them: the internet dropping for a while (`--outage START,SECONDS`), the site answering "busy" (`--fail PERCENT`), downloads breaking off half way (`--cut PERCENT`), and a connection of a set speed for everything (`--mbps`)
+- if you ask for them: the internet dropping for a while (`--outage START,SECONDS`), the site answering "busy" (`--fail PERCENT`), downloads breaking off half way (`--cut PERCENT`), and a connection of a set speed for everything (`--mbps`); a login that runs out after a number of page views (`--session-pages N`), pages your account can't open that always send you to the login form (`--walls`), and lessons playing an HLS stream in their own player, with links that expire (`--hls --token-ttl SECONDS`)
 
 `check.py` starts the fake site, makes a copy of it with CEREBRO, and counts what matters: pages and files saved, links that lead nowhere, `/wp-content/...` links left as they were, links that go online although the page was saved, extra copies of the same page, and whether the login ended up inside the copy.
 

@@ -118,7 +118,7 @@ Next time, it shows your answers and asks *"Use them again?"*: just press Enter.
 
 </details>
 
-A browser window opens and signs in. If the site asks for a code or a captcha, complete it **in that window**, then press **Enter** in the black window. After that the browser hides itself (if you said `y` to question 6) and the work starts.
+A browser window opens and signs in, and the work starts by itself as soon as the site shows you're in: there's nothing to press. If the site asks for a code or a captcha, complete it **in that window**; it notices when you're done. (Enter in the black window starts it at once.) After that the browser hides itself (if you said `y` to question 6). When you run it again it checks whether you're still signed in from last time, and then just carries on.
 
 ## What you get
 
@@ -230,7 +230,7 @@ flowchart LR
     B --> W
 ```
 
-Nothing is skipped because the connection dropped: the page or file is tried again once the internet is back, and whatever still fails gets one more try at the end. A link to a page the site doesn't have (it answers "not found") is noted, not saved, and the same page reached through several addresses (one "Page not found" page behind many links, a redirect, an account page with ten tabs in its address) is saved once.
+Nothing is skipped because the connection dropped: the page or file is tried again once the internet is back, and whatever still fails gets one more try at the end. A link to a page the site doesn't have (it answers "not found") is noted, not saved, and the same page reached through several addresses (one "Page not found" page behind many links, a redirect, an account page with ten tabs in its address) is saved once. A page that asks to sign in although you're signed in (one that isn't part of your account, like another plan's pages) is noted in `NOT_SAVED.md`, and the run carries on: it checks first that the rest of the site still works, so it never mistakes such a page for being signed out.
 
 Press **Ctrl+C** at any time to stop. It saves everything, brings the checklist and the reports up to date, and closes. Start it again, press Enter to use the same answers, and it continues where it stopped, in the same step. If it ever has to give up, everything is written to `_agent_state/log.txt` inside your save folder: send that file if you need help.
 

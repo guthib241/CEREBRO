@@ -24,6 +24,7 @@ from pathlib import Path
 import random
 import threading
 import time
+import uuid
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlparse
@@ -39,6 +40,8 @@ ap.add_argument("--outage", default="")
 ap.add_argument("--fail", type=int, default=0)
 ap.add_argument("--cut", type=int, default=0)
 ap.add_argument("--log", default="/tmp/kapow-requests.log")
+ap.add_argument("--session-pages", type=int, default=0, help="a login lasts this many page views (0: forever)")
+ap.add_argument("--walls", action="store_true", help="lessons link to 'premium' pages that always ask to sign in")
 ap.add_argument("--hls", action="store_true", help="lessons play an HLS stream with hls.js (links expire)")
 ap.add_argument("--token-ttl", type=float, default=30, help="seconds a stream link works")
 A = ap.parse_args()
@@ -124,6 +127,7 @@ FOOT = """</main><footer><img src="/wp-content/uploads/2023/05/footer-logo.svg" 
 
 
 HLS_LOCK = threading.Lock()
+SESS, LOGINS, LOGOUTS = {}, [0], [0]
 
 
 def hls_dir(vid):
@@ -175,7 +179,7 @@ def lesson_page(si, s, u, n):
 <ul class="res-visible">{links}</ul>
 <p><a href="{nxt}">Next <img src="/wp-content/uploads/icons/arrow-right.svg" alt=""></a>
 <a href="/go/{si}-{u}-{n}">Short link to this lesson</a>
-<a href="/my-account/?tab={(n % 10) + 1}">Saved lessons</a> <a href="/missing-{(n % 10) + 1}">Teacher guide</a>
+<a href="/my-account/?tab={(n % 10) + 1}">Saved lessons</a>{f' <a href="/premium/{si}-{u}-{n}/">Premium extension pack</a>' if A.walls else ""} <a href="/missing-{(n % 10) + 1}">Teacher guide</a>
 <a href="/old-page-{(u % 10) + 1}">Archived version</a></p>""" + FOOT
 
 
@@ -246,8 +250,27 @@ class H(BaseHTTPRequestHandler):
         with LOCK, open(A.log, "a") as f:
             f.write(f"{time.time():.3f} {self.command} {self.path} {code} {self.headers.get('Range', '')}\n")
 
+    def sid(self):
+        m = re.search(r"(?:^|;\s*)sid=([\w-]+)", self.headers.get("Cookie") or "")
+        return m.group(1) if m else ""
+
     def logged_in(self):
-        return "sid=ok" in (self.headers.get("Cookie") or "")
+        sid = self.sid()
+        if sid == "ok":
+            return not A.session_pages
+        with LOCK:
+            return sid in SESS
+
+    def count_view(self):
+        """A page view on this login; past --session-pages the login is gone (like a site that
+        signs you out after a while)."""
+        sid = self.sid()
+        with LOCK:
+            if sid in SESS:
+                SESS[sid] += 1
+                if A.session_pages and SESS[sid] > A.session_pages:
+                    del SESS[sid]
+                    LOGOUTS[0] += 1
 
     def send(self, code, body=b"", ctype="text/html; charset=utf-8", headers=None, cut=False):
         self.note(code)
@@ -283,7 +306,11 @@ class H(BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length") or 0)
         self.rfile.read(n)
         if urlparse(self.path).path == "/login":
-            return self.send(303, b"", headers={"Location": "/dashboard", "Set-Cookie": "sid=ok; Path=/"})
+            sid = uuid.uuid4().hex
+            with LOCK:
+                SESS[sid] = 0
+                LOGINS[0] += 1
+            return self.send(303, b"", headers={"Location": "/dashboard", "Set-Cookie": f"sid={sid}; Path=/"})
         self.send(204)
 
     def do_GET(self):
@@ -319,8 +346,14 @@ class H(BaseHTTPRequestHandler):
 <input name=user type=text placeholder=Email><input name=pass type=password><button>Log in</button></form>""")
         if path == "/logout":
             return self.send(303, b"", headers={"Location": "/login", "Set-Cookie": "sid=; Path=/; Max-Age=0"})
+        if path.startswith(("/premium/", "/wp-admin")):       # never open to this account
+            return self.send(302, b"", headers={"Location": "/login?redirect_to=" + quote(path)})
+        if path == "/_stats":
+            return self.send(200, f"logins={LOGINS[0]} logouts={LOGOUTS[0]}", "text/plain")
         if not self.logged_in():
             return self.send(302, b"", headers={"Location": "/login"})
+        if not path.startswith(("/file-download.php", "/media/", "/api/", "/static/")):
+            self.count_view()
         if path == "/file-download.php":
             fid = (q.get("id") or [""])[0]
             if fid.startswith("pack-"):
@@ -387,7 +420,8 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, head("My account") + "<h1>My account</h1><p>Your saved lessons and settings.</p>" + FOOT)
         if path in ("/", "/dashboard"):
             body = head("Dashboard") + "<h1>Welcome back</h1><ul>" + "".join(
-                f'<li><a href="/subjects/{slug(s)}/">{s}</a></li>' for s in SUBJECTS) + "</ul>" + FOOT
+                f'<li><a href="/subjects/{slug(s)}/">{s}</a></li>' for s in SUBJECTS) + "</ul>" + (
+                '<p><a href="/wp-admin/">Site admin</a></p>' if A.walls else "") + FOOT
             return self.send(200, body)
         parts = [p for p in path.split("/") if p]
         names = {slug(s): (i, s) for i, s in enumerate(SUBJECTS)}

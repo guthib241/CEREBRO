@@ -60,8 +60,8 @@ import textwrap
 import threading
 import time
 import uuid
-from collections import deque
-from concurrent.futures import ThreadPoolExecutor
+from collections import Counter, deque
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import parse_qs, parse_qsl, quote, unquote, urldefrag, urlencode, urljoin, urlparse
@@ -213,6 +213,13 @@ SIGNING_PARAM = re.compile(
 WIN_RESERVED = re.compile(r"^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$", re.I)
 
 # url(...) and @import "..." inside stylesheets
+NOT_WEB_LINK = re.compile(r"^(data|javascript|mailto|tel|sms|blob|about):", re.I)
+ANY_SCHEME = re.compile(r"^[a-z][a-z0-9+.-]*:")
+INDEX_HTML = re.compile(r"(^|/)index\.html$")
+LAZY_REAL = re.compile(r'\s(?:data-src|data-lazy-src|data-original)="([^"]+)"', re.I)
+SRC_ATTR = re.compile(r'\ssrc="([^"]*)"', re.I)
+PLACEHOLDER = re.compile(r"placeholder|blank|lazy|spacer", re.I)
+SRCSET_SPLIT = re.compile(r",\s+|,(?=(?:https?:)?/)")
 CSS_REF = re.compile(r"""@import\s+(['"])([^'"]+)\1|url\(\s*(['"]?)([^'")]*?)\3\s*\)""", re.I)
 FONT_MIME = {".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf",
              ".otf": "font/otf", ".eot": "application/vnd.ms-fontobject"}
@@ -1013,6 +1020,36 @@ def _enter(prompt):
         input(prompt)
     except EOFError:
         print()
+
+
+# Addresses of a sign-in step: the form, a 2-step code, a check, another site's sign-in.
+AUTH_FLOW_PATH = re.compile(
+    r"(^|/)(login|log-in|log_in|signin|sign-in|sign_in|logon|auth|authenticate|authorize|oauth2?|sso|saml|"
+    r"wp-login\.php|2fa|mfa|otp|verify|verification|two-factor|2-step|challenge|identifier|"
+    r"users?/sign_in|account/login|session/new|sessions/new)(/|$|\?|\.)", re.I)
+
+
+def enter_pressed():
+    """Was Enter pressed in this window? Looks without waiting, and leaves nothing behind that
+    could swallow the next answer you type."""
+    try:
+        if os.name == "nt":
+            import msvcrt
+            hit = False
+            while msvcrt.kbhit():
+                if msvcrt.getwch() in ("\r", "\n"):
+                    hit = True
+            return hit
+        if not sys.stdin or not sys.stdin.isatty():
+            return False
+        import select
+        ready, _, _ = select.select([sys.stdin], [], [], 0)
+        if ready:
+            sys.stdin.readline()
+            return True
+    except Exception:  # noqa: BLE001
+        pass
+    return False
 
 
 def keep_awake():
@@ -1905,10 +1942,22 @@ class Grabber:
 
     # ---------- login ----------
     def login(self, page, again=False, back_to=None):
-        """Sign in. The first time you're there: it types your details and you press Enter.
-        Later (again=True, e.g. in the night) it signs in by itself; only if the site wants
-        something it can't do (a code, a captcha) does it ask you."""
+        """Sign in, and carry on by itself as soon as it's done - you never have to press Enter:
+        1. still signed in from last time? Then it just carries on.
+        2. it types your details in (asked once, never saved) and sends them,
+        3. then waits until the site shows you're in - also while you type a 2-step code or
+           solve a captcha in the browser window. (Enter starts it at once, if you like.)
+        Later in a run (again=True) it signs in by itself; only if the site wants something it
+        can't do (a code, a captcha) does it need you."""
         target = self.a.login_url or self.start
+        if self.has_site_cookies(page.context) and (not self.a.relogin or getattr(self.a, "relogin_auto", False)):
+            try:
+                if not self.start_shows_sign_in(page):
+                    log("Still signed in - carrying on.")
+                    self.save_session(page.context)
+                    return
+            except Exception:  # noqa: BLE001
+                pass
         log(f"Opening {target}")
         for attempt in range(1, 5):
             try:
@@ -1920,26 +1969,26 @@ class Grabber:
                 NET.wait()
                 time.sleep(2.0 * attempt)
         self.settle(page)
-        if self.a.auto_login:
+        if self.a.auto_login and self.sign_in_state(page, target) != "in":
             user = (os.environ.get("SITE_USER") or CREDS.get("user")
                     or input(LOOK.ask("Username or email") if LOOK.on else "Username / email: ").strip())
             pw = (os.environ.get("SITE_PASS") or CREDS.get("pw")
                   or getpass.getpass("      Password (hidden): " if LOOK.on else "Password (hidden): "))
             CREDS.update(user=user, pw=pw)          # memory only, for signing in again by itself
+            sent = False
             try:
                 self.fill_login(page, user, pw)
+                sent = True
             except Exception as e:  # noqa: BLE001
-                log(f"Automatic login didn't fully work ({plain_error(e)}).")
+                why = str(e).splitlines()[0][:160] if isinstance(e, RuntimeError) else plain_error(e)
+                log(f"  Couldn't sign in by itself: {why}.")
             pw = None
-            if again:
-                check = back_to or self.start
-                try:
-                    page.goto(check, wait_until="domcontentloaded", timeout=90000)
-                    self.settle(page)
-                except Exception:  # noqa: BLE001
-                    pass
-                if not self.looks_logged_out(page, check):
-                    log("  Signed in again by itself.")
+            if self.wait_for_sign_in(page, target, seconds=25 if sent else 3, quiet=True):
+                if again and self.start_shows_sign_in(page):
+                    pass                            # the site still wants more (a code?)
+                else:
+                    log("  Signed in." if not again else "  Signed in again by itself.")
+                    self.note_signed_in_page(page)
                     self.save_session(page.context)
                     return
         if again and (getattr(self, "hidden_by_choice", False)
@@ -1948,39 +1997,273 @@ class Grabber:
         STATUS.done()
         if LOOK.on:
             print("\n  " + LOOK.paint(chr(0x25cf), TRACTS[3]) + " " + LOOK.paint("Sign in", bold=True))
-            print("      Check the browser window. If you're not fully logged in yet (2-step code,")
-            print("      captcha, 'choose account', ...), finish it there.")
-            _enter("    " + LOOK.paint("\u203a", TRACTS[2], bold=True)
-                   + " When you can see the logged-in site, press Enter here to start ")
-            print()
+            print("      Finish signing in in the browser window (a 2-step code, a captcha, 'choose")
+            print("      account', ...). It carries on by itself as soon as you're in.")
+            print("      " + LOOK.paint("(Or press Enter to start now.)", dim=True) + "\n")
         else:
             print("\n" + "=" * 70)
-            print("Check the browser window. If you're not fully logged in yet")
-            print("(2-step code, captcha, 'choose account', ...), finish it there.")
-            _enter("When you can see the logged-in site, press Enter here to start... ")
+            print("Finish signing in in the browser window (2-step code, captcha, 'choose account', ...).")
+            print("It carries on by itself as soon as you're in. (Or press Enter to start now.)")
             print("=" * 70 + "\n")
+        if self.wait_for_sign_in(page, target):
+            self.note_signed_in_page(page)
         self.save_session(page.context)
 
-    def fill_login(self, page, user, pw):
-        user_sel = ("input[type=email], input[autocomplete=username], input[name*=user i], "
-                    "input[name*=email i], input[name*=login i], input[id*=user i], "
-                    "input[id*=email i], input[type=text], input[type=tel]")
-        pw_box = page.locator("input[type=password]:visible").first
-        if pw_box.count() == 0:            # two-step login: username first, then password
-            u = page.locator(f":is({user_sel}):visible").first
-            u.fill(user)
-            u.press("Enter")
-            page.wait_for_timeout(3000)
-            pw_box = page.locator("input[type=password]:visible").first
-            pw_box.wait_for(timeout=20000)
-        else:
-            u = page.locator(f":is({user_sel}):visible").first
-            if u.count():
-                u.fill(user)
-        pw_box.fill(pw)
-        pw_box.press("Enter")
+    def note_signed_in_page(self, page):
+        """A page of the site that shows you signed in - checked later to tell 'signed out' from
+        'this one page asks to sign in' (when the start page itself is a sign-in page)."""
         try:
-            page.wait_for_load_state("networkidle", timeout=20000)
+            u = page.url
+            if self.in_scope(u) and not AUTH_FLOW_PATH.search(urlparse(u).path or ""):
+                self.flags["signed_in_page"] = u
+        except Exception:  # noqa: BLE001
+            pass
+
+    SIGNIN_JS = r"""() => {
+      const vis = e => { const r = e.getBoundingClientRect(); if (r.width < 3 || r.height < 3) return false;
+        const s = getComputedStyle(e); return s.visibility !== 'hidden' && s.display !== 'none' && +s.opacity !== 0; };
+      const words = e => [e.name, e.id, e.placeholder, e.getAttribute('aria-label'), e.autocomplete].join(' ');
+      const inputs = [...document.querySelectorAll('input')].filter(vis);
+      const pw = inputs.some(i => i.type === 'password');
+      const code = inputs.some(i => /one-time-code/i.test(i.autocomplete || '') ||
+        /(^|[-_\s])(otp|2fa|mfa|totp|verification|verify|security[-_\s]?code|auth[-_\s]?code|passcode|one[-_\s]?time)([-_\s]|$)/i.test(words(i)));
+      const user = inputs.some(i => /^(email|text|tel)$/i.test(i.type || 'text') &&
+        /user|email|login|account|phone|identifier/i.test(words(i) + ' ' + i.type) && !/search/i.test(words(i)));
+      const captcha = [...document.querySelectorAll('iframe')].some(f => vis(f) &&
+        /recaptcha\/api2\/anchor|hcaptcha|challenges\.cloudflare|arkoselabs|funcaptcha/i.test(f.src || '') &&
+        !/size=invisible/i.test(f.src || '') && !f.closest('.grecaptcha-badge'));
+      const OUT = /^\s*(log\s?out|sign\s?out|logout|signout|log\s?off|sign\s?off)\s*$/i;
+      const logout = [...document.querySelectorAll('a[href], button, [role=button], [role=menuitem]')].some(e =>
+        /log-?out|sign-?out|log_out|sign_out|logoff|action=logout/i.test(e.getAttribute('href') || '') ||
+        OUT.test((e.textContent || '').slice(0, 40))) ||
+        !!document.querySelector('form[action*="logout" i], form[action*="sign_out" i], form[action*="signout" i]');
+      return {pw, code, user, captcha, logout};
+    }"""
+
+    def sign_in_state(self, page, target):
+        """Where the sign-in stands, from what the browser shows (it changes nothing):
+        'in' (signed in), 'out' (a sign-in form), 'busy' (a code, a captcha, another site's
+        sign-in, a page on its way) or 'unknown'."""
+        try:
+            f = {"pw": False, "code": False, "user": False, "captcha": False, "logout": False}
+            for fr in [page.main_frame] + [x for x in page.frames if x is not page.main_frame][:8]:
+                try:
+                    got = fr.evaluate(self.SIGNIN_JS) or {}
+                except Exception:  # noqa: BLE001
+                    if fr is page.main_frame:
+                        return "busy"                   # it's loading the next page
+                    continue
+                for k in f:
+                    f[k] = f[k] or bool(got.get(k)) if (k != "logout" or fr is page.main_frame) else f[k]
+            u = urlparse(page.url)
+        except Exception:  # noqa: BLE001
+            return "busy"
+        host, path = (u.netloc or "").lower(), u.path or "/"
+        if f["pw"]:
+            return "out"
+        if f["code"] or (f["captcha"] and (f["user"] or AUTH_FLOW_PATH.search(path))):
+            return "busy"
+        if host and host not in self.allowed_hosts:
+            return "busy"                               # signing in on Google, Microsoft, ...
+        if f["logout"]:
+            return "in"
+        if AUTH_FLOW_PATH.search(path):
+            return "out" if f["user"] else "busy"
+        if path.rstrip("/") != (urlparse(target).path or "/").rstrip("/"):
+            return "in"                                 # it left the sign-in page for the site
+        return "out" if f["user"] else "unknown"
+
+    def wait_for_sign_in(self, page, target, seconds=None, quiet=False):
+        """Wait until the browser shows you're signed in, then carry on by itself (True). Enter
+        in this window carries on at once. With a time limit (seconds): False when it's not
+        done by then."""
+        t0, good = time.monotonic(), 0
+        limit = seconds
+        if limit is None and (self.a.headless or not (sys.stdin and sys.stdin.isatty())):
+            limit = 600                                 # nobody can finish it: don't wait forever
+        while True:
+            if not quiet and enter_pressed():
+                STATUS.done()
+                log("Starting.")
+                return True
+            try:
+                if page.is_closed():
+                    raise BrowserGone("the browser window was closed")
+            except BrowserGone:
+                raise
+            except Exception:  # noqa: BLE001
+                pass
+            st = self.sign_in_state(page, target)
+            good = good + 1 if st == "in" else 0
+            if good >= 2:                              # twice in a row: really there
+                STATUS.done()
+                if not quiet:
+                    log("Signed in - starting.")
+                return True
+            took = time.monotonic() - t0
+            if limit is not None and took > limit:
+                STATUS.done()
+                if not quiet:
+                    log("Carrying on (it can't tell whether you're signed in).")
+                return False
+            if not quiet:
+                el = f"{int(took)} s" if took < 60 else how_long(took)
+                STATUS.show(f"  {LOOK.paint(chr(0x25cf), TRACTS[3]) if LOOK.on else '*'} waiting for the sign-in"
+                            + (LOOK.paint(f"   {el}  ·  carries on by itself", dim=True) if LOOK.on
+                               else f" - {el} - carries on by itself"))
+            try:
+                page.wait_for_timeout(800)
+            except Exception:  # noqa: BLE001
+                time.sleep(0.8)
+
+    def has_site_cookies(self, ctx):
+        try:
+            return bool(ctx.cookies([self.start]))
+        except Exception:  # noqa: BLE001
+            return False
+
+    def start_shows_sign_in(self, page):
+        """Is the login really gone? Opens the start page, which worked when the run began: a
+        sign-in form there (or a redirect to a sign-in address) means signed out."""
+        mark = len(self.responses)
+        check = self.start
+        sp = (urlparse(self.start).path or "/").rstrip("/")
+        if AUTH_FLOW_PATH.search(sp) or (self.a.login_url and (urlparse(self.a.login_url).path or "/").rstrip("/") == sp):
+            check = self.flags.get("signed_in_page") or self.start    # the start page is a sign-in page
+        try:
+            page.goto(check, wait_until="domcontentloaded", timeout=60000)
+            self.settle(page)
+            if self.sign_in_state(page, check) == "out":
+                return True
+            u = urlparse(page.url)
+            return (u.path or "/").rstrip("/") != (urlparse(check).path or "/").rstrip("/") \
+                and bool(AUTH_FLOW_PATH.search(u.path or ""))
+        finally:
+            self.drop.append((mark, len(self.responses)))      # not part of any page
+
+    def login_wall(self, url, parent, depth):
+        """A page that shows a sign-in form although the login works (the start page opens fine):
+        it isn't open to your account - another plan or role, the site's own admin pages, a
+        'sign in again to change your password' page. Noted, not saved; the run carries on."""
+        with self.qlock:
+            self.seen.add(url)
+            if not any(x.get("type") == "walled" and x["url"] == url for x in self.skipped):
+                self.skipped.append({"url": url, "page": parent or "", "type": "walled", "depth": depth,
+                                     "why": "the site asks to sign in for this page although you're signed in - "
+                                            "it's probably not part of your account (another plan or role, or "
+                                            "the site's own admin pages)"})
+        log("  this page asks to sign in although you're signed in (not part of your account?) - noted, "
+            "carrying on")
+
+    USER_BOX = ("input[type=email], input[autocomplete=username], input[autocomplete=email], "
+                "input[name*=user i], input[name*=email i], input[name*=login i], input[name=log], "
+                "input[id*=user i], input[id*=email i], input[id*=login i]")
+    NOT_SEARCH = (":not([type=search]):not([type=hidden]):not([name*=search i]):not([id*=search i])"
+                  ":not([placeholder*=search i]):not([aria-label*=search i])")
+
+    def login_boxes(self, page):
+        """The sign-in form: (its password box, its username box) - either may be None."""
+        frames = [page.main_frame] + [f for f in page.frames if f is not page.main_frame][:8]
+        for fr in frames:
+            try:
+                pw = fr.locator("input[type=password]:visible").first
+                if pw.count():
+                    form = pw.locator("xpath=ancestor::form[1]")
+                    scope = form if form.count() else fr
+                    for sel in (self.USER_BOX, "input[type=text], input[type=tel], input:not([type])"):
+                        u = scope.locator(f":is({sel}){self.NOT_SEARCH}:visible").first
+                        if u.count():
+                            return pw, u
+                    return pw, None
+            except Exception:  # noqa: BLE001
+                continue
+        for fr in frames:                               # username first, password on the next step
+            try:
+                u = fr.locator(f":is({self.USER_BOX}){self.NOT_SEARCH}:visible").first
+                if u.count():
+                    return None, u
+            except Exception:  # noqa: BLE001
+                continue
+        return None, None
+
+    def find_login_form(self, page, seconds):
+        end = time.monotonic() + seconds
+        while True:
+            pw, user = self.login_boxes(page)
+            if pw is not None or user is not None or time.monotonic() > end:
+                return pw, user
+            page.wait_for_timeout(400)
+
+    def click_sign_in_link(self, page):
+        """No form on the page, but a 'Log in' button or link: press it (a sign-in window or page)."""
+        rx = re.compile(r"^\s*(log\s?in|sign\s?in|login|signin|member(s)?\s+log\s?in|log\s?in\s+here|"
+                        r"sign\s?in\s+here|account\s+log\s?in)\s*$", re.I)
+        for role in ("link", "button"):
+            try:
+                loc = page.get_by_role(role, name=rx)
+                for i in range(min(loc.count(), 4)):
+                    el = loc.nth(i)
+                    if el.is_visible():
+                        el.click(timeout=5000)
+                        try:
+                            page.wait_for_load_state("domcontentloaded", timeout=15000)
+                        except Exception:  # noqa: BLE001
+                            pass
+                        return True
+            except Exception:  # noqa: BLE001
+                continue
+        return False
+
+    def fill_login(self, page, user, pw):
+        """Type the username and password into the site's sign-in form and send it. Every step
+        waits a few seconds at most, and says plainly what it couldn't do."""
+        pw_box, user_box = self.find_login_form(page, 12)
+        if pw_box is None and user_box is None and self.click_sign_in_link(page):
+            pw_box, user_box = self.find_login_form(page, 12)
+        if pw_box is None and user_box is None:
+            raise RuntimeError("couldn't find the sign-in form on the page")
+        try:
+            if pw_box is None:                          # two-step: the username first
+                user_box.fill(user, timeout=8000)
+                user_box.press("Enter", timeout=5000)
+                end = time.monotonic() + 20
+                while time.monotonic() < end:
+                    page.wait_for_timeout(500)
+                    pw_box, _ = self.login_boxes(page)
+                    if pw_box is not None:
+                        break
+                if pw_box is None:
+                    raise RuntimeError("the site didn't ask for a password after the username (a code, or "
+                                       "'choose account'?)")
+            elif user_box is not None:
+                user_box.fill(user, timeout=8000)
+            try:                                        # "remember me": the site keeps you signed in longer
+                form = pw_box.locator("xpath=ancestor::form[1]")
+                box = form.locator("input[type=checkbox][name*=remember i], input[type=checkbox][id*=remember i], "
+                                   "input[type=checkbox][name*=keep i], input[type=checkbox][id*=keep i]").first
+                if box.count() and box.is_visible() and not box.is_checked():
+                    box.check(timeout=3000)
+            except Exception:  # noqa: BLE001
+                pass
+            pw_box.fill(pw, timeout=8000)
+            before = page.url
+            pw_box.press("Enter", timeout=5000)
+            page.wait_for_timeout(2500)
+            try:
+                still = page.url == before and pw_box.is_visible()
+            except Exception:  # noqa: BLE001
+                still = False
+            if still:                                   # Enter didn't send it: press the form's button
+                form = pw_box.locator("xpath=ancestor::form[1]")
+                btn = form.locator("button[type=submit], input[type=submit], button:not([type])").first
+                if not btn.count():
+                    btn = page.get_by_role("button", name=re.compile(r"log\s?in|sign\s?in|continue|submit|next", re.I)).first
+                if btn.count():
+                    btn.click(timeout=5000)
+        except PWTimeout as e:
+            raise RuntimeError("the sign-in form didn't react") from e
+        try:
+            page.wait_for_load_state("networkidle", timeout=15000)
         except PWTimeout:
             pass
 
@@ -4951,7 +5234,7 @@ class Grabber:
       return doctype + doc.documentElement.outerHTML;
     }"""
 
-    def fetch_asset(self, url, referer, depth=0, record=True):
+    def fetch_asset(self, url, referer, depth=0, record=True, quick=False):
         """Save a design file (stylesheet, font, icon, image) for the offline copy."""
         url, _ = urldefrag(url)
         if not url.lower().startswith(("http://", "https://")):
@@ -4969,19 +5252,21 @@ class Grabber:
             return None
         if kind_of(url) in COUNTED:          # never a counted download while mapping
             return None
+        quick = quick or threading.current_thread().name.startswith("refetch")
+        tries_n = 1 if quick else 4
         try:
-            for attempt in range(1, 5):       # the connection or the site may fail for a moment
+            for attempt in range(1, tries_n + 1):     # the connection or the site may fail for a moment
                 NET.ready()
                 try:
                     r = self.http.get(url, headers={"Referer": referer, "User-Agent": self.user_agent},
-                                      timeout=(20, 180))
+                                      timeout=(6, 30) if quick else (20, 180))
                 except requests.RequestException:
-                    if attempt == 4:
+                    if attempt == tries_n:
                         raise
                     NET.wait()
                     time.sleep(attempt * 1.5)
                     continue
-                if (r.status_code >= 500 or r.status_code in (408, 425, 429)) and attempt < 4:
+                if (r.status_code >= 500 or r.status_code in (408, 425, 429)) and attempt < tries_n:
                     time.sleep(attempt * 2.0)
                     continue
                 break
@@ -5732,14 +6017,27 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
             self.link_was_shown_file(resp, url, parent, ct)      # a PDF or picture the browser showed
             return
         self.settle(page)
-        if self.looks_logged_out(page, url):
-            log("  The site seems to have logged us out - signing in again.")
-            self.sign_in_again(page, ctx, url, parent, depth)
-            try:
-                page.goto(url, wait_until="domcontentloaded", timeout=90000)
-            except Exception:  # noqa: BLE001
-                pass
-            self.settle(page)
+        if self.looks_logged_out(page, url):         # this page shows a sign-in form
+            if not self.start_shows_sign_in(page):   # ...but the login works: only this page asks
+                try:
+                    page.goto(url, wait_until="domcontentloaded", timeout=90000)
+                except Exception:  # noqa: BLE001
+                    pass
+                self.settle(page)
+                if self.looks_logged_out(page, url):
+                    self.login_wall(url, parent, depth)
+                    return
+            else:
+                log("  The site logged us out - signing in again.")
+                self.sign_in_again(page, ctx, url, parent, depth)
+                try:
+                    page.goto(url, wait_until="domcontentloaded", timeout=90000)
+                except Exception:  # noqa: BLE001
+                    pass
+                self.settle(page)
+                if self.looks_logged_out(page, url):    # signed in, and this page still asks
+                    self.login_wall(url, parent, depth)
+                    return
         final = self.canon(normalize(page.url) or url)
         if strip_frag(final) != strip_frag(url) and self.in_scope(final):   # a redirect: the page is
             with self.qlock:                                                # kept under its own address
@@ -5848,9 +6146,7 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
                 if self.session_file.exists():
                     state = json.loads(self.session_file.read_text("utf-8"))
                     ctx.add_cookies(state.get("cookies", []))
-                    page.goto(url, wait_until="domcontentloaded", timeout=90000)
-                    self.settle(page)
-                    if not self.looks_logged_out(page, url):
+                    if not self.start_shows_sign_in(page):
                         return
             except Exception:  # noqa: BLE001
                 pass
@@ -6977,9 +7273,9 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
             if it["kind"] in ("videos", "stream"):
                 for pg in it.get("pages") or []:
                     vids_by_page.setdefault(pg, []).append(it["path"])
-        for entry in self.pages:
-            if entry.get("same_as") or not entry.get("offline_files"):
-                continue
+        todo_pages = [e for e in self.pages if not e.get("same_as") and e.get("offline_files")]
+        for n_done, entry in enumerate(todo_pages, 1):
+            self.check_status("Linking the saved files into the pages", n_done, len(todo_pages))
             odir = self.offline_dir(entry["url"])
             btn_paths = btn_by_page.get(entry["url"], {})
             vids = vids_by_page.get(entry["url"], [])
@@ -7034,6 +7330,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                     new_txt = self.insert_before_body(new_txt, video_box(left))
                 if new_txt != txt:
                     f.write_text(new_txt, "utf-8")
+        STATUS.done()
 
     # Every place a page points somewhere: links, pictures, styles, videos, frames.
     REF_ATTR = re.compile(r'(\s(?:href|src|poster|data|xlink:href|data-src|data-lazy-src|data-original|data-bg|'
@@ -7079,7 +7376,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         points at a page that never got saved)."""
         rev = {}
         known = set(self.seen) | {e["url"] for e in self.pages} | {q[0] for q in self.queue}
-        known |= {x["url"] for x in self.skipped if x.get("url") and x.get("type") in ("page", "missing")}
+        known |= {x["url"] for x in self.skipped if x.get("url") and x.get("type") in ("page", "missing", "walled")}
         for u in known:
             try:
                 rev[os.path.normcase(str(self.offline_page_path(self.canon(u))))] = u
@@ -7091,7 +7388,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         """Where one link should point now: the saved copy if there is one, otherwise the live
         site - never at nothing. None: leave it as it is."""
         raw = htmllib.unescape(value).strip()
-        if not raw or raw[0] == "#" or re.match(r"^(data|javascript|mailto|tel|sms|blob|about):", raw, re.I):
+        if not raw or raw[0] == "#" or NOT_WEB_LINK.match(raw):
             return None
         frag = ""
         if "#" in raw:
@@ -7102,23 +7399,35 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
             absu = urlparse(self.start).scheme + ":" + raw
         elif low.startswith(("http://", "https://")):
             absu = raw
-        elif re.match(r"^[a-z][a-z0-9+.-]*:", low):
+        elif ANY_SCHEME.match(low):
             return None                                  # some other kind of link
         elif raw.startswith("/"):
             absu = urljoin(base, raw)                    # the site's own '/wp-content/...' style
         else:
             local = os.path.normpath(os.path.join(here, unquote(raw.split("?")[0])))
-            if os.path.exists(local):
+            ex = getattr(self, "_exists", None)
+            if (os.path.normcase(local) in ex) if ex is not None else os.path.exists(local):
                 return None                              # a saved copy that is there: fine
             absu = rev.get(os.path.normcase(local))
             if absu is None:
-                absu = urljoin(base, re.sub(r"(^|/)index\.html$", r"\1", raw))
-        n = normalize(absu)
-        hit = idx.get(file_key(n)) if n else None
-        if hit is None and n:
-            hit = idx.get(file_key(self.canon(n)))
+                absu = urljoin(base, INDEX_HTML.sub(r"\1", raw))
+        memo = getattr(self, "_ref_memo", None)
+        if memo is not None and absu in memo:
+            n, hit = memo[absu]
+        else:
+            n = normalize(absu)
+            hit = idx.get(file_key(n)) if n else None
+            if hit is None and n:
+                hit = idx.get(file_key(self.canon(n)))
+            if memo is not None:
+                memo[absu] = (n, hit)
         if hit is not None:
-            return self.rel_url(hit, here) + frag
+            if memo is None:
+                return self.rel_url(hit, here) + frag
+            rel = memo.get((hit, here))
+            if rel is None:
+                rel = memo[(hit, here)] = self.rel_url(hit, here)
+            return rel + frag
         if embed and missing is not None and n and absu.lower().startswith(("http://", "https://")) \
                 and not is_player(absu) and kind_of(absu) not in COUNTED:
             missing.add(absu)                            # a picture or style to fetch again
@@ -7138,10 +7447,10 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
 
         def lazy(m):                                     # a picture that loads only when scrolled to
             tag = m.group(0)
-            real = re.search(r'\s(?:data-src|data-lazy-src|data-original)="([^"]+)"', tag, re.I)
-            src = re.search(r'\ssrc="([^"]*)"', tag, re.I)
+            real = LAZY_REAL.search(tag)
+            src = SRC_ATTR.search(tag)
             if real and (not src or src.group(1).startswith("data:") or not src.group(1).strip()
-                         or re.search(r"placeholder|blank|lazy|spacer", src.group(1), re.I)):
+                         or PLACEHOLDER.search(src.group(1))):
                 tag = (tag[:src.start()] + f' src="{real.group(1)}"' + tag[src.end():] if src
                        else tag[:4] + f' src="{real.group(1)}"' + tag[4:])
             return tag
@@ -7152,7 +7461,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
             return m.group(1) + esc(v) + m.group(3) if v is not None else m.group(0)
 
         def srcset(m):
-            parts = re.split(r",\s+|,(?=(?:https?:)?/)", htmllib.unescape(m.group(2)))
+            parts = SRCSET_SPLIT.split(htmllib.unescape(m.group(2)))
             out = []
             for part in parts:
                 bits = part.strip().split(None, 1)
@@ -7174,6 +7483,75 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         txt = self.SRCSET_ATTR.sub(srcset, txt)
         txt = self.STYLE_ATTR.sub(style_attr, txt)
         return self.STYLE_TAG.sub(style_tag, txt)
+
+    def check_status(self, what, i=None, total=None):
+        """Step 4's one status line: what it's doing now and how far it is (no more blank minutes)."""
+        now = time.monotonic()
+        if total and i is not None and i < total and now - getattr(self, "_check_at", 0) < 0.2:
+            return
+        self._check_at = now
+        if LOOK.on:
+            bar = (f"{LOOK.bar(i, max(total, 1), 24, STEP_COLOUR['CHECK'])}  {i:,} of {total:,}   "
+                   if total else "")
+            STATUS.show(f"  {bar}{LOOK.paint(what, dim=bool(total))}")
+        else:
+            STATUS.show(f"CHECK {progress_bar(i, total, 16) + f' {i}/{total}  ' if total else ''}{what}")
+
+    def existing_paths(self):
+        """Every file and folder of the backup, looked up once - checking each link on the disk
+        by itself is slow on Windows and in a synced folder (Google Drive, OneDrive)."""
+        found = set()
+        skip = {"_agent_state", "source"}
+        for root, dirs, files in os.walk(self.out):
+            if root == str(self.out):
+                dirs[:] = [d for d in dirs if d not in skip]
+            found.add(os.path.normcase(os.path.normpath(root)))
+            for f in files:
+                found.add(os.path.normcase(os.path.join(root, f)))
+        return found
+
+    def fetch_again(self, missing):
+        """Pictures and styles that failed before: one quick try each, at most a minute and a half
+        in all, skipping trackers, hosts that don't answer, and ones that failed twice already
+        (remembered from run to run)."""
+        tries = self.flags.setdefault("asset_tries", {})
+        todo = [u for u in missing if tries.get(u, 0) < 2 and not TRACKER_URL.match(u)
+                and not NOISE_HOSTS.search(urlparse(u).netloc)]
+        if not todo:
+            return 0
+        bad_hosts, lock, end = Counter(), threading.Lock(), time.monotonic() + 90
+        skipped = 0
+
+        def one(u):
+            nonlocal skipped
+            host = urlparse(u).netloc.lower()
+            if time.monotonic() > end or bad_hosts[host] >= 3:
+                with lock:
+                    skipped += 1
+                return None
+            got = self.fetch_asset(u, self.start, record=False, quick=True)
+            with lock:
+                if got is None:
+                    bad_hosts[host] += 1
+                    tries[u] = tries.get(u, 0) + 1
+                else:
+                    tries.pop(u, None)
+                    if getattr(self, "_exists", None) is not None:
+                        self._exists.add(os.path.normcase(str(got)))
+            return got
+        got_n = done = 0
+        with ThreadPoolExecutor(max_workers=8, thread_name_prefix="refetch") as ex:
+            for f in as_completed([ex.submit(one, u) for u in todo]):
+                done += 1
+                try:
+                    got_n += bool(f.result())
+                except Exception:  # noqa: BLE001
+                    pass
+                self.check_status("Fetching pictures and styles that failed before", done, len(todo))
+        STATUS.done()
+        if skipped:
+            log(f"  {skipped} picture(s) / style file(s) left for the next run (their site didn't answer)")
+        return got_n
 
     def relink_offline(self):
         """The last look over the whole offline copy, so it works like the website: every link
@@ -7208,22 +7586,27 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                 f.write_text(new, "utf-8")
             return True
         missing, again = set(), []
-        for f in files:
-            m = set()
-            if one(f, m) and m:
-                missing |= m
-                again.append(f)
-        if missing:                                   # pictures and styles that failed before
-            got = 0
-            with ThreadPoolExecutor(max_workers=max(4, self.a.workers)) as ex:
-                for u, p in zip(missing, ex.map(lambda u: self.fetch_asset(u, self.start, record=False), missing)):
-                    got += bool(p)
-            if got:
-                log(f"  got {got} picture(s) and style file(s) that couldn't be fetched before")
-                idx = self.link_index()
-                for f in again:
-                    one(f, None)
-        log(f"  every link checked in {len(files)} offline file(s): a saved copy where there is one, "
+        self._exists, self._ref_memo = self.existing_paths(), {}
+        try:
+            for i, f in enumerate(files, 1):
+                m = set()
+                if one(f, m) and m:
+                    missing |= m
+                    again.append(f)
+                self.check_status("Checking every link in the offline copy", i, len(files))
+            STATUS.done()
+            if missing:                                   # pictures and styles that failed before
+                got = self.fetch_again(missing)
+                if got:
+                    log(f"  got {got} picture(s) and style file(s) that couldn't be fetched before")
+                    idx, self._ref_memo = self.link_index(), {}
+                    for i, f in enumerate(again, 1):
+                        one(f, None)
+                        self.check_status("Linking the new pictures and styles", i, len(again))
+                    STATUS.done()
+        finally:
+            self._exists = self._ref_memo = None
+        log(f"  every link checked in {len(files):,} offline file(s): a saved copy where there is one, "
             "the live site where there isn't")
 
     # ---------- videos that play from Vimeo, YouTube and the like ----------
@@ -7454,7 +7837,9 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         def local(url):
             return by_id.get(video_id(url)) if is_player(url) else None
         pages = 0
-        for html in self.offline.rglob("*.html"):
+        pages_html = list(self.offline.rglob("*.html"))
+        for n_html, html in enumerate(pages_html, 1):
+            self.check_status("Putting the videos in place", n_html, len(pages_html))
             try:
                 txt = html.read_text("utf-8")
             except (OSError, UnicodeDecodeError):
@@ -7503,6 +7888,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
             if new != txt:
                 html.write_text(new, "utf-8")
                 pages += 1
+        STATUS.done()
         log(f"  {len(set(by_id.values()) | set(by_title.values()))} Vimeo / YouTube / Wistia video(s) now play from the "
             f"backup on {pages} page(s) of the offline site")
         return pages
@@ -7692,6 +8078,9 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         design = [x for x in self.skipped if x.get("type") == "design" and x["url"] not in self.assets]
         return pages_bad, missing, failed, waiting, protected, design
 
+    def walled_pages(self):
+        return [x for x in self.skipped if x.get("type") == "walled" and x["url"] not in self.page_index]
+
     def write_not_saved(self):
         """NOT_SAVED.md: one short summary first - what was saved, what wasn't and why - then
         the lists, kept short; every single address is in NOT_SAVED.csv."""
@@ -7715,6 +8104,11 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         if missing:
             notes.append(f"- {n(len(missing))} link(s) point at pages the site doesn't have (it answers "
                          "'not found'): nothing to save; offline, those links go to the live site.")
+        walled = self.walled_pages()
+        if walled:
+            notes.append(f"- {n(len(walled))} page(s) ask to sign in although you're signed in - they're probably "
+                         "not part of your account (another plan or role, or the site's own admin pages). "
+                         "Offline, those links go to the live site. Listed in NOT_SAVED.csv.")
         if NET.drops:
             notes.append(f"- The internet connection dropped {NET.drops} time(s) during the run. Every agent "
                          "waited for it to come back and carried on - nothing was skipped because of it.")
@@ -7761,6 +8155,8 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                 w.writerow(["page", x["url"], x.get("page", ""), x.get("why", ""), (x.get("tries") or 1) * 4])
             for x in missing:
                 w.writerow(["page not on the site", x["url"], x.get("page", ""), x.get("why", ""), 1])
+            for x in self.walled_pages():
+                w.writerow(["page not open to your account", x["url"], x.get("page", ""), x.get("why", ""), 1])
             for it in failed + protected:
                 w.writerow(["file", it.get("url") or "", it.get("page") or "", it.get("why", ""), it.get("tries", 0)])
             for it in waiting:
@@ -7921,6 +8317,9 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
             except KeyboardInterrupt:
                 self.stopped = True
                 log("Stopped. Run the same command again to continue where it left off.")
+            except SignInAgain:
+                self.signing_in_again = True            # back in a moment: the last step waits
+                raise
             finally:
                 try:
                     self.save_state()
@@ -7928,14 +8327,23 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                         self.save_session(ctx)
                     except Exception:  # noqa: BLE001
                         pass
-                    if not self.a.no_offline:
-                        log("STEP 4 of 4 - CHECK: linking the offline copy to the saved files.")
-                        self.link_up()
-                        self.relink_offline()
-                        self.attach_streamed()
-                        self.write_launchers()
-                    self.write_reports()
-                    self.completeness_check()
+                    try:                                # the last step needs no browser: no idle,
+                        browser.close()                 # blank window while it works
+                    except Exception:  # noqa: BLE001
+                        pass
+                    if getattr(self, "signing_in_again", False):
+                        log("Progress saved - it carries on from here once you're signed in again.")
+                    else:
+                        if not self.a.no_offline:
+                            log("STEP 4 of 4 - CHECK: linking the offline copy to the saved files.")
+                            self.link_up()
+                            self.relink_offline()
+                            self.attach_streamed()
+                            self.write_launchers()
+                        self.check_status("Writing the checklist and the reports")
+                        self.write_reports()
+                        self.completeness_check()
+                        STATUS.done()
                     self.save_state()
                 except KeyboardInterrupt:
                     pass
@@ -8461,7 +8869,7 @@ def run_with_retries(args):
         except SignInAgain:
             STATUS.done()
             log("The site wants you to sign in again - opening the browser window for that.")
-            args.relogin = True
+            args.relogin, args.relogin_auto = True, True
             continue
         except Exception as e:  # noqa: BLE001
             STATUS.done()
@@ -8486,7 +8894,7 @@ def run_with_retries(args):
             log(f"Everything so far is kept. Carrying on from where it stopped in 30 seconds "
                 f"(try {fails} of 5). Press Ctrl+C to stop instead.")
             args.restart = False                             # never start over by itself
-            args.relogin = False
+            args.relogin = args.relogin_auto = False
             try:
                 time.sleep(30)
             except KeyboardInterrupt:
