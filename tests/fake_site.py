@@ -130,6 +130,7 @@ def lesson_page(si, s, u, n):
 <button role="tab" aria-selected="false" aria-controls="p2" onclick="document.getElementById('p1').hidden=true;document.getElementById('p2').hidden=false">Resources</button></div>
 <section id="p1"><p>In this lesson pupils explore {s.lower()} through hands-on activities, unit {u} lesson {n}.</p>
 <img class="hero" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" data-src="/wp-content/uploads/lessons/{si}-{u}-{n}.png" alt="Lesson picture"></section>
+<iframe src="https://player.vimeo.com/video/{900000000 + si * 1000 + u * 10 + n}?h=abc" title="Lesson {n} video" width="640" height="360"></iframe>
 <section id="p2" hidden><ul class="res">{links}</ul></section>
 <ul class="res-visible">{links}</ul>
 <p><a href="{nxt}">Next <img src="/wp-content/uploads/icons/arrow-right.svg" alt=""></a>

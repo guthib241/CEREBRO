@@ -64,7 +64,7 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import parse_qsl, quote, unquote, urldefrag, urlencode, urljoin, urlparse
+from urllib.parse import parse_qs, parse_qsl, quote, unquote, urldefrag, urlencode, urljoin, urlparse
 
 import requests
 from playwright.sync_api import TimeoutError as PWTimeout
@@ -828,6 +828,33 @@ def is_player(url):
         return bool(PLAYER_HOSTS.search(urlparse(url or "").netloc or ""))
     except ValueError:
         return False
+
+
+def video_id(url):
+    """The id of a Vimeo / YouTube / Wistia / Loom ... video, from any of its links."""
+    try:
+        u = urlparse(url or "")
+    except ValueError:
+        return ""
+    host, path, q = (u.netloc or "").lower(), u.path or "", parse_qs(u.query or "")
+    if "youtu" in host:
+        if q.get("v"):
+            return q["v"][0]
+        m = re.search(r"/(?:embed|shorts|live|v)/([\w-]{6,})", path) or re.search(r"^/([\w-]{6,})$", path)
+        return m.group(1) if m else ""
+    if "vimeo" in host:
+        m = re.search(r"/(\d{5,})", path)
+        return m.group(1) if m else ""
+    m = re.findall(r"/(?:medias|iframe|embed|share|video|videos|v)/([\w-]{5,})", path)
+    m = [x for x in m if x not in ("iframe", "embed", "video", "videos")]
+    if m:
+        return m[-1]
+    bits = [b for b in path.split("/") if b]
+    return bits[-1] if bits else ""
+
+
+def _plain(text):
+    return re.sub(r"[^a-z0-9]+", " ", (text or "").lower()).strip()
 
 
 def sha1_file(path):
@@ -1656,7 +1683,7 @@ class Grabber:
             if u not in self.page_index and not any(q[0] == u for q in queue):
                 queue.insert(0, list(job))
         tmp.write_text(json.dumps({
-            "mapper": MAPPER, "phase": self.phase, "queue": queue, "seen": sorted(self.seen),
+            "mapper": MAPPER, "start_url": self.start, "phase": self.phase, "queue": queue, "seen": sorted(self.seen),
             "pages": self.pages, "items": self.items, "hashes": self.hashes, "assets": self.assets,
             "skipped": self.skipped, "embeds": self.embeds, "outside": self.outside,
             "explored": sorted(self.explored)[-200000:], "decks_done": self.decks_done,
@@ -6881,6 +6908,101 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         log(f"  every link checked in {len(files)} offline file(s): a saved copy where there is one, "
             "the live site where there isn't")
 
+    # ---------- videos you downloaded yourself (Vimeo, YouTube ...) ----------
+    def streamed_dir(self):
+        return self.out / "Files" / "Videos" / "Streamed videos"
+
+    def streamed_files(self):
+        """The video files you put in Files/Videos/Streamed videos (subfolders too)."""
+        d = self.streamed_dir()
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+            note = d / "PUT YOUR VIDEOS HERE.txt"
+            if not note.exists():
+                note.write_text(
+                    "Videos that play from Vimeo, YouTube and the like can't be downloaded by CEREBRO.\n"
+                    "If you have them as files, put them in this folder, then run CEREBRO again (or\n"
+                    "add_videos_windows.bat / add_videos_mac_linux.sh): every page that shows that video\n"
+                    "then plays your file, also offline.\n\n"
+                    "How it knows which file is which video - name each file one of these ways:\n"
+                    "  - its video id, as in streamed_videos.csv (column save_your_file_as), e.g. 123456789.mp4\n"
+                    "  - or anything with that id in it, e.g. 'Lesson 3 intro 123456789.mp4'\n"
+                    "  - or exactly the video's title (column video_title)\n", "utf-8")
+        except OSError:
+            pass
+        exts = VID_EXT | AUD_EXT
+        return [f for f in d.rglob("*") if f.is_file() and f.suffix.lower() in exts] if d.exists() else []
+
+    @staticmethod
+    def match_streamed(e, files):
+        vid = video_id(e["embed"])
+        title = _plain(e.get("title"))
+        for f in files:
+            stem = f.stem
+            if vid and (stem == vid or re.search(rf"(^|[^\w-]){re.escape(vid)}($|[^\w-])", stem)):
+                return f
+        for f in files:
+            if title and _plain(f.stem) == title:
+                return f
+        return None
+
+    IFRAME_RX = re.compile(r'<iframe\b[^>]*?\s(?:data-)?src="([^"]+)"[^>]*>(?:.*?</iframe>)?', re.I | re.S)
+    HREF_RX = re.compile(r'(<a\b[^>]*?\shref=")([^"]+)(")', re.I)
+
+    def attach_streamed(self):
+        """Every page that shows a video you put in 'Streamed videos' plays your file instead
+        of the online player - also with no internet."""
+        files = self.streamed_files()
+        players = [e for e in self.embeds if is_player(e["embed"])]
+        if not files or not players or not self.offline.exists():
+            if players:
+                log(f"  {len(players)} video(s) play online only (Vimeo, YouTube ...). Have them as files? Put "
+                    "them in Files/Videos/Streamed videos and run again - see streamed_videos.csv.")
+            return 0
+        by_id, by_title = {}, {}
+        for e in players:
+            f = self.match_streamed(e, files)
+            if f:
+                if video_id(e["embed"]):
+                    by_id[video_id(e["embed"])] = f
+                by_title[_plain(e.get("title"))] = f
+        if not by_id and not by_title:
+            log(f"  {len(files)} file(s) in Files/Videos/Streamed videos, but none is named after a video in "
+                "streamed_videos.csv (its id or its title) - see 'PUT YOUR VIDEOS HERE.txt'.")
+            return 0
+
+        def local(url):
+            return by_id.get(video_id(url)) if is_player(url) else None
+        pages = 0
+        for html in self.offline.rglob("*.html"):
+            try:
+                txt = html.read_text("utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            if not PLAYER_HOSTS.search(txt) and "vimeo" not in txt and "youtu" not in txt:
+                continue
+
+            def frame(m):
+                f = local(htmllib.unescape(m.group(1)))
+                if not f:
+                    return m.group(0)
+                rel = self.rel_url(f, html.parent)
+                kind = "audio" if f.suffix.lower() in AUD_EXT else "video"
+                return (f'<{kind} controls preload="metadata" playsinline src="{rel}" data-cerebro-video="1" '
+                        'style="display:block;width:100%;max-width:100%;aspect-ratio:16/9;background:#000;'
+                        f'border-radius:8px"></{kind}>')
+
+            def link(m):
+                f = local(htmllib.unescape(m.group(2)))
+                return m.group(1) + self.rel_url(f, html.parent) + m.group(3) if f else m.group(0)
+            new = self.HREF_RX.sub(link, self.IFRAME_RX.sub(frame, txt))
+            if new != txt:
+                html.write_text(new, "utf-8")
+                pages += 1
+        log(f"  your video files now play on {pages} page(s) of the offline site "
+            f"({len(set(by_id.values()) | set(by_title.values()))} video(s) from Files/Videos/Streamed videos)")
+        return pages
+
     def zip_contents(self):
         rows, seen = [], set()
         packs = inside = 0
@@ -7036,11 +7158,19 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                             self.page_index.get(it.get("page") or "", {}).get("title", ""), it.get("url") or ""])
         with open(self.out / "streamed_videos.csv", "w", newline="", encoding="utf-8-sig") as f:
             w = csv.writer(f)
-            w.writerow(["page_title", "page", "video_title", "video_link"])
+            w.writerow(["page_title", "page", "video_title", "video_link", "video_id", "save_your_file_as",
+                        "in_the_offline_site"])
+            have, done = self.streamed_files(), set()
             for e in self.embeds:
-                if is_player(e["embed"]):
+                pe = self.page_index.get(e["page"], {})
+                key = (pe.get("same_as") or e["page"], e["embed"])
+                if is_player(e["embed"]) and key not in done:
+                    done.add(key)
+                    vid = video_id(e["embed"])
+                    mine = self.match_streamed(e, have)
                     w.writerow([self.page_index.get(e["page"], {}).get("title", ""), e["page"],
-                                e["title"], e["embed"]])
+                                e["title"], e["embed"], vid, f"{vid}.mp4" if vid else "",
+                                f"yes: {mine.name}" if mine else "no - online only"])
         with open(self.out / "outside_websites.csv", "w", newline="", encoding="utf-8-sig") as f:
             w = csv.writer(f)
             w.writerow(["website", "number_of_links", "example_links", "found_on_pages"])
@@ -7295,6 +7425,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                         log("STEP 4 of 4 - CHECK: linking the offline copy to the saved files.")
                         self.link_up()
                         self.relink_offline()
+                        self.attach_streamed()
                         self.write_launchers()
                     self.write_reports()
                     self.completeness_check()
@@ -7694,6 +7825,9 @@ def main():
     ap.add_argument("--keep-login", action="store_true",
                     help="At the end, keep the saved login without asking (for the next run)")
     ap.add_argument("--no-early", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--add-videos", action="store_true",
+                    help="Only put the video files from Files/Videos/Streamed videos into the offline site "
+                         "(no browser, no sign-in). Give --out with your backup folder")
     ap.add_argument("--no-scout", action="store_true",
                     help="Don't read the pages' source code ahead of the browsers")
     ap.add_argument("--scouts", type=int, default=4, help="Pages whose source is read at the same time (default 4)")
@@ -7747,6 +7881,9 @@ def main():
     ap.add_argument("--relogin", action="store_true", help="Log in again when resuming")
     args = ap.parse_args()
     STOP.install()
+    if args.add_videos:
+        add_videos_only(args)
+        return
     asked = not args.url
     if asked:
         try:
@@ -7770,6 +7907,28 @@ def main():
     finally:
         STATUS.done()
         wait_to_close(asked)
+
+
+def add_videos_only(args):
+    """Put your own copies of streamed videos into an existing offline site - nothing else."""
+    out = Path(args.out).expanduser().resolve()
+    while not (out / "_agent_state" / "progress.json").exists():
+        if not sys.stdin.isatty():
+            sys.exit(f"No CEREBRO copy in {out}. Give the backup folder with --out.")
+        given = input(_say("Drag your backup folder (the one with OPEN WEBSITE OFFLINE.html) here and press Enter: "))
+        out = Path(given.strip().strip('"').strip("'")).expanduser().resolve()
+    s = json.loads((out / "_agent_state" / "progress.json").read_text("utf-8"))
+    args.out = str(out)
+    args.url = args.url or s.get("start_url") or (s.get("pages") or [{}])[0].get("url")
+    if not args.url:
+        sys.exit("This copy doesn't say which website it is - run CEREBRO normally once.")
+    set_log_file(out / "_agent_state" / "log.txt")
+    g = Grabber(args)
+    n = g.attach_streamed()
+    g.write_reports()
+    print(_say(f"Done: {n} page(s) now play your video files. Open 'OPEN WEBSITE OFFLINE.html' to see them."
+               if n else "Nothing changed - see the line above."))
+    wait_to_close(True)
 
 
 def run_with_retries(args):

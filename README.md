@@ -195,6 +195,16 @@ Many teacher platforms allow only a certain number of downloads per day or month
 - With a limit set, it maps the whole site before it downloads anything, so the packs of the whole site come first. Files still download several at a time; the limit counts files, not speed.
 - Run it again after your limit resets, with the same answers. It downloads exactly the files still waiting, never the same file twice, until the check says **COMPLETE**. If your allowance resets monthly, add `--limit-period month`.
 
+## Videos from Vimeo, YouTube and the like
+
+CEREBRO can't download videos that play from Vimeo, YouTube and similar services; it lists them in `streamed_videos.csv`. If you have those videos as files, you can still put them in the offline site:
+
+1. Put the files in **`SiteBackup/Files/Videos/Streamed videos`** (CEREBRO makes that folder, with a note inside).
+2. Name each file after its video: its **id** from `streamed_videos.csv` (the `save_your_file_as` column, for example `123456789.mp4`), anything with that id in it (`Lesson 3 intro 123456789.mp4`), or exactly the video's **title**.
+3. Double-click **`add_videos_windows.bat`** (on a Mac or Linux: `add_videos_mac_linux.sh`) and drag your SiteBackup folder into the window. No browser, no sign-in, a few seconds.
+
+Every page that showed that video now plays your file instead, also with no internet. The last column of `streamed_videos.csv` says which videos are in the offline site. Running CEREBRO the normal way does the same at the end of every run.
+
 ## When something goes wrong
 
 <img src="assets/cere-oops.svg" width="140" align="right" alt="Cere bumps into a wall, sees stars, and carries on">
