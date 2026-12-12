@@ -141,7 +141,7 @@ SiteBackup/                          (inside your Google Drive folder)
   COMPLETENESS_CHECK.md              ← proof nothing was missed, or exactly what's left
   INDEX.md                           ← map of the whole site
   files_manifest.csv                 ← every saved file, with its size and page
-  streamed_videos.csv                ← every Vimeo / YouTube video, with page and link
+  streamed_videos.csv                ← every Vimeo / YouTube video: page, link, and whether it's saved
   outside_websites.csv               ← every other website the pages link to
   ZIP_CONTENTS.csv                   ← what's inside each ZIP pack
   NOT_SAVED.md                       ← a short summary of anything not saved, and why
@@ -169,7 +169,7 @@ SiteBackup/                          (inside your Google Drive folder)
 | <img src="assets/icons/pages.svg" width="20" height="20" alt="">&nbsp; Pages, tabs, section buttons, accordions, ⌄ buttons, "Load more" lists, "Read more" buttons, cards | The full text of every page, tab and section, screenshots, and a working offline copy |
 | <img src="assets/icons/media.svg" width="20" height="20" alt="">&nbsp; Images, and the site's own audio and video files | Saved |
 | <img src="assets/icons/documents.svg" width="20" height="20" alt="">&nbsp; **Every other kind of file**: Excel and other office files, e-books, data and calendar files, archives and installers, design, 3D and CAD files, code, Scratch, GeoGebra and H5P files, and anything else a link or a button gives | Saved under its real name, sorted into the type folders |
-| <img src="assets/icons/streamed.svg" width="20" height="20" alt="">&nbsp; Videos played through **Vimeo / YouTube** | **Listed, not downloaded**: title, page and link of each one in `streamed_videos.csv`. In the offline copy they play when you're online |
+| <img src="assets/icons/streamed.svg" width="20" height="20" alt="">&nbsp; Videos played through **Vimeo / YouTube** and similar players | **Saved** (up to 1080p, with English subtitles when there are any), in `Files/Videos`; in the offline copy the page plays the saved file. Videos with copy protection (DRM) can't be saved and are listed in `streamed_videos.csv` |
 | <img src="assets/icons/outside.svg" width="20" height="20" alt="">&nbsp; Links to other websites | Listed in `outside_websites.csv` (not visited) |
 | <img src="assets/icons/quizzes.svg" width="20" height="20" alt="">&nbsp; Tests and quizzes | Questions and answer options. It never submits anything |
 | <img src="assets/icons/source.svg" width="20" height="20" alt="">&nbsp; What **Inspect** and **View page source** show | The original page source, the page as shown, the data the site loads, and the site's CSS, JavaScript and fonts |
@@ -197,13 +197,11 @@ Many teacher platforms allow only a certain number of downloads per day or month
 
 ## Videos from Vimeo, YouTube and the like
 
-CEREBRO can't download videos that play from Vimeo, YouTube and similar services; it lists them in `streamed_videos.csv`. If you have those videos as files, you can still put them in the offline site:
+CEREBRO saves these too: in step 3 it downloads every video that plays from Vimeo, YouTube or a similar player, up to 1080p (with English subtitles when there are any), a few at a time, into `Files/Videos`. In the offline copy each page then plays the saved file instead of the online player, with no internet. It uses [yt-dlp](https://github.com/yt-dlp/yt-dlp), which installs itself the first time. `--no-player-videos` leaves them as links.
 
-1. Put the files in **`SiteBackup/Files/Videos/Streamed videos`** (CEREBRO makes that folder, with a note inside).
-2. Name each file after its video: its **id** from `streamed_videos.csv` (the `save_your_file_as` column, for example `123456789.mp4`), anything with that id in it (`Lesson 3 intro 123456789.mp4`), or exactly the video's **title**.
-3. Double-click **`add_videos_windows.bat`** (on a Mac or Linux: `add_videos_mac_linux.sh`) and drag your SiteBackup folder into the window. No browser, no sign-in, a few seconds.
+Videos with copy protection (DRM) can't be saved; `streamed_videos.csv` lists them, and its last column says which videos are in the offline site. Save only videos you're allowed to keep: your account's terms with the site, and the video owner's rights, still apply.
 
-Every page that showed that video now plays your file instead, also with no internet. The last column of `streamed_videos.csv` says which videos are in the offline site. Running CEREBRO the normal way does the same at the end of every run.
+**Have a video as a file already** (or one CEREBRO couldn't save)? Put it in **`SiteBackup/Files/Videos/Streamed videos`**, named by its id from `streamed_videos.csv` (the `save_your_file_as` column, for example `123456789.mp4`), anything with that id in it, or exactly its title. Then double-click **`add_videos_windows.bat`** (or `add_videos_mac_linux.sh`) and drag your SiteBackup folder into the window: it takes a few seconds, with no browser and no sign-in.
 
 ## When something goes wrong
 
@@ -278,7 +276,7 @@ To keep it on your laptop without internet, right-click the `SiteBackup` folder 
 <summary><b>What can't be copied</b></summary>
 <br>
 
-- **Vimeo and YouTube videos.** The site only streams these, so each one is listed with its title, page and link instead.
+- **Videos with copy protection (DRM).** These can't be saved, so each one is listed with its title, page and link instead.
 - **Protected (DRM) videos.** CEREBRO doesn't break that protection.
 - **Features that need the website's server**, such as search, filters, submitting a test, progress tracking and comments. The pages look as they did, but those buttons can't work offline.
 - **Things that only appear after typing or choosing a filter.** It doesn't type into search boxes or change filters. Resources are normally also reachable through unit and lesson pages, which it does visit.

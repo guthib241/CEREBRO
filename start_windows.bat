@@ -24,7 +24,7 @@ winget install -e --id Gyan.FFmpeg --accept-source-agreements --accept-package-a
 :have_ffmpeg
 
 rem ---- first time only: the parts it needs ----
-%PY% -c "import playwright, requests, markdownify, PIL" >nul 2>nul
+%PY% -c "import playwright, requests, markdownify, PIL, yt_dlp" >nul 2>nul
 if not errorlevel 1 goto have_parts
 echo Getting things ready - the first time this takes a few minutes...
 %PY% -m pip install --disable-pip-version-check -q -r requirements.txt

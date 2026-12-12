@@ -16,7 +16,7 @@ if ! command -v python3 >/dev/null 2>&1; then
   read -r -p "Press Enter to close..." _
   exit 1
 fi
-if ! python3 -c "import playwright, requests, markdownify, PIL" >/dev/null 2>&1; then
+if ! python3 -c "import playwright, requests, markdownify, PIL, yt_dlp" >/dev/null 2>&1; then
   echo "Getting things ready - the first time this takes a few minutes..."
   python3 -m pip install -q -r requirements.txt || python3 -m pip install -q --user -r requirements.txt
 fi

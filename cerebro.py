@@ -6084,8 +6084,11 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
             self.run_downloads(todo, page, ctx)
             if self.limit_hit or not self.found_in_decks:
                 break
+        if not self.limit_hit:
+            self.download_players()
         # one more pass over everything that failed (after the connection is back)
         again = [it for it in self.items.values() if it["status"] == "failed" and it.get("tries", 0) < 4
+                 and it.get("how") != "player"
                  and not it.get("last_pass")]
         if again and not self.limit_hit:
             NET.wait()
@@ -6908,6 +6911,153 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         log(f"  every link checked in {len(files)} offline file(s): a saved copy where there is one, "
             "the live site where there isn't")
 
+    # ---------- videos that play from Vimeo, YouTube and the like ----------
+    @staticmethod
+    def get_ytdlp():
+        """yt-dlp, the tool that saves videos from Vimeo, YouTube and 1,000 other players.
+        Installed by itself the first time it's needed."""
+        try:
+            import yt_dlp  # noqa: F401
+            return yt_dlp
+        except ImportError:
+            pass
+        log("  Getting the video downloader (yt-dlp) - one time only...")
+        for extra in ([], ["--user"], ["--break-system-packages"]):
+            r = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--disable-pip-version-check",
+                                *extra, "yt-dlp"], capture_output=True)
+            if r.returncode == 0:
+                break
+        try:
+            import importlib
+            importlib.invalidate_caches()
+            import yt_dlp  # noqa: F811
+            return yt_dlp
+        except ImportError:
+            log("  (couldn't install yt-dlp - the videos stay as links; see streamed_videos.csv)")
+            return None
+
+    def player_items(self):
+        """One file on the list for each video that plays from Vimeo, YouTube ... (once per video)."""
+        out, seen = [], set()
+        for e in self.embeds:
+            u = e["embed"]
+            if not is_player(u) or ext_of(u) in SEGMENT_EXT:
+                continue
+            vid = video_id(u)
+            key = "player:" + (urlparse(u).netloc.split(".")[-2] if urlparse(u).netloc.count(".") else "") + ":" + (vid or u)
+            pe = self.page_index.get(e["page"], {})
+            page = pe.get("same_as") or e["page"]
+            with self.qlock:
+                it = self.items.get(key)
+                if it is None:
+                    it = {"id": key, "url": u, "kind": "videos", "how": "player", "page": page, "pages": [page],
+                          "label": (e.get("title") or "").strip()[:200], "name": "", "size": 0, "status": "listed",
+                          "path": "", "why": "", "tries": 0}
+                    self.items[key] = it
+                elif page not in it["pages"]:
+                    it["pages"].append(page)
+            if key not in seen:
+                seen.add(key)
+                out.append(it)
+        return out
+
+    def download_players(self):
+        """Save the videos that play from Vimeo, YouTube and the like, a few at a time, the
+        way the page itself plays them (with the page as the referrer, so videos the site may
+        show are let through). Videos with copy protection (DRM) can't be saved and are listed."""
+        if self.a.no_player_videos or self.a.no_videos:
+            return
+        todo = [it for it in self.player_items() if it["status"] in ("listed", "failed") and it.get("tries", 0) < 3]
+        if not todo:
+            return
+        yd = self.get_ytdlp()
+        if yd is None:
+            return
+        log(f"Videos from Vimeo, YouTube and the like: {len(todo)} to save, {min(3, len(todo))} at a time.")
+        jar = self.tmp_dir / f"cookies-{uuid.uuid4().hex[:6]}.txt"
+        try:                                     # the site's login, for players that check it
+            with open(jar, "w", encoding="utf-8") as f:
+                f.write("# Netscape HTTP Cookie File\n")
+                for c in self.http.cookies:
+                    f.write("\t".join([c.domain or self.host, "TRUE" if (c.domain or "").startswith(".") else "FALSE",
+                                       c.path or "/", "TRUE" if c.secure else "FALSE", str(int(c.expires or 0)),
+                                       c.name, c.value or ""]) + "\n")
+            os.chmod(jar, 0o600)
+        except OSError:
+            jar = None
+        try:
+            with ThreadPoolExecutor(max_workers=3, thread_name_prefix="player") as ex:
+                list(ex.map(lambda it: self.one_player(yd, it, jar), todo))
+        finally:
+            if jar:
+                jar.unlink(missing_ok=True)       # the login never stays in the backup folder
+
+    def one_player(self, yd, it, jar):
+        if STOP.halt.is_set() or self.limit_hit:
+            return
+        if not self.reserve_download():
+            return
+        it["tries"] = it.get("tries", 0) + 1
+        work = self.tmp_dir / f"player-{uuid.uuid4().hex[:8]}"
+        work.mkdir(parents=True, exist_ok=True)
+        opts = {
+            "outtmpl": str(work / "%(id)s.%(ext)s"), "quiet": True, "no_warnings": True, "noprogress": True,
+            "noplaylist": True, "retries": 10, "fragment_retries": 10, "concurrent_fragment_downloads": 4,
+            "http_headers": {"Referer": it["page"] or self.start, "User-Agent": self.user_agent},
+            "format": ("bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b" if self.ffmpeg else "b[height<=1080]/b"),
+            "merge_output_format": "mp4", "writesubtitles": True, "subtitleslangs": ["en.*", "en"],
+        }
+        if self.ffmpeg:
+            opts["ffmpeg_location"] = self.ffmpeg
+        if jar:
+            opts["cookiefile"] = str(jar)
+        try:
+            for attempt in range(1, 4):
+                NET.ready()
+                try:
+                    with yd.YoutubeDL(opts) as y:
+                        info = y.extract_info(it["url"], download=True)
+                    break
+                except Exception as e:  # noqa: BLE001
+                    msg = str(e)
+                    if re.search(r"DRM|protected", msg, re.I):
+                        raise RuntimeError("protected: the video has copy protection (DRM)") from e
+                    if attempt < 3 and is_transient(e):
+                        NET.wait()
+                        time.sleep(3 * attempt)
+                        continue
+                    raise
+            vids = [f for f in work.iterdir() if f.suffix.lower() in VID_EXT | AUD_EXT]
+            if not vids:
+                raise RuntimeError("the player sent no video file")
+            v = max(vids, key=lambda f: f.stat().st_size)
+            title = (info or {}).get("title") or it.get("label") or video_id(it["url"]) or "video"
+            name = safe_name(f"{title} {video_id(it['url'])}".strip(), 110) + v.suffix.lower()
+            folder = self.folder_for(it["page"]) if it.get("page") else self.out / "site" / "_other"
+            res = self.register_file(v, folder, "videos", name, it["page"])
+            for sub in work.iterdir():             # its subtitles, next to it
+                if sub.suffix.lower() in (".vtt", ".srt"):
+                    saved_as = self.out / res["path"]
+                    dest = saved_as.with_name(saved_as.stem + "".join(sub.suffixes[-2:]))
+                    shutil.move(str(sub), str(dest))
+            it.update(status="saved", path=res["path"], size=res["bytes"], why="")
+            i, total = self.done_count()
+            log(f"DOWNLOAD {progress_bar(i, max(total, i))}  {i}/{max(total, i)} saved video: "
+                f"{Path(res['path']).name} ({res['bytes'] / 1e6:.1f} MB)")
+        except KeyboardInterrupt:
+            self.release_download()
+            it["tries"] -= 1
+            raise
+        except Exception as e:  # noqa: BLE001
+            self.release_download()
+            msg = re.sub(r"\x1b\[[0-9;]*m", "", str(e)).replace("ERROR: ", "")
+            it["status"] = "protected" if msg.startswith("protected") else "failed"
+            it["why"] = msg[:300]
+            log(f"  could not save the video {it.get('label') or it['url']}: {msg[:160]}")
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+            self.save_state_soon()
+
     # ---------- videos you downloaded yourself (Vimeo, YouTube ...) ----------
     def streamed_dir(self):
         return self.out / "Files" / "Videos" / "Streamed videos"
@@ -6948,18 +7098,23 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
 
     IFRAME_RX = re.compile(r'<iframe\b[^>]*?\s(?:data-)?src="([^"]+)"[^>]*>(?:.*?</iframe>)?', re.I | re.S)
     HREF_RX = re.compile(r'(<a\b[^>]*?\shref=")([^"]+)(")', re.I)
+    MINE_RX = re.compile(r'(<(?:video|audio) controls preload="metadata" playsinline src=")[^"]*(" data-cerebro-video="[^"]*" '
+                         r'data-online=")([^"]*)(")', re.I)
 
     def attach_streamed(self):
         """Every page that shows a video you put in 'Streamed videos' plays your file instead
         of the online player - also with no internet."""
         files = self.streamed_files()
         players = [e for e in self.embeds if is_player(e["embed"])]
-        if not files or not players or not self.offline.exists():
+        saved = {video_id(it["url"]): self.out / it["path"] for it in self.items.values()
+                 if it.get("how") == "player" and it["status"] == "saved" and it.get("path")
+                 and (self.out / it["path"]).exists()}
+        if not (files or saved) or not players or not self.offline.exists():
             if players:
                 log(f"  {len(players)} video(s) play online only (Vimeo, YouTube ...). Have them as files? Put "
                     "them in Files/Videos/Streamed videos and run again - see streamed_videos.csv.")
             return 0
-        by_id, by_title = {}, {}
+        by_id, by_title = dict(saved), {}
         for e in players:
             f = self.match_streamed(e, files)
             if f:
@@ -6979,7 +7134,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                 txt = html.read_text("utf-8")
             except (OSError, UnicodeDecodeError):
                 continue
-            if not PLAYER_HOSTS.search(txt) and "vimeo" not in txt and "youtu" not in txt:
+            if not PLAYER_HOSTS.search(txt) and "vimeo" not in txt and "youtu" not in txt and "data-online" not in txt:
                 continue
 
             def frame(m):
@@ -6988,19 +7143,26 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                     return m.group(0)
                 rel = self.rel_url(f, html.parent)
                 kind = "audio" if f.suffix.lower() in AUD_EXT else "video"
-                return (f'<{kind} controls preload="metadata" playsinline src="{rel}" data-cerebro-video="1" '
+                vid = htmllib.escape(video_id(htmllib.unescape(m.group(1))))
+                online = htmllib.escape(htmllib.unescape(m.group(1)))
+                return (f'<{kind} controls preload="metadata" playsinline src="{rel}" data-cerebro-video="{vid}" '
+                        f'data-online="{online}" '
                         'style="display:block;width:100%;max-width:100%;aspect-ratio:16/9;background:#000;'
                         f'border-radius:8px"></{kind}>')
 
             def link(m):
                 f = local(htmllib.unescape(m.group(2)))
                 return m.group(1) + self.rel_url(f, html.parent) + m.group(3) if f else m.group(0)
+            def again(m):                        # a video put in before: the newest copy wins
+                f = local(htmllib.unescape(m.group(3)))
+                return m.group(1) + self.rel_url(f, html.parent) + m.group(2) + m.group(3) + m.group(4) if f else m.group(0)
             new = self.HREF_RX.sub(link, self.IFRAME_RX.sub(frame, txt))
+            new = self.MINE_RX.sub(again, new)
             if new != txt:
                 html.write_text(new, "utf-8")
                 pages += 1
-        log(f"  your video files now play on {pages} page(s) of the offline site "
-            f"({len(set(by_id.values()) | set(by_title.values()))} video(s) from Files/Videos/Streamed videos)")
+        log(f"  {len(set(by_id.values()) | set(by_title.values()))} Vimeo / YouTube video(s) now play from the "
+            f"backup on {pages} page(s) of the offline site")
         return pages
 
     def zip_contents(self):
@@ -7825,6 +7987,8 @@ def main():
     ap.add_argument("--keep-login", action="store_true",
                     help="At the end, keep the saved login without asking (for the next run)")
     ap.add_argument("--no-early", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--no-player-videos", action="store_true",
+                    help="Don't save videos that play from Vimeo, YouTube and the like (they stay as links)")
     ap.add_argument("--add-videos", action="store_true",
                     help="Only put the video files from Files/Videos/Streamed videos into the offline site "
                          "(no browser, no sign-in). Give --out with your backup folder")
