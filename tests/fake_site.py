@@ -18,6 +18,9 @@ What it has (each one went wrong on a real site once):
 import argparse
 import hashlib
 import io
+import re
+import subprocess
+from pathlib import Path
 import random
 import threading
 import time
@@ -36,6 +39,8 @@ ap.add_argument("--outage", default="")
 ap.add_argument("--fail", type=int, default=0)
 ap.add_argument("--cut", type=int, default=0)
 ap.add_argument("--log", default="/tmp/kapow-requests.log")
+ap.add_argument("--hls", action="store_true", help="lessons play an HLS stream with hls.js (links expire)")
+ap.add_argument("--token-ttl", type=float, default=30, help="seconds a stream link works")
 A = ap.parse_args()
 
 SUBJECTS = ["Art and design", "Computing", "Science", "History", "Music", "Geography"][:A.subjects]
@@ -118,6 +123,38 @@ FOOT = """</main><footer><img src="/wp-content/uploads/2023/05/footer-logo.svg" 
 <a href="/old-page-1">Old resources</a></footer></body></html>"""
 
 
+HLS_LOCK = threading.Lock()
+
+
+def hls_dir(vid):
+    """A real 2-quality HLS stream for one lesson video (made once, with ffmpeg)."""
+    d = Path("/tmp/kapow-hls") / vid
+    with HLS_LOCK:
+        if not (d / "done").exists():
+            d.mkdir(parents=True, exist_ok=True)
+            f = 200 + int(hashlib.md5(vid.encode()).hexdigest(), 16) % 900
+            subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=15",
+                            "-f", "lavfi", "-i", f"sine=frequency={f}", "-t", "6",
+                            "-filter_complex", "[0:v]split=2[a][b];[b]scale=160:90[b2]",
+                            "-map", "[a]", "-map", "1:a", "-map", "[b2]", "-map", "1:a",
+                            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:v:0", "300k", "-b:v:1", "100k",
+                            "-f", "hls", "-hls_time", "2", "-hls_playlist_type", "vod",
+                            "-var_stream_map", "v:0,a:0 v:1,a:1", "-hls_segment_filename", str(d / "v%v/seg%d.ts"),
+                            "-master_pl_name", "master.m3u8", str(d / "v%v/index.m3u8")], check=True)
+            (d / "done").write_text("ok")
+    return d
+
+
+def hls_player(si, u, n):
+    vid = f"h{si}{u}{n}"
+    t = int(time.time())
+    src = f"/media/hls/{vid}/master.m3u8?token={t}" if n % 2 else f"/api/stream/{vid}?token={t}"
+    return f"""<div class="video-js vjs-fluid"><video id="hv" class="vjs-tech" muted playsinline poster="/wp-content/uploads/lessons/{si}-{u}-{n}.png"></video>
+<div class="vjs-big-play-button" aria-label="Play"></div></div>
+<script src="/static/hls.min.js"></script>
+<script>var h=new Hls();h.loadSource("{src}");h.attachMedia(document.getElementById("hv"));</script>"""
+
+
 def lesson_page(si, s, u, n):
     links = "".join(
         f'<li><a class="btn" href="/file-download.php?id={si}{u:02d}{n:02d}{ri}">'
@@ -133,6 +170,7 @@ def lesson_page(si, s, u, n):
 <iframe src="https://player.vimeo.com/video/{900000000 + si * 1000 + u * 10 + n}?h=abc" title="Lesson {n} video" width="640" height="360"></iframe>
 <script src="https://fast.wistia.com/embed/medias/wst{si}{u}{n}abcd.jsonp" async></script>
 <div class="wistia_responsive_padding"><div class="wistia_embed wistia_async_wst{si}{u}{n}abcd videoFoam=true" style="height:200px"><div class="wistia_swatch">loading</div></div></div>
+{hls_player(si, u, n) if A.hls else ""}
 <section id="p2" hidden><ul class="res">{links}</ul></section>
 <ul class="res-visible">{links}</ul>
 <p><a href="{nxt}">Next <img src="/wp-content/uploads/icons/arrow-right.svg" alt=""></a>
@@ -305,6 +343,32 @@ class H(BaseHTTPRequestHandler):
                 return self.send(206, body[start:], "application/octet-stream", hdr)
             cut = self.command == "GET" and len(body) > 100000 and unlucky("cut" + fid, A.cut) and self.first_time("cut" + fid)
             return self.send(200, body, "application/octet-stream", hdr, cut=cut)
+        if path == "/static/hls.min.js":
+            return self.send(200, Path("/tmp/hlsjs/package/dist/hls.min.js").read_bytes(), "application/javascript")
+        m = re.match(r"^/(?:media/hls/(\w+)/master\.m3u8|api/stream/(\w+))$", path)
+        if m:
+            vid = m.group(1) or m.group(2)
+            t = float((q.get("token") or ["0"])[0])
+            if time.time() - t > A.token_ttl:
+                return self.send(403, "link expired")
+            body = (hls_dir(vid) / "master.m3u8").read_text()
+            body = re.sub(r"^(v\d+/index\.m3u8)$", lambda x: f"/media/hls/{vid}/{x.group(1)}", body, flags=re.M)
+            body = body.replace("#EXT-X-STREAM-INF:", "#EXT-X-STREAM-INF:SUBTITLES=\"subs\",")
+            body = body.replace("#EXTM3U", "#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"English\","
+                                f"LANGUAGE=\"en\",DEFAULT=YES,AUTOSELECT=YES,URI=\"/media/hls/{vid}/subs/index.m3u8\"", 1)
+            return self.send(200, body, "application/vnd.apple.mpegurl" if m.group(1) else "text/plain")
+        m = re.match(r"^/media/hls/(\w+)/subs/(index\.m3u8|en\.vtt)$", path)
+        if m:
+            if m.group(2) == "en.vtt":
+                return self.send(200, f"WEBVTT\n\n00:00:00.000 --> 00:00:05.000\nLesson video {m.group(1)}: captions work\n", "text/vtt")
+            return self.send(200, "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:6\n#EXT-X-PLAYLIST-TYPE:VOD\n"
+                             "#EXTINF:6.0,\nen.vtt\n#EXT-X-ENDLIST\n", "application/vnd.apple.mpegurl")
+        m = re.match(r"^/media/hls/(\w+)/(v\d+/[\w.]+)$", path)
+        if m:
+            f = hls_dir(m.group(1)) / m.group(2)
+            if not f.exists():
+                return self.send(404, "no")
+            return self.send(200, f.read_bytes(), "application/vnd.apple.mpegurl" if f.suffix == ".m3u8" else "video/mp2t")
         if not path.endswith("/") and "." not in path.rsplit("/", 1)[-1] and path not in ("/dashboard", "/login") \
                 and not path.startswith(("/missing-", "/old-page-", "/go/")):
             loc = path + "/" + ("?" + u.query if u.query else "")     # like WordPress: add the slash

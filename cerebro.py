@@ -791,6 +791,47 @@ def file_key(url):
     return url
 
 
+TOKEN_PART = re.compile(r"(token|expires?|exp|hdnts|hmac|sig|signature|policy|acl|auth|validfrom|validto)[=_~:]", re.I)
+
+
+def stream_key(url):
+    """The same streamed video (.m3u8 / .mpd), even when its link's token changes on every visit."""
+    p = urlparse(url or "")
+    parts = [x for x in p.path.split("/") if x and not TOKEN_PART.search(x)]
+    return "stream:" + p.netloc.lower() + "/" + "/".join(parts)
+
+
+def place_in_players(txt, rels, captions=None):
+    """Saved stream videos go into the page's own players (a <video> that played a stream,
+    which offline has nothing to play). What doesn't fit is returned, for the box below."""
+    rels = list(rels)
+
+    def rep(m):
+        attrs, inner = m.group(1), m.group(2)
+        if not rels or "data-cerebro-video" in attrs:
+            return m.group(0)
+        srcs = re.findall(r'\ssrc="([^"]*)"', attrs, re.I) + re.findall(r'<source\b[^>]*\ssrc="([^"]*)"', inner, re.I)
+        if [x for x in srcs if x.strip() and not x.startswith("blob:") and ext_of(x) not in STREAM_EXT]:
+            return m.group(0)                    # it plays a saved file already
+        keep = "".join(" " + x.group(0).strip() for x in re.finditer(r'\s(?:class|poster|title|aria-label)="[^"]*"', attrs, re.I))
+        r = rels.pop(0)
+        return (f'<video{keep} controls preload="metadata" playsinline src="{r}" data-cerebro-video="stream" '
+                'style="display:block;position:relative;z-index:2147483000;width:100%;max-width:100%;height:auto;'
+                'aspect-ratio:16/9;background:#000;border-radius:8px">' + (captions or {}).get(r, "") + '</video>')
+    before = len(rels)
+    txt = re.sub(r"<video\b([^>]*)>(.*?)</video>", rep, txt, flags=re.I | re.S)
+    if len(rels) < before and "data-cerebro-players" not in txt:
+        # the players' own buttons and loading layers do nothing offline: out of the way
+        txt = txt.replace("</head>", PLAYER_LAYERS_CSS + "</head>", 1) if "</head>" in txt else PLAYER_LAYERS_CSS + txt
+    return txt, rels
+
+
+PLAYER_LAYERS_CSS = ('<style data-cerebro-players>.vjs-big-play-button,.vjs-poster,.vjs-loading-spinner,'
+                     '.vjs-control-bar,.vjs-text-track-display,.vjs-error-display,.vjs-modal-dialog,.plyr__poster,'
+                     '.plyr__controls,.plyr__control--overlaid,.jw-controls,.jw-preview,.jw-display,.jw-captions,'
+                     '.mejs__overlay,.mejs__controls,.fp-ui,.fp-player>.fp-poster{display:none!important}</style>')
+
+
 def ext_of(url):
     path = urlparse(url).path.lower()
     if path.endswith(".aac.ts"):
@@ -1207,6 +1248,7 @@ class _Agent(threading.local):
     def __init__(self):
         self.responses, self.harvested, self.page_rows, self.page_seen = [], 0, [], set()
         self.page_src_saved, self.drop, self.click_mark = False, [], 0
+        self.hls_children = set()                  # quality versions of a stream: saved once, as the best
         self.pending_dl, self.dialog_msgs, self.intercepted = [], [], []
         self.guard_page, self.guard_strict, self.current_page = "", False, None
 
@@ -2452,6 +2494,14 @@ class Grabber:
             if not n or ext_of(n) in SEGMENT_EXT or is_player(n):
                 return None
             iid = file_key(n)
+            if (kind or kind_of(n)) == "stream":
+                iid = stream_key(n)
+                if iid in self.hls_children:     # one quality of a video already on the list
+                    return None
+                if file_key(n) in self.items:    # listed by an older version
+                    iid = file_key(n)
+                elif iid in self.items and self.items[iid]["status"] != "saved":
+                    self.items[iid]["url"] = n   # the newest link: its token is the freshest
         if not iid:
             return None
         it = self.items.get(iid)
@@ -2850,6 +2900,25 @@ class Grabber:
                 or "ContentProtection" in body or "cenc:" in body):
             raise RuntimeError("protected/encrypted video stream - can't be saved; "
                                "watch it on the site or ask the owner for the file")
+        parts = re.split(r"\s+[|\u2013\u2014-]\s+|\s*\|\s*", (self.page_index.get(page_url) or {}).get("title") or "")
+        title = " - ".join(parts[:-1] if len(parts) > 1 else parts).strip()     # without " | Site name"
+        name = safe_name(f"{title or 'video'} - video {short_hash(stream_key(url))[:6]}", 110) + ".mp4"
+        try:
+            yd = self.get_ytdlp()
+        except Exception:  # noqa: BLE001
+            yd = None
+        if yd is not None:
+            try:
+                f = self.stream_with_ytdlp(yd, url, page_url)
+                res = self.register_file(f, folder, "videos", name, page_url)
+                self.keep_captions(f.parent, self.out / res["path"])
+                shutil.rmtree(f.parent, ignore_errors=True)
+                return res
+            except (LimitReached, KeyboardInterrupt):
+                raise
+            except Exception as e:  # noqa: BLE001
+                if re.search(r"\b(401|403|410)\b|DRM", str(e)) or not self.ffmpeg:
+                    raise
         if not self.ffmpeg:
             raise RuntimeError("video stream found but ffmpeg is not installed")
         tmp = self.tmp_dir / f"{uuid.uuid4().hex}.mp4"
@@ -2864,7 +2933,96 @@ class Grabber:
         if p.returncode != 0 or not tmp.exists():
             tmp.unlink(missing_ok=True)
             raise RuntimeError("ffmpeg failed: " + p.stderr[-300:])
-        return self.register_file(tmp, folder, "videos", f"video_{short_hash(url)}.mp4", page_url)
+        return self.register_file(tmp, folder, "videos", name, page_url)
+
+    def cookie_jar(self):
+        """The site's login as a cookie file for the video downloader; deleted right after use."""
+        jar = self.tmp_dir / f"cookies-{uuid.uuid4().hex[:6]}.txt"
+        try:
+            with open(jar, "w", encoding="utf-8") as f:
+                f.write("# Netscape HTTP Cookie File\n")
+                for c in self.http.cookies:
+                    f.write("\t".join([c.domain or self.host, "TRUE" if (c.domain or "").startswith(".") else "FALSE",
+                                       c.path or "/", "TRUE" if c.secure else "FALSE", str(int(c.expires or 0)),
+                                       c.name, c.value or ""]) + "\n")
+            os.chmod(jar, 0o600)
+            return jar
+        except OSError:
+            return None
+
+    def video_format(self):
+        """yt-dlp's choice of quality: the best up to --video-quality (or the very best)."""
+        q = str(getattr(self.a, "video_quality", "1080") or "1080").lower().rstrip("p")
+        if q in ("best", "max", "0", "all"):
+            return "bv*+ba/b" if self.ffmpeg else "b"
+        h = int(q) if q.isdigit() else 1080
+        return (f"bv*[height<={h}]+ba/b[height<={h}]/bv*+ba/b" if self.ffmpeg else f"b[height<={h}]/b")
+
+    def caption_opts(self):
+        """Captions in every language the owner made, as .vtt (what browsers show)."""
+        o = {"writesubtitles": True, "subtitleslangs": ["all", "-live_chat"], "subtitlesformat": "vtt/best"}
+        if self.ffmpeg:
+            o["postprocessors"] = [{"key": "FFmpegSubtitlesConvertor", "format": "vtt"}]
+        return o
+
+    @staticmethod
+    def keep_captions(work, saved_as):
+        """Caption files the video downloader brought: next to the video, same name + .<language>.vtt"""
+        for sub in list(work.iterdir()) if work.exists() else []:
+            if sub.suffix.lower() in (".vtt", ".srt"):
+                dest = saved_as.with_name(saved_as.stem + "".join(sub.suffixes[-2:]))
+                try:
+                    shutil.move(str(sub), str(dest))
+                except OSError:
+                    pass
+
+    def tracks_for(self, f, here):
+        """<track> tags for a saved video's captions, so the offline player shows them (CC button)."""
+        out, first = [], True
+        try:
+            subs = sorted(x for x in f.parent.iterdir() if x.name.startswith(f.stem + ".") and x.suffix.lower() == ".vtt")
+        except OSError:
+            return ""
+        for x in subs:
+            lang = x.name[len(f.stem) + 1:-4] or "en"
+            lab = htmllib.escape(lang)
+            out.append(f'<track kind="subtitles" src="{self.rel_url(x, here)}" srclang="{lab[:12]}" label="{lab}"'
+                       + (' default' if first and lang.lower().startswith("en") else "") + ">")
+            first = first and not lang.lower().startswith("en")
+        return "".join(out)
+
+    def stream_with_ytdlp(self, yd, url, page_url):
+        work = self.tmp_dir / f"stream-{uuid.uuid4().hex[:8]}"
+        work.mkdir(parents=True, exist_ok=True)
+        jar = self.cookie_jar()
+        opts = {
+            "outtmpl": str(work / "video.%(ext)s"), "quiet": True, "no_warnings": True, "noprogress": True,
+            "logger": _Quiet(), "noplaylist": True, "retries": 10, "fragment_retries": 10,
+            "concurrent_fragment_downloads": 8,         # several pieces at once: much faster
+            "http_headers": {"Referer": page_url or self.start, "User-Agent": self.user_agent},
+            "format": self.video_format(), "merge_output_format": "mp4", **self.caption_opts(),
+        }
+        if self.ffmpeg:
+            opts["ffmpeg_location"] = self.ffmpeg
+        if jar:
+            opts["cookiefile"] = str(jar)
+        log("  saving a video stream (this can take a while)")
+        try:
+            NET.ready()
+            with yd.YoutubeDL(opts) as y:
+                y.extract_info(url, download=True)
+        except Exception as e:  # noqa: BLE001
+            shutil.rmtree(work, ignore_errors=True)
+            raise RuntimeError(re.sub(r"\x1b\[[0-9;]*m", "", str(e)).replace("ERROR: ", "")[:300]) from e
+        finally:
+            if jar:
+                jar.unlink(missing_ok=True)      # the login never stays in the backup folder
+        vids = sorted((f for f in work.iterdir() if f.suffix.lower() in VID_EXT | AUD_EXT | {".ts"}),
+                      key=lambda f: f.stat().st_size)
+        if not vids:
+            shutil.rmtree(work, ignore_errors=True)
+            raise RuntimeError("the stream sent no video")
+        return vids[-1]
 
     def wait_downloads(self, page, before, ms):
         waited = 0
@@ -4485,6 +4643,7 @@ class Grabber:
         if key in self.page_seen:
             return
         self.page_seen.add(key)
+        self.sniff_stream(r, page_url)
         for mu, ct in self.media_from([r]):                  # a file the page loaded (e.g. a video)
             it = self.add_item(mu, kind_of(mu, ct), page_url, how="network")
             if it is not None and not it.get("size"):
@@ -4531,6 +4690,88 @@ class Grabber:
         if rtype in ("document", "xhr", "fetch") and len(data) < 20_000_000:
             for fu, k in self.files_in_text([data.decode("utf-8", errors="replace")], page_url):
                 self.add_item(fu, k, page_url, how="data")
+
+    STREAM_SNIFF_CT = ("", "text/plain", "application/octet-stream", "binary/octet-stream",
+                       "application/x-mpegurl", "audio/mpegurl", "audio/x-mpegurl", "application/xml", "text/xml")
+
+    def sniff_stream(self, r, page_url):
+        """Like a stream-catching browser extension: a video playlist (HLS .m3u8 / DASH .mpd)
+        the page's player loaded - also one with no telling name - goes on the list, once,
+        however many quality versions it has."""
+        if self.a.no_videos:
+            return
+        u = r.url
+        if r.status != 200 or r.request.method != "GET" or is_player(u):
+            return
+        fu = r.frame.url if r.frame else ""
+        if is_player(fu) or self.external(fu):
+            return
+        ct = (r.headers.get("content-type") or "").split(";")[0].strip().lower()
+        e = ext_of(u)
+        named = e in STREAM_EXT or "mpegurl" in ct or "dash+xml" in ct
+        if not named:
+            if r.request.resource_type not in ("xhr", "fetch", "other", "media") or ct not in self.STREAM_SNIFF_CT \
+                    or (e and e not in (".txt", ".php", ".aspx", ".json", ".xml")):
+                return
+            try:
+                if int(r.headers.get("content-length") or 0) > 3_000_000:
+                    return
+            except ValueError:
+                pass
+        try:
+            body = r.body()[:3_000_000].decode("utf-8", errors="replace")
+        except Exception:  # noqa: BLE001
+            return
+        head = body.lstrip()[:400]
+        if head.startswith("#EXTM3U"):
+            if "#EXT-X-STREAM-INF" in body or "#EXT-X-MEDIA:" in body:     # the master: lists the qualities
+                lines = body.splitlines()
+                for i, line in enumerate(lines):
+                    kid = None
+                    if line.startswith("#EXT-X-STREAM-INF") and i + 1 < len(lines):
+                        kid = lines[i + 1].strip()
+                    m = re.search(r'URI="([^"]+)"', line) if line.startswith(("#EXT-X-MEDIA", "#EXT-X-I-FRAME")) else None
+                    if m:
+                        kid = m.group(1)
+                    if kid and not kid.startswith("#"):
+                        k = stream_key(urljoin(u, kid))
+                        if k != stream_key(u):
+                            self.hls_children.add(k)
+            elif "#EXTINF" not in body:
+                return
+            if not named:
+                self.add_item(u, "stream", page_url, how="network")
+        elif not named and "<MPD" in body[:3000]:
+            self.add_item(u, "stream", page_url, how="network")
+
+    def fresh_stream(self, page, it):
+        """A stream's link has run out (they often last only minutes): open its page again,
+        press play if needed, and take the new link to the same video the moment it shows up."""
+        mark = len(self.responses)
+
+        def caught():
+            for r in reversed(self.responses[mark:]):
+                try:
+                    u = r.url
+                    if u.startswith("http") and r.status < 400 and it["id"] in (stream_key(u), file_key(normalize(u) or "")):
+                        return u
+                except Exception:  # noqa: BLE001
+                    continue
+            return None
+        try:
+            page.goto(it["page"], wait_until="domcontentloaded", timeout=90000)
+            pressed = False
+            for step in range(40):                       # up to ~12 s
+                u = caught()
+                if u:
+                    return u
+                if step == 6 and not pressed:            # nothing by itself: press play
+                    self.play_videos(page)
+                    pressed = True
+                page.wait_for_timeout(300)
+        finally:
+            self.drop.append((mark, len(self.responses)))       # not part of any page
+        return None
 
     def files_in_text(self, texts, page_url):
         """File links hidden in the page's data (e.g. a list of resources the page loads)."""
@@ -6520,7 +6761,14 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         """Straight over the connection. A failure a browser could fix (an expired link, the site
         sending its login page, a refusal) goes to a browser; a missing file doesn't."""
         if it["kind"] == "stream":
-            return self.download_stream(it["url"], folder, it["page"])
+            try:
+                return self.download_stream(it["url"], folder, it["page"])
+            except (LimitReached, SkipFile, KeyboardInterrupt):
+                raise
+            except Exception as e:  # noqa: BLE001
+                if it.get("page") and re.search(r"\b(401|403|410)\b|expired|forbidden", str(e), re.I):
+                    raise NeedBrowser("the stream's link ran out - a browser catches a fresh one") from e
+                raise
         try:
             return self.download_file(it["url"], it["kind"], it.get("label", ""), folder, it["page"])
         except (LimitReached, SkipFile, KeyboardInterrupt):
@@ -6542,7 +6790,18 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         if it["how"] == "button":
             return self.press_again(page, ctx, it, folder)
         if it["kind"] == "stream":
-            return self.download_stream(it["url"], folder, it["page"])
+            try:
+                return self.download_stream(it["url"], folder, it["page"])
+            except (LimitReached, SkipFile, KeyboardInterrupt):
+                raise
+            except Exception as e:  # noqa: BLE001
+                if not (it.get("page") and re.search(r"\b(401|403|410)\b|expired|forbidden", str(e), re.I)):
+                    raise
+                new = self.fresh_stream(page, it)
+                if not new:
+                    raise
+                it["url"] = new
+                return self.download_stream(new, folder, it["page"])
         if it["how"] == "button-link" and it.get("vias") and ext_of(it["url"]) not in STATIC_FILE_EXT:
             try:                       # a button's own link: press the button, like a person would
                 return self.press_again(page, ctx, it, folder)
@@ -6768,6 +7027,9 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                 rels = [self.rel_url(self.out / p, odir) for p in vids]
                 new_txt = re.sub(r"<section data-sg-videos[^>]*>.*?</section>", "", new_txt, flags=re.S)
                 left = [r for r in rels if r not in new_txt]
+                if left:
+                    caps = {self.rel_url(self.out / p, odir): self.tracks_for(self.out / p, odir) for p in vids}
+                    new_txt, left = place_in_players(new_txt, left, caps)
                 if left:
                     new_txt = self.insert_before_body(new_txt, video_box(left))
                 if new_txt != txt:
@@ -7029,17 +7291,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         log(f"Videos from Vimeo, YouTube, Wistia and the like: {len(todo)} to save, {min(3, len(todo))} at a time.")
         with self.lock:
             self.dl_total = getattr(self, "dl_done", 0) + len(todo)
-        jar = self.tmp_dir / f"cookies-{uuid.uuid4().hex[:6]}.txt"
-        try:                                     # the site's login, for players that check it
-            with open(jar, "w", encoding="utf-8") as f:
-                f.write("# Netscape HTTP Cookie File\n")
-                for c in self.http.cookies:
-                    f.write("\t".join([c.domain or self.host, "TRUE" if (c.domain or "").startswith(".") else "FALSE",
-                                       c.path or "/", "TRUE" if c.secure else "FALSE", str(int(c.expires or 0)),
-                                       c.name, c.value or ""]) + "\n")
-            os.chmod(jar, 0o600)
-        except OSError:
-            jar = None
+        jar = self.cookie_jar()                  # the site's login, for players that check it
         try:
             with ThreadPoolExecutor(max_workers=3, thread_name_prefix="player") as ex:
                 list(ex.map(lambda it: self.one_player(yd, it, jar), todo))
@@ -7060,8 +7312,8 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
             "logger": _Quiet(),
             "noplaylist": True, "retries": 10, "fragment_retries": 10, "concurrent_fragment_downloads": 4,
             "http_headers": {"Referer": it["page"] or self.start, "User-Agent": self.user_agent},
-            "format": ("bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b" if self.ffmpeg else "b[height<=1080]/b"),
-            "merge_output_format": "mp4", "writesubtitles": True, "subtitleslangs": ["en.*", "en"],
+            "format": self.video_format(),
+            "merge_output_format": "mp4", **self.caption_opts(),
         }
         if self.ffmpeg:
             opts["ffmpeg_location"] = self.ffmpeg
@@ -7092,11 +7344,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
             name = safe_name((title if vid and vid in title else f"{title} {vid}").strip(), 110) + v.suffix.lower()
             folder = self.folder_for(it["page"]) if it.get("page") else self.out / "site" / "_other"
             res = self.register_file(v, folder, "videos", name, it["page"])
-            for sub in work.iterdir():             # its subtitles, next to it
-                if sub.suffix.lower() in (".vtt", ".srt"):
-                    saved_as = self.out / res["path"]
-                    dest = saved_as.with_name(saved_as.stem + "".join(sub.suffixes[-2:]))
-                    shutil.move(str(sub), str(dest))
+            self.keep_captions(work, self.out / res["path"])      # its captions, next to it
             it.update(status="saved", path=res["path"], size=res["bytes"], why="")
             i, total = self.done_count()
             log(f"DOWNLOAD {progress_bar(i, max(total, i))}  {i}/{max(total, i)} saved video: "
@@ -7231,7 +7479,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                 return (f'<{kind} controls preload="metadata" playsinline src="{rel}" data-cerebro-video="{vid}" '
                         f'data-online="{online}" '
                         'style="display:block;width:100%;max-width:100%;aspect-ratio:16/9;background:#000;'
-                        f'border-radius:8px"></{kind}>')
+                        f'border-radius:8px">{self.tracks_for(f, html.parent)}</{kind}>')
 
             def link(m):
                 f = local(htmllib.unescape(m.group(2)))
@@ -7247,8 +7495,8 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                 rel = self.rel_url(f, html.parent)
                 return (f'<video controls preload="metadata" playsinline src="{rel}" data-cerebro-video="{vid}" '
                         f'data-online="https://fast.wistia.net/embed/iframe/{vid}" style="display:block;width:100%;'
-                        'max-width:100%;aspect-ratio:16/9;background:#000;border-radius:8px"></video>'
-                        + m.group("open") + ' hidden data-cerebro-hidden="1"' + m.group("attrs"))
+                        'max-width:100%;aspect-ratio:16/9;background:#000;border-radius:8px">'
+                        + self.tracks_for(f, html.parent) + '</video>' + m.group("open") + ' hidden data-cerebro-hidden="1"' + m.group("attrs"))
             new = self.HREF_RX.sub(link, self.IFRAME_RX.sub(frame, txt))
             new = self.WISTIA_RX.sub(wistia, new)
             new = self.MINE_RX.sub(again, new)
@@ -7770,7 +8018,7 @@ def _per_agent(name):
 
 
 for _name in ("responses", "harvested", "page_rows", "page_seen", "page_src_saved", "drop", "click_mark",
-              "pending_dl", "dialog_msgs", "intercepted", "guard_page", "guard_strict", "current_page"):
+              "pending_dl", "dialog_msgs", "intercepted", "guard_page", "guard_strict", "current_page", "hls_children"):
     setattr(Grabber, _name, _per_agent(_name))
 
 
@@ -8084,6 +8332,9 @@ def main():
     ap.add_argument("--keep-login", action="store_true",
                     help="At the end, keep the saved login without asking (for the next run)")
     ap.add_argument("--no-early", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--video-quality", default="1080", metavar="HEIGHT",
+                    help="Highest video quality to save: 720, 1080 (the default: smaller files, faster), 1440, "
+                         "2160, or best for the highest the owner made available (up to 4K / 8K)")
     ap.add_argument("--no-player-videos", action="store_true",
                     help="Don't save videos that play from Vimeo, YouTube and the like (they stay as links)")
     ap.add_argument("--add-videos", action="store_true",

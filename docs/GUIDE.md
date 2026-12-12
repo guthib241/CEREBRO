@@ -62,9 +62,9 @@ This program opens a browser window, logs in to your site, and works in **four s
 | Downloadable slide decks (PDF / PowerPoint) | Every file |
 | **Interactive presentations**: "Presentation: …" with **Get started**, and classroom presentation mode | Stepped through **slide by slide**: a picture of each slide, the text of each slide, **one PDF of all slides**, and an offline slide viewer. With **Show interactive elements**, it opens **every hand-icon spot on every slide** and keeps a picture of what each one shows: pop-ups, and slides you can only reach through a spot. Worksheets and videos shown on slides go on the list too |
 | Pages, tabs, section buttons, accordions, ⌄ buttons, "Load more" lists, "Read more" buttons, cards | The full text of every page, tab and section, screenshots, and a working offline copy |
-| Images, the site's own audio and video files | Saved |
+| Images, the site's own audio and video files | Saved, also videos the site streams in pieces in its own player (HLS / DASH), once each, playing in that player offline |
 | **Every other kind of file**: Excel and other office files, e-books, data and calendar files, archives and installers, design, 3D and CAD files, code, Scratch, GeoGebra and H5P files, and anything else a link or a button gives | Saved under its real name, sorted into the type folders |
-| Videos played through **Vimeo / YouTube / Wistia** and similar players | **Saved** (up to 1080p, with English subtitles), in `Files/Videos`; the offline page plays the saved file. Videos with copy protection (DRM) are listed in `streamed_videos.csv` |
+| Videos played through **Vimeo / YouTube / Wistia** and similar players | **Saved** (up to 1080p, or the best with `--video-quality best`; captions in every language), in `Files/Videos`; the offline page plays the saved file. Videos with copy protection (DRM) are listed in `streamed_videos.csv` |
 | Links to other websites | The website and the links, in `outside_websites.csv` (not visited) |
 | Tests and quizzes | Questions and answer options (it never submits anything) |
 | What **Inspect / View page source** shows | The original page source, the page as shown, the data the site loads, and the site's CSS, JavaScript and fonts |
@@ -441,7 +441,13 @@ usually license their materials for your own school's use, so keep the copy for 
 
 ## Videos from Vimeo, YouTube, Wistia and the like
 
-CEREBRO saves these too: in step 3 it downloads every video that plays from Vimeo, YouTube, Wistia or a similar player (also Wistia players built by its script, with no iframe), up to 1080p (with English subtitles when there are any), a few at a time, into `Files/Videos`. In the offline copy each page then plays the saved file instead of the online player, with no internet. It uses [yt-dlp](https://github.com/yt-dlp/yt-dlp), which installs itself the first time. `--no-player-videos` leaves them as links.
+CEREBRO saves these too: in step 3 it downloads every video that plays from Vimeo, YouTube, Wistia or a similar player (also Wistia players built by its script, with no iframe), a few at a time, into `Files/Videos`, with captions in every language the owner made. In the offline copy each page then plays the saved file instead of the online player, with no internet. It uses [yt-dlp](https://github.com/yt-dlp/yt-dlp), which installs itself the first time. `--no-player-videos` leaves them as links.
+
+**The site's own video player too.** Many course sites play their videos in their own player, streamed in small pieces (HLS `.m3u8` or DASH `.mpd`). Like a stream-catching browser extension, CEREBRO watches every page for these while it works, also when the playlist has no telling name. Each video is saved once (not once per quality), named after its lesson. Stream links often stop working after a few minutes, so when one has run out CEREBRO opens the page again, presses play and takes the fresh link. Offline, the saved video plays inside the page's own player, with its captions.
+
+**Quality:** up to 1080p by default (smaller files, faster). `--video-quality 720`, `1440`, `2160`, or `best` for the highest the owner made available (up to 4K / 8K).
+
+Captions show when you open the copy with **Open website offline** (the browser blocks them on a double-clicked page).
 
 Videos with copy protection (DRM) can't be saved; `streamed_videos.csv` lists them, and its last column says which videos are in the offline site. Save only videos you're allowed to keep: your account's terms with the site, and the video owner's rights, still apply.
 
