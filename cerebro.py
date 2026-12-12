@@ -1100,6 +1100,27 @@ class Net:
 NET = Net()
 
 
+class _Quiet:
+    """yt-dlp's messages go to the log file only."""
+
+    def debug(self, msg):
+        pass
+
+    def info(self, msg):
+        pass
+
+    def warning(self, msg):
+        pass
+
+    def error(self, msg):
+        if LOG_FILE:
+            try:
+                with open(LOG_FILE, "a", encoding="utf-8") as f:
+                    f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}   (video downloader) {msg}\n")
+            except OSError:
+                pass
+
+
 class SourceLinks(HTMLParser):
     """What a page's source code points at: links (with their words), videos, audio, frames
     and files. The same shape the browser's own look at the page gives."""
@@ -6093,7 +6114,8 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         self.found_in_decks = 0
         for rnd in range(4):
             todo = [it for it in self.items.values()
-                    if it["status"] in ("listed", "failed") and it.get("tries", 0) < (3 if rnd == 0 else 1)]
+                    if it["status"] in ("listed", "failed") and it.get("tries", 0) < (3 if rnd == 0 else 1)
+                    and it.get("how") != "player"]           # (those go through the video downloader)
             todo.sort(key=self.download_order)
             if not todo:
                 if rnd == 0:
@@ -6114,8 +6136,6 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
             self.run_downloads(todo, page, ctx)
             if self.limit_hit or not self.found_in_decks:
                 break
-        if not self.limit_hit:
-            self.download_players()
         # one more pass over everything that failed (after the connection is back)
         again = [it for it in self.items.values() if it["status"] == "failed" and it.get("tries", 0) < 4
                  and it.get("how") != "player"
@@ -6138,6 +6158,8 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
 
     def http_ok(self, it):
         """Can this file be fetched straight over the connection, without a browser?"""
+        if it.get("how") == "player":
+            return False
         if not it.get("url") or it["kind"] == "slides" or it["how"] == "button":
             return False
         if it["how"] == "button-link" and it.get("vias") and ext_of(it["url"]) not in STATIC_FILE_EXT:
@@ -6676,7 +6698,8 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
     def link_up(self):
         """Point the offline website at the saved files: links, download buttons, videos.
         Runs after every run, so files saved on a later day are linked up too."""
-        saved = {iid: it for iid, it in self.items.items() if it["status"] == "saved" and it.get("path")}
+        saved = {iid: it for iid, it in self.items.items() if it["status"] == "saved" and it.get("path")
+                 and it.get("how") != "player"}      # (Vimeo / Wistia ...: put in place by attach_streamed)
         if not saved or not self.offline.exists():
             return
         swap = {}           # a link that turned out to be a file -> the file
@@ -6777,8 +6800,8 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
             if f.exists():
                 put(u, f, False)
         for it in self.items.values():
-            if it["status"] == "saved" and it.get("path") and it.get("url"):
-                f = self.out / it["path"]
+            if it["status"] == "saved" and it.get("path") and it.get("url") and it.get("how") != "player":
+                f = self.out / it["path"]                # (player videos: attach_streamed puts them in)
                 if f.exists():
                     put(it["url"], f, True)
         for e in self.pages:
@@ -7003,7 +7026,9 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         yd = self.get_ytdlp()
         if yd is None:
             return
-        log(f"Videos from Vimeo, YouTube and the like: {len(todo)} to save, {min(3, len(todo))} at a time.")
+        log(f"Videos from Vimeo, YouTube, Wistia and the like: {len(todo)} to save, {min(3, len(todo))} at a time.")
+        with self.lock:
+            self.dl_total = getattr(self, "dl_done", 0) + len(todo)
         jar = self.tmp_dir / f"cookies-{uuid.uuid4().hex[:6]}.txt"
         try:                                     # the site's login, for players that check it
             with open(jar, "w", encoding="utf-8") as f:
@@ -7032,6 +7057,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         work.mkdir(parents=True, exist_ok=True)
         opts = {
             "outtmpl": str(work / "%(id)s.%(ext)s"), "quiet": True, "no_warnings": True, "noprogress": True,
+            "logger": _Quiet(),
             "noplaylist": True, "retries": 10, "fragment_retries": 10, "concurrent_fragment_downloads": 4,
             "http_headers": {"Referer": it["page"] or self.start, "User-Agent": self.user_agent},
             "format": ("bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b" if self.ffmpeg else "b[height<=1080]/b"),
@@ -7062,7 +7088,8 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                 raise RuntimeError("the player sent no video file")
             v = max(vids, key=lambda f: f.stat().st_size)
             title = (info or {}).get("title") or it.get("label") or video_id(it["url"]) or "video"
-            name = safe_name(f"{title} {video_id(it['url'])}".strip(), 110) + v.suffix.lower()
+            vid = video_id(it["url"]) or ""
+            name = safe_name((title if vid and vid in title else f"{title} {vid}").strip(), 110) + v.suffix.lower()
             folder = self.folder_for(it["page"]) if it.get("page") else self.out / "site" / "_other"
             res = self.register_file(v, folder, "videos", name, it["page"])
             for sub in work.iterdir():             # its subtitles, next to it
@@ -7083,7 +7110,21 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
             msg = re.sub(r"\x1b\[[0-9;]*m", "", str(e)).replace("ERROR: ", "")
             it["status"] = "protected" if msg.startswith("protected") else "failed"
             it["why"] = msg[:300]
-            log(f"  could not save the video {it.get('label') or it['url']}: {msg[:160]}")
+            low = msg.lower()
+            plain = ("it is copy-protected (DRM)" if it["status"] == "protected" or "drm" in low
+                     else "the player wants a sign-in or the video is private" if re.search(r"login|private|password|log in|sign in", low)
+                     else "the player could not be reached (connection)" if re.search(r"connect|proxy|timed? ?out|resolve|network|unreachable", low)
+                     else "the video was removed or is not available" if re.search(r"404|not found|unavailable|removed", low)
+                     else "the player refused (details in the log file)")
+            what = it.get("label") if (it.get("label") or "(").strip()[:1] not in "(" else f"video {video_id(it['url'])}"
+            log(f"  video not saved - {plain}: {what}" + ("  (it will be tried again next run)"
+                                                          if it["status"] == "failed" else ""))
+            if LOG_FILE:
+                try:
+                    with open(LOG_FILE, "a", encoding="utf-8") as f:
+                        f.write(f"   (video downloader said) {msg[:600]}\n")
+                except OSError:
+                    pass
         finally:
             shutil.rmtree(work, ignore_errors=True)
             self.save_state_soon()
@@ -7158,6 +7199,10 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                 "streamed_videos.csv (its id or its title) - see 'PUT YOUR VIDEOS HERE.txt'.")
             return 0
 
+        by_name = {self.out / it["path"]: it for it in self.items.values()
+                   if it.get("how") == "player" and it["status"] == "saved" and it.get("path")}
+        by_name = {f.name: (f, video_id(it["url"]), it["url"]) for f, it in by_name.items()}
+
         def local(url):
             return by_id.get(video_id(url)) if is_player(url) else None
         pages = 0
@@ -7166,17 +7211,23 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                 txt = html.read_text("utf-8")
             except (OSError, UnicodeDecodeError):
                 continue
-            if not PLAYER_HOSTS.search(txt) and "vimeo" not in txt and "youtu" not in txt and "data-online" not in txt:
+            if not PLAYER_HOSTS.search(txt) and "vimeo" not in txt and "youtu" not in txt and "data-online" not in txt \
+                    and not (by_name and "<iframe" in txt and "/Videos/" in txt):
                 continue
 
             def frame(m):
-                f = local(htmllib.unescape(m.group(1)))
+                url = htmllib.unescape(m.group(1))
+                f = local(url)
+                vid, online = video_id(url), url
+                if not f and not is_player(url):         # a frame pointed straight at the file (older copy)
+                    hit = by_name.get(unquote(url.split("?")[0].rsplit("/", 1)[-1]))
+                    if hit:
+                        f, vid, online = hit
                 if not f:
                     return m.group(0)
                 rel = self.rel_url(f, html.parent)
                 kind = "audio" if f.suffix.lower() in AUD_EXT else "video"
-                vid = htmllib.escape(video_id(htmllib.unescape(m.group(1))))
-                online = htmllib.escape(htmllib.unescape(m.group(1)))
+                vid, online = htmllib.escape(vid or ""), htmllib.escape(online)
                 return (f'<{kind} controls preload="metadata" playsinline src="{rel}" data-cerebro-video="{vid}" '
                         f'data-online="{online}" '
                         'style="display:block;width:100%;max-width:100%;aspect-ratio:16/9;background:#000;'
@@ -7204,7 +7255,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
             if new != txt:
                 html.write_text(new, "utf-8")
                 pages += 1
-        log(f"  {len(set(by_id.values()) | set(by_title.values()))} Vimeo / YouTube video(s) now play from the "
+        log(f"  {len(set(by_id.values()) | set(by_title.values()))} Vimeo / YouTube / Wistia video(s) now play from the "
             f"backup on {pages} page(s) of the offline site")
         return pages
 
@@ -7400,7 +7451,8 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         same = [p for p in self.pages if p.get("same_as")]
         real_pages = len(self.pages) - len(same)
         saved_files = sum(1 for it in self.items.values() if it["status"] == "saved")
-        vids = [e for e in self.embeds if is_player(e["embed"])]
+        vids = ([e for e in self.embeds if is_player(e["embed"])] if (self.a.no_player_videos or self.a.no_videos)
+                else [it for it in self.player_items() if it["status"] != "saved"])
         other = [e for e in self.embeds if not is_player(e["embed"])]
         n = lambda x: f"{x:,}"           # noqa: E731
         rep = ["# What was saved, and what wasn't", "",
@@ -7422,8 +7474,8 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
             notes.append(f"- {n(len(design))} picture(s) or style file(s) for the look couldn't be fetched; "
                          "offline, those come from the live site when you're online.")
         if vids:
-            notes.append(f"- {n(len(vids))} video(s) play from Vimeo / YouTube etc. (online only) - see "
-                         "streamed_videos.csv.")
+            notes.append(f"- {n(len(vids))} video(s) from Vimeo / YouTube / Wistia couldn't be saved (copy "
+                         "protection, or the player refused) - they play online only; see streamed_videos.csv.")
         if other:
             notes.append(f"- {n(len(other))} link(s) to files and pages on other services are kept as links.")
         if self.outside:
@@ -7613,6 +7665,8 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                                 break
                             self.download_phase(page, ctx)
                     if not (self.flags.pop("late_pages", False) and self.queue) or self.a.list_only:
+                        if self.phase in ("download", "done") and not self.a.list_only and not self.limit_hit:
+                            self.download_players()     # Vimeo, YouTube, Wistia: also on a later run
                         break
                     log(f"{len(self.queue)} link(s) that looked like files were pages - mapping those too.")
                     self.phase = "map"
