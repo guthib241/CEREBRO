@@ -1,11 +1,6 @@
 <div align="center">
 
-<img src="assets/cerebro-mascot.svg" alt="Cere, the CEREBRO mascot: a little violet orb with big eyes floats in, catches a page, carries it to the folder, gets a green tick and twirls" width="100%">
-
-<img src="assets/cerebro-logo.svg" alt="The CEREBRO mark: a sliced C with five coloured tracts leaving through its opening" width="112">
-
-<br>
-<br>
+<img src="assets/cerebro-mascot.svg" alt="Cere, the CEREBRO mascot, reads a website with a magnifier, tucks its legs in and rolls into the CEREBRO folder, then rolls back for more. Now and then it bumps into the folder instead" width="100%">
 
 <img src="assets/cerebro-banner.svg" alt="CEREBRO: a complete offline copy of a website you log into" width="100%">
 
@@ -27,6 +22,8 @@
 </div>
 
 <br>
+
+<img src="assets/cerebro-logo.svg" align="right" width="132" alt="The CEREBRO mark: a sliced C with five coloured tracts leaving through its opening">
 
 CEREBRO opens a browser, signs in to a website you have an account on, and makes a complete copy that works without internet. It saves every page, tab and hidden section, and every worksheet, slide deck and resource pack. It was built for teacher-resource platforms, where the good material sits behind Download buttons, section tabs and daily download limits.
 
@@ -75,6 +72,14 @@ While it runs, open **`CHECKLIST.html`** in your browser. It shows the whole sit
 </picture>
 
 ## Run it
+
+<img src="assets/cere-point.svg" width="120" align="left" alt="Cere points at the three steps">
+
+<br>
+
+Three steps, and the first start sets up everything else by itself.
+
+<br clear="left">
 
 <img src="assets/cerebro-start.svg" alt="Start it in three steps: 1 install Python from python.org, 2 download this repository as a ZIP and unzip it, 3 double-click start_windows.bat or run bash start_mac_linux.sh" width="100%">
 
@@ -179,6 +184,8 @@ Nothing on your account changes. CEREBRO never presses **Log out, Delete, Submit
 
 <img src="assets/cerebro-allowance.svg" alt="One run with an allowance of 20 a day: it maps 33 pages without downloading anything, writes the list, downloads packs first, takes 9 files out of packs for free, stops at 20, waits for midnight, gets the last 4 files at 00:10 and reports COMPLETE at 00:12" width="100%">
 
+<img src="assets/cere-sleep.svg" width="120" align="right" alt="Cere naps until the download allowance resets">
+
 Many teacher platforms allow only a certain number of downloads per day or month. CEREBRO respects that limit and never tries to get around it.
 
 - **Mapping and listing use none of your allowance.** When it presses a Download button to see which file it gives, it stops the request before it reaches the site.
@@ -189,6 +196,8 @@ Many teacher platforms allow only a certain number of downloads per day or month
 - Run it again after your limit resets, with the same answers. It downloads exactly the files still waiting, never the same file twice, until the check says **COMPLETE**. If your allowance resets monthly, add `--limit-period month`.
 
 ## When something goes wrong
+
+<img src="assets/cere-oops.svg" width="140" align="right" alt="Cere bumps into a wall, sees stars, and carries on">
 
 It keeps its progress in the `_agent_state` folder, so every page and file has its own status. A page is never mapped twice and a file is **never downloaded twice**, however many times you run it.
 
@@ -349,6 +358,8 @@ CEREBRO is released under the [MIT License](LICENSE). The two fonts in `docs/ass
 <br>
 
 <div align="center">
+
+<img src="assets/cere-wave.svg" width="100" alt="Cere waves goodbye">
 
 <img src="assets/cerebro-footer.svg" alt="The CEREBRO mark with the site's tracts flowing into it from both sides. Every page. Every file. Offline. Free and open source, under the MIT License." width="100%">
 
