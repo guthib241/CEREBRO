@@ -1,6 +1,7 @@
 <div align="center">
 
-<img src="assets/cerebro-mascot.svg" alt="Cere, the CEREBRO mascot, a little axolotl in a CEREBRO hoodie, reads a website with a magnifier, tucks its legs in and rolls into the CEREBRO folder, then rolls back for more. Now and then it bumps into the folder instead" width="100%">
+<a href="docs/mascot/"><img src="assets/cere/cere-bot.avif" width="210" alt="Cere, the CEREBRO mascot: a fluffy axolotl with beaded gills in the CEREBRO colours (rose, magenta, violet, blue, mint), looks around and hops"></a>
+<br><sub>Meet <b>Cere</b>. <a href="docs/mascot/">Play with it</a>: it follows your mouse, turns when you drag it, and walks like a spider.</sub>
 
 <img src="assets/cerebro-banner.svg" alt="CEREBRO: a complete offline copy of a website you log into" width="100%">
 
@@ -35,6 +36,13 @@ It is fast without cutting corners. Several agents work side by side, each in it
 ## How it works
 
 <img src="assets/cerebro-steps.svg" alt="The four steps: 1 Map, 2 List, 3 Download, 4 Check" width="100%">
+
+<table align="center"><tr>
+<td align="center"><img src="assets/cere/cere-bot-map.avif" width="110" alt="Cere looks left and right across the site"><br><sub><b>1 Map</b><br>looks round the site</sub></td>
+<td align="center"><img src="assets/cere/cere-bot-list.avif" width="110" alt="Cere hops happily"><br><sub><b>2 List</b><br>happy with the list</sub></td>
+<td align="center"><img src="assets/cere/cere-bot-download.avif" width="110" alt="Cere works busily"><br><sub><b>3 Download</b><br>busy saving</sub></td>
+<td align="center"><img src="assets/cere/cere-bot-check.avif" width="110" alt="Cere celebrates with spinning ribbons"><br><sub><b>4 Check</b><br>all done</sub></td>
+</tr></table>
 
 | | Step | What happens |
 |:-:|:--|:--|
@@ -73,7 +81,7 @@ While it runs, open **`CHECKLIST.html`** in your browser. It shows the whole sit
 
 ## Run it
 
-<img src="assets/cere-point.svg" width="120" align="left" alt="Cere points at the three steps">
+<img src="assets/cere/cere-bot-download.avif" width="120" align="left" alt="Cere, busy at work">
 
 <br>
 
@@ -184,7 +192,7 @@ Nothing on your account changes. CEREBRO never presses **Log out, Delete, Submit
 
 <img src="assets/cerebro-allowance.svg" alt="One run with an allowance of 20 a day: it maps 33 pages without downloading anything, writes the list, downloads packs first, takes 9 files out of packs for free, stops at 20, waits for midnight, gets the last 4 files at 00:10 and reports COMPLETE at 00:12" width="100%">
 
-<img src="assets/cere-sleep.svg" width="120" align="right" alt="Cere naps until the download allowance resets">
+<img src="assets/cere/cere-bot-waiting.avif" width="120" align="right" alt="Cere waits sleepily until the download allowance resets">
 
 Many teacher platforms allow only a certain number of downloads per day or month. CEREBRO respects that limit and never tries to get around it.
 
@@ -213,7 +221,7 @@ Videos with copy protection (DRM) can't be saved; `streamed_videos.csv` lists th
 
 ## When something goes wrong
 
-<img src="assets/cere-oops.svg" width="140" align="right" alt="Cere bumps into a wall, sees stars, and carries on">
+<img src="assets/cere/cere-bot-oops.avif" width="130" align="right" alt="Cere works, stops for a moment with an exclamation mark, and gets back to work">
 
 It keeps its progress in the `_agent_state` folder, so every page and file has its own status. A page is never mapped twice and a file is **never downloaded twice**, however many times you run it.
 
@@ -375,10 +383,10 @@ CEREBRO is released under the [MIT License](LICENSE). The two fonts in `docs/ass
 
 <div align="center">
 
-<img src="assets/cere-wave.svg" width="100" alt="Cere waves goodbye">
+<img src="assets/cere/cere-bot-walk.avif" width="480" alt="Cere swings its gills down into six spider legs and scuttles across">
 
 <img src="assets/cerebro-footer.svg" alt="The CEREBRO mark with the site's tracts flowing into it from both sides. Every page. Every file. Offline. Free and open source, under the MIT License." width="100%">
 
-<sub>The full manual, section by section, is in <a href="docs/GUIDE.md">docs/GUIDE.md</a>.</sub>
+<sub>The full manual, section by section, is in <a href="docs/GUIDE.md">docs/GUIDE.md</a>.<br>Cere is drawn with <a href="https://github.com/DominikScholz/open-bot-avatar">open-bot-avatar</a> (MIT), in its fluffy finish: <a href="docs/mascot/">docs/mascot</a>.</sub>
 
 </div>

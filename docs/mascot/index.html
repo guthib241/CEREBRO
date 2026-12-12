@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cere, CEREBRO's mascot</title>
+<style>
+  :root { --c: #7466FF; --bg: #0f1020; --ink: #eef0ff; --dim: #9aa0c3; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { background: var(--bg); color: var(--ink); font: 16px/1.5 ui-rounded, "SF Pro Rounded", "Segoe UI", system-ui, sans-serif;
+         display: grid; place-items: center; overflow: hidden; }
+  .glow { position: fixed; inset: 0; pointer-events: none; transition: background 0.8s;
+          background: radial-gradient(42vmin 42vmin at 50% 44%, color-mix(in srgb, var(--c) 34%, transparent), transparent 70%); }
+  main { position: relative; display: grid; justify-items: center; gap: 18px; padding: 24px; text-align: center; }
+  #bot { width: min(62vmin, 440px); aspect-ratio: 1; cursor: grab; touch-action: none; border-radius: 50%; outline-offset: 8px; }
+  #bot:active { cursor: grabbing; }
+  #bot canvas:not(.cere-out) { opacity: 0; }          /* the white fur: shown coloured on .cere-out */
+  #bot.plain canvas:not(.cere-out) { opacity: 1; }
+  #bot.plain .cere-out { display: none; }
+  .cere-out { pointer-events: none; }
+  #bot:focus-visible { outline: 3px solid var(--c); }
+  h1 { margin: 0; font-size: 28px; letter-spacing: 0.01em; }
+  p { margin: 0; color: var(--dim); max-width: 34em; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+  button { font: inherit; font-size: 14px; color: var(--ink); background: #ffffff10; border: 1px solid #ffffff22;
+           border-radius: 999px; padding: 6px 14px; cursor: pointer; }
+  button:hover { background: #ffffff1c; }
+  button[aria-pressed="true"] { background: color-mix(in srgb, var(--c) 40%, transparent); border-color: var(--c); }
+  button:focus-visible { outline: 2px solid var(--c); outline-offset: 2px; }
+  .dot { width: 30px; height: 30px; padding: 0; border: 3px solid transparent; }
+  .dot[aria-pressed="true"] { border-color: var(--ink); }
+  footer { position: fixed; bottom: 12px; left: 0; right: 0; text-align: center; font-size: 13px; color: var(--dim); }
+  footer a { color: var(--dim); }
+</style>
+</head>
+<body>
+<div class="glow"></div>
+<main>
+  <div id="bot" tabindex="0" role="button" aria-label="Cere, CEREBRO's mascot. Press to make it react."></div>
+  <h1>Cere</h1>
+  <p>CEREBRO's mascot. Move your mouse and Cere follows it. Drag to turn it around. Click Cere to make it react, or press Walk.</p>
+  <div class="row" id="states" aria-label="What Cere is doing"></div>
+  <div class="row" id="looks" aria-label="Colours"></div>
+  <div class="row" id="colors" aria-label="One colour"></div>
+</main>
+<footer><a href="https://github.com/guthib241/CEREBRO">CEREBRO</a> · drawn with <a href="https://github.com/DominikScholz/open-bot-avatar">open-bot-avatar</a> (MIT)</footer>
+<script src="open-bot-avatar.min.js"></script>
+<script>const CERE_FALLBACK = {"version": 1, "id": "cerebro-axolotl", "name": "Cere", "body": {"path": "M33.1 34.4C39.7 29.7 60.3 29.7 66.9 34.4C74.4 39.1 77.3 48.5 76.3 58.8C75.4 69.2 68.8 76.7 58.5 78.6H41.5C31.2 76.7 24.6 69.2 23.7 58.8C22.7 48.5 25.6 39.1 33.1 34.4ZM80.3 19.3L80.8 20.3L81 21.6L80.8 22.8L79.9 24.3L78.3 25.3L76.5 25.4L75.3 25L74.1 27L75.3 28.3L75.6 29.5L75.5 31.3L74.9 32.4L73.6 33.6L72.4 34L71.2 34L70 33.6L66.7 38.6L66 39.2L65.1 39.4L63.7 39L62.8 38L62.6 37.1L62.8 36.1L68.6 26.7L67.4 25.4L67 24.2L67.2 22.4L67.7 21.3L68.6 20.4L70.3 19.7L71.5 19.7L72.7 20.1L72.9 19.8L72.9 18.7L73.2 17.7L74.2 16.5L75.1 16.1L76.1 15.9L77.6 16.3L78.5 16.9L79.3 18.3ZM20.7 18.3L21.5 16.9L22.4 16.3L23.9 15.9L24.9 16.1L25.8 16.5L26.8 17.7L27.1 18.7L27.1 19.8L27.3 20.1L28.5 19.7L29.7 19.7L31.4 20.4L32.3 21.3L32.8 22.4L33 24.2L32.6 25.4L31.4 26.7L37.2 36.1L37.4 37.1L37.2 38L36.3 39L34.9 39.4L34 39.2L33.3 38.6L30 33.6L28.8 34L27.6 34L26.4 33.6L25.1 32.4L24.5 31.3L24.4 29.5L24.7 28.3L25.9 27L24.7 25L23.5 25.4L21.7 25.3L20.1 24.3L19.2 22.8L19 21.6L19.2 20.3L19.7 19.3ZM89.1 34.9L89.4 35.6L89.6 36.8L89.4 38L88.8 39.1L87.4 40.3L85.7 40.7L83.9 40.3L82.9 39.5L82.4 38.9L81.4 39.4L81.7 40.9L81.5 42.2L80.6 43.7L79.6 44.4L78.4 44.8L76.6 44.7L75.5 44.1L74.6 43L70.6 45.1L69.7 45.4L68.4 45.1L67.4 44.1L67.1 42.8L67.4 41.9L68 41.1L76.2 36.7L75.9 35.2L76.1 33.9L77 32.4L78 31.7L79.2 31.3L80.4 31.3L81.6 31.7L82.9 32.8L83.5 32L84.3 31.4L85.3 31.1L86.4 31.1L87.8 31.6L88.5 32.4L89 33.3ZM11 33.3L11.5 32.4L12.2 31.6L13.6 31.1L14.7 31.1L15.7 31.4L16.5 32L17.1 32.8L18.4 31.7L19.6 31.3L20.8 31.3L22 31.7L23 32.4L23.9 33.9L24.1 35.2L23.8 36.7L32 41.1L32.6 41.9L32.9 42.8L32.6 44.1L31.6 45.1L30.3 45.4L29.4 45.1L25.4 43L24.5 44.1L23.4 44.7L21.6 44.8L20.4 44.4L19.4 43.7L18.5 42.2L18.3 40.9L18.6 39.4L17.6 38.9L17.1 39.5L16.1 40.3L14.3 40.7L12.6 40.3L11.2 39.1L10.6 38L10.4 36.8L10.6 35.6L10.9 34.9ZM88 46.2L89.4 46.8L90.4 48L90.7 48.9L90.7 50L90.3 51.1L90.3 52.2L90 53.4L88.8 54.8L87.7 55.3L85.9 55.4L84.7 55.1L83.7 54.4L82.8 52.9L82.2 54.1L80.8 55.3L79.7 55.7L77.8 55.6L76.8 55L75.9 54.1L75.3 53.1L75.2 52.3L72.1 52.4L71.2 52.2L70.1 51.4L69.7 50.6L69.8 49.2L70.2 48.4L71 47.8L71.9 47.6L78.7 47.4L78.9 46.3L79.5 45.2L80.3 44.4L81.4 43.8L83.2 43.7L84.4 44.1L85.4 44.8L86.3 46.4ZM13.7 46.4L14.6 44.8L15.6 44.1L16.8 43.7L18.6 43.8L19.7 44.4L20.5 45.2L21.1 46.3L21.3 47.4L28.1 47.6L29 47.8L29.8 48.4L30.2 49.2L30.3 50.6L29.9 51.4L28.8 52.2L27.9 52.4L24.8 52.3L24.7 53.1L24.1 54.1L23.2 55L22.2 55.6L20.3 55.7L19.2 55.3L17.8 54.1L17.2 52.9L16.3 54.4L15.3 55.1L14.1 55.4L12.3 55.3L11.2 54.8L10 53.4L9.7 52.2L9.7 51.1L9.3 50L9.3 48.9L9.6 48L10.6 46.8L12 46.2ZM77.9 76A5.6 5.6 0 1 1 89.1 76A5.6 5.6 0 1 1 77.9 76ZM77.3 71.8A3.6 3.6 0 1 1 84.5 71.8A3.6 3.6 0 1 1 77.3 71.8ZM10.9 76A5.6 5.6 0 1 1 22.1 76A5.6 5.6 0 1 1 10.9 76ZM15.5 71.8A3.6 3.6 0 1 1 22.7 71.8A3.6 3.6 0 1 1 15.5 71.8Z"}, "eyes": {"x": 50, "y": 53, "spacing": 17, "scale": 1.1}};
+const CERE_WALK = [{"version": 1, "id": "cerebro-axolotl-walk", "name": "Cere", "body": {"path": "M35.6 28.6C41.2 24.6 58.8 24.6 64.4 28.6C70.8 32.6 73.2 40.6 72.4 49.4C71.6 58.2 66 64.6 57.2 66.2H42.8C34 64.6 28.4 58.2 27.6 49.4C26.8 40.6 29.2 32.6 35.6 28.6ZM71.3 24.6L72.4 23.9L73.3 23.8L74.1 24.1L74.8 24.7L75.1 25.5L77.6 76.9L78.2 77.6L78.5 79L78.2 80.4L77.6 81.1L76.9 81.7L76 82L74.6 81.9L73.7 81.4L72.8 80.4L72.5 79.5L72.6 78.1L73.2 77.1L71.4 38.7L71 39.6L69.9 40.5L68.5 40.9L67.4 40.7L63.9 47.1L63 48L61.8 48.2L60.9 47.9L60.3 47.4L59.8 46.2L60.1 44.9L67.2 31.9L66.3 30.9L66 30L66 29.1L66.3 28.2L66.9 27.4L68.1 26.7L69 26.5L70.1 26.7ZM29.5 29.8L30.9 29.5L31.8 29.6L33 30.4L33.6 31.1L33.9 32L33.9 33L33.6 33.9L32.9 34.7L39.8 44.8L40.2 45.5L40.2 46.4L39.6 47.5L38.9 48L38 48.2L36.8 47.8L36.2 47.2L32.9 42.5L31.6 42.8L30.2 42.5L29.1 41.6L28.7 40.7L28.6 40L25.8 84.1L26.4 85.1L26.5 86.5L26.2 87.4L25.3 88.4L24.4 88.9L23 89L22.1 88.7L21.4 88.1L20.8 87.4L20.5 86L20.8 84.6L21.4 83.8L24.8 29.9L25 29.1L25.5 28.4L26.2 27.9L27 27.8L28.2 28.2ZM79.9 36.1L81.2 35.8L82 36.1L82.7 36.6L83.2 37.8L87 83.8L87.7 84.6L88 86L87.7 87.4L87.1 88.1L86.4 88.7L85.5 89L84.1 88.9L83.2 88.4L82.3 87.4L82 86.5L82.1 85.1L82.6 84.2L79.2 42.5L75.9 45.4L76.3 46.6L76.2 48L75.5 49.2L74.7 49.7L73.9 50L72.9 50L72 49.7L71.4 49.3L66.4 53.7L65.3 54.2L64.4 54.1L63.7 53.7L63.1 53.1L62.8 52.3L62.9 51.4L63.6 50.3L73.8 41.4L73.3 40.2L73.3 39.3L73.6 38.4L74.2 37.6L75.4 36.9L76.3 36.7L77.2 36.9L78.3 37.5ZM22.2 34.3L23.9 33.8L24.8 33.9L25.6 34.3L26.3 35L26.7 35.8L26.9 36.8L26.7 37.7L26.1 38.7L36.6 50.5L37.1 51.3L37.2 52.1L36.8 53.3L36.1 53.9L35.3 54.2L34.4 54.1L33.4 53.5L28.1 47.6L27.4 47.9L26.5 48.1L25.5 47.9L24.7 47.5L23.8 46.5L23.5 45.6L23.6 44.2L24.2 43.1L20.8 39.4L18.3 77.1L18.9 78.1L19 79.5L18.7 80.4L17.8 81.4L16.9 81.9L15.5 82L14.6 81.7L13.9 81.1L13.3 80.4L13 79L13.3 77.6L13.9 76.8L16.8 33.9L17 33L17.5 32.3L18.3 31.9L19.1 31.8L20.3 32.2ZM85.4 43.9L86.2 43.8L87.5 44.4L88.1 45.5L89.1 74.9L89.9 76.1L90 77L89.7 78.4L89.1 79.1L88.4 79.7L87.5 80L86.1 79.9L85.2 79.4L84.3 78.4L84 77.5L84.1 76.1L84.7 75L83.9 49.6L77.6 53.1L77.8 54.2L77.4 55.5L76.9 56.3L75.7 57L74.8 57.2L73.8 57L73 56.6L72.3 56L65.1 59.9L64.2 60.2L63.4 60.1L62.6 59.7L62.1 59.1L61.8 58.2L62.1 57L62.9 56.1L77.5 48.1L77.3 47.1L77.4 46.1L77.9 45.3L78.5 44.6L79.4 44.2L80.3 44.1L81.2 44.2L82.7 45.3ZM16.8 48.7L17.7 47.6L18.5 47.2L19.5 47.1L20.8 47.4L21.6 47.9L22.1 48.7L22.4 49.6L22.4 50.7L37.1 56.1L38 57.1L38.2 58.3L37.6 59.5L36.9 60L36.1 60.2L35.2 60.1L28.1 57.5L27.6 58.2L26.8 58.8L26 59.1L25 59.1L24.1 58.8L23.1 57.9L22.5 56.6L22.6 55.5L16 53.1L14.3 82.1L14.9 83.1L15 84.5L14.7 85.4L13.8 86.4L12.9 86.9L11.5 87L10.6 86.7L9.9 86.1L9.3 85.4L9 84L9.3 82.6L9.9 81.8L11.8 49.9L12.3 48.6L13.4 47.9L14.3 47.8Z"}, "eyes": {"x": 50, "y": 44.6, "spacing": 14.5, "scale": 0.95}}, {"version": 1, "id": "cerebro-axolotl-walk", "name": "Cere", "body": {"path": "M35.6 28.6C41.2 24.6 58.8 24.6 64.4 28.6C70.8 32.6 73.2 40.6 72.4 49.4C71.6 58.2 66 64.6 57.2 66.2H42.8C34 64.6 28.4 58.2 27.6 49.4C26.8 40.6 29.2 32.6 35.6 28.6ZM71.8 28.2L73 27.8L73.8 27.9L74.5 28.4L75 29.1L75.2 29.9L78.6 83.8L79.2 84.6L79.5 86L79.2 87.4L78.6 88.1L77.9 88.7L77 89L75.6 88.9L74.7 88.4L73.8 87.4L73.5 86.5L73.6 85.1L74.2 84.1L71.4 40L71.3 40.7L70.9 41.6L69.8 42.5L68.4 42.8L67.1 42.5L63.8 47.2L63.2 47.8L62 48.2L61.1 48L60.4 47.5L59.8 46.4L59.8 45.5L60.2 44.8L67.1 34.7L66.4 33.9L66.1 33L66.1 32L66.4 31.1L67 30.4L68.2 29.6L69.1 29.5L70.5 29.8ZM29.9 26.7L31 26.5L31.9 26.7L33.1 27.4L33.7 28.2L34 29.1L34 30L33.7 30.9L32.8 31.9L39.9 44.9L40.2 46.2L39.7 47.4L39.1 47.9L38.2 48.2L37 48L36.1 47.1L32.6 40.7L31.5 40.9L30.1 40.5L29 39.6L28.6 38.7L26.8 77.1L27.4 78.1L27.5 79.5L27.2 80.4L26.3 81.4L25.4 81.9L24 82L23.1 81.7L22.4 81.1L21.8 80.4L21.5 79L21.8 77.6L22.4 76.9L24.9 25.5L25.2 24.7L25.9 24.1L26.7 23.8L27.6 23.9L28.7 24.6ZM79.7 32.2L80.9 31.8L81.7 31.9L82.5 32.3L83 33L83.2 33.9L86.1 76.8L86.7 77.6L87 79L86.7 80.4L86.1 81.1L85.4 81.7L84.5 82L83.1 81.9L82.2 81.4L81.3 80.4L81 79.5L81.1 78.1L81.7 77.1L79.2 39.4L75.8 43.1L76.4 44.2L76.5 45.6L76.2 46.5L75.3 47.5L74.5 47.9L73.5 48.1L72.6 47.9L71.9 47.6L66.6 53.5L65.6 54.1L64.7 54.2L63.9 53.9L63.2 53.3L62.8 52.1L62.9 51.3L63.4 50.5L73.9 38.7L73.3 37.7L73.1 36.8L73.3 35.8L73.7 35L74.4 34.3L75.2 33.9L76.1 33.8L77.8 34.3ZM21.7 37.5L22.8 36.9L23.7 36.7L24.6 36.9L25.8 37.6L26.4 38.4L26.7 39.3L26.7 40.2L26.2 41.4L36.4 50.3L37.1 51.4L37.2 52.3L36.9 53.1L36.3 53.7L35.6 54.1L34.7 54.2L33.6 53.7L28.6 49.3L28 49.7L27.1 50L26.1 50L25.3 49.7L24.5 49.2L23.8 48L23.7 46.6L24.1 45.4L20.8 42.5L17.4 84.2L17.9 85.1L18 86.5L17.7 87.4L16.8 88.4L15.9 88.9L14.5 89L13.6 88.7L12.9 88.1L12.3 87.4L12 86L12.3 84.6L13 83.8L16.8 37.8L17.3 36.6L18 36.1L18.8 35.8L20.1 36.1ZM85.7 47.8L86.6 47.9L87.7 48.6L88.2 49.9L90.1 81.8L90.7 82.6L91 84L90.7 85.4L90.1 86.1L89.4 86.7L88.5 87L87.1 86.9L86.2 86.4L85.3 85.4L85 84.5L85.1 83.1L85.7 82.1L84 53.1L77.4 55.5L77.5 56.6L76.9 57.9L75.9 58.8L75 59.1L74 59.1L73.2 58.8L72.4 58.2L71.9 57.5L64.8 60.1L63.9 60.2L63.1 60L62.4 59.5L61.8 58.3L62 57.1L62.9 56.1L77.6 50.7L77.6 49.6L77.9 48.7L78.4 47.9L79.2 47.4L80.5 47.1L81.5 47.2L82.3 47.6L83.2 48.7ZM17.3 45.3L18.8 44.2L19.7 44.1L20.6 44.2L21.5 44.6L22.1 45.3L22.6 46.1L22.7 47.1L22.5 48.1L37.1 56.1L37.9 57L38.2 58.2L37.9 59.1L37.4 59.7L36.6 60.1L35.8 60.2L34.9 59.9L27.7 56L27 56.6L26.2 57L25.2 57.2L24.3 57L23.1 56.3L22.6 55.5L22.2 54.2L22.4 53.1L16.1 49.6L15.3 75L15.9 76.1L16 77.5L15.7 78.4L14.8 79.4L13.9 79.9L12.5 80L11.6 79.7L10.9 79.1L10.3 78.4L10 77L10.1 76.1L10.9 74.9L11.9 45.5L12.5 44.4L13.8 43.8L14.6 43.9Z"}, "eyes": {"x": 50, "y": 44.6, "spacing": 14.5, "scale": 0.95}}];</script>
+<script>
+(async () => {
+  const { mountAvatar, fluffy } = window.CereBot;
+  const definition = CERE_FALLBACK;          // (also in cere.json)
+  // The four steps of CEREBRO, in their colours: Map, List, Download, Check - and mint for "done".
+  const COLORS = [["#FF3B5C", "Map rose"], ["#F048D2", "List magenta"], ["#7466FF", "Download violet"],
+                  ["#2E9BFF", "Check blue"], ["#29E0A4", "Done mint"]];
+  const STATES = [["idle", "Idle", null], ["happy", "Happy", "happy"], ["working", "Working", null],
+                  ["waiting", "Waiting", null], ["done", "Done!", null], ["walk", "Walk", null]];
+  // Cere's own colours, the CEREBRO tracts: each gill its colour (left rose, magenta, violet; right
+  // violet, blue, mint) around a soft rainbow head. The fur is drawn white and coloured on a canvas
+  // laid over it, so its light and shadow stay. "Single colour" draws it in one colour instead.
+  const TRACT = ["#FF3B5C", "#F048D2", "#7466FF", "#2E9BFF", "#29E0A4"];
+  const GILL_ANGLES = [-58, -28, -2];                  // right side; the left side mirrors them
+  const LOOKS = [["Cere", "parts"], ["Rainbow", "slide"]];
+  let color = COLORS[2][0], look = LOOKS[0], current = "idle", walking = false;
+  const host = document.getElementById("bot");
+  const av = mountAvatar(host, { definition, color: "#ffffff", material: fluffy, followPointer: true, label: "" });
+  const out = document.createElement("canvas");       // the coloured fur, shown in place of the white
+  out.className = "cere-out";
+  const ctx = out.getContext("2d");
+  const probe = document.createElement("canvas"); probe.width = probe.height = 64;
+  const pctx = probe.getContext("2d", { willReadFrequently: true });
+  let box = null, frame = 0;
+  function measure(src) {                              // where the body is on the canvas (every few frames)
+    pctx.clearRect(0, 0, 64, 64); pctx.drawImage(src, 0, 0, 64, 64);
+    const d = pctx.getImageData(0, 0, 64, 64).data;
+    let x0 = 64, y0 = 64, x1 = -1, y1 = -1;
+    for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) if (d[(y * 64 + x) * 4 + 3] > 90) {
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    if (x1 < 0) return;
+    const k = src.width / 64;
+    box = { x0: x0 * k, y0: y0 * k, x1: (x1 + 1) * k, y1: (y1 + 1) * k };
+  }
+  function rainbow(c, x0, y0, x1, y1, pastel, shift) {
+    const g = c.createLinearGradient(x0, y0, x1, y1);
+    const cols = shift === undefined ? TRACT : [...TRACT, ...TRACT.slice(0, -1).reverse()];
+    const off = shift || 0;
+    cols.forEach((col, k) => g.addColorStop(((k / (cols.length - 1)) + off) % 1, mixWhite(col, pastel)));
+    if (shift !== undefined) { g.addColorStop(0, mixWhite(cols[0], pastel)); g.addColorStop(1, mixWhite(cols[0], pastel)); }
+    return g;
+  }
+  function mixWhite(hex, t) {
+    const n = parseInt(hex.slice(1), 16), r = n >> 16, gg = (n >> 8) & 255, b = n & 255;
+    const m = (v) => Math.round(v + (255 - v) * t);
+    return `rgb(${m(r)},${m(gg)},${m(b)})`;
+  }
+  const layer = document.createElement("canvas"), lctx = layer.getContext("2d");   // the colours, then x fur
+  const headL = document.createElement("canvas"), hctx = headL.getContext("2d");
+  function headColours(cx, cy, rx, ry) {               // a soft rainbow oval for the head, faded at its edge
+    hctx.globalCompositeOperation = "source-over";
+    hctx.clearRect(0, 0, headL.width, headL.height);
+    hctx.fillStyle = rainbow(hctx, cx - rx, cy - ry, cx + rx, cy + ry, 0.35);
+    hctx.fillRect(0, 0, headL.width, headL.height);
+    hctx.globalCompositeOperation = "destination-in";
+    hctx.save(); hctx.translate(cx, cy); hctx.scale(rx, ry);
+    const g = hctx.createRadialGradient(0, 0, 0, 0, 0, 1.1);
+    g.addColorStop(0, "#000"); g.addColorStop(0.84, "#000"); g.addColorStop(1, "rgba(0,0,0,0)");
+    hctx.fillStyle = g; hctx.fillRect(-2, -2, 4, 4); hctx.restore();
+    lctx.drawImage(headL, 0, 0);
+  }
+  function paint(now) {
+    const src = [...host.querySelectorAll("canvas")].find((c) => c !== out);     // the engine's own canvas
+    if (src && src.width) {
+      if (out.parentElement !== src.parentElement) src.parentElement.appendChild(out);   // (it rebuilds)
+      if (out.style.cssText !== src.style.cssText) out.style.cssText = src.style.cssText;  // same place, same move
+      const w = src.width, h = src.height;
+      for (const c of [out, layer, headL]) if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+      if (frame++ % 6 === 0) measure(src);
+      ctx.globalCompositeOperation = "source-over"; ctx.clearRect(0, 0, w, h); ctx.drawImage(src, 0, 0);
+      if (look && box) {
+        const bw = box.x1 - box.x0, bh = box.y1 - box.y0, cx = (box.x0 + box.x1) / 2;
+        lctx.globalCompositeOperation = "source-over"; lctx.clearRect(0, 0, w, h);
+        if (look[1] === "slide") {                       // the whole body, the colours sliding round
+          lctx.fillStyle = rainbow(lctx, box.x0, box.y0, box.x1, box.y1, 0.1, (now / 9000) % 1);
+          lctx.fillRect(0, 0, w, h);
+        } else if (walking) {                          // legs side by side: rose .. mint across
+          lctx.fillStyle = rainbow(lctx, box.x0, 0, box.x1, 0, 0);
+          lctx.fillRect(0, 0, w, h);
+          headColours(cx, box.y0 + bh * 0.33, bw * 0.3, bh * 0.3);
+        } else {                                       // each gill its tract colour, round a rainbow head
+          const hy = box.y0 + bh * 0.583;
+          const conic = lctx.createConicGradient(0, cx, hy);
+          const stops = [];
+          GILL_ANGLES.forEach((a, k) => {
+            stops.push([((a + 360) % 360) / 360, ["#7466FF", "#2E9BFF", "#29E0A4"][k]]);
+            stops.push([((180 - a) % 360) / 360, ["#FF3B5C", "#F048D2", "#7466FF"][k]]);
+          });
+          stops.push([45 / 360, mixWhite("#29E0A4", 0.35)], [135 / 360, mixWhite("#FF3B5C", 0.35)]);  // the hands
+          stops.sort((p, q) => p[0] - q[0]);
+          const last = stops[stops.length - 1][1];
+          conic.addColorStop(0, last);
+          stops.forEach(([o, c]) => conic.addColorStop(o, c));
+          conic.addColorStop(1, last);
+          lctx.fillStyle = conic; lctx.fillRect(0, 0, w, h);
+          headColours(cx, hy, bw * 0.323, bh * 0.37);
+        }
+        ctx.globalCompositeOperation = "multiply"; ctx.drawImage(layer, 0, 0);       // fur x colours
+        ctx.globalCompositeOperation = "destination-in"; ctx.drawImage(src, 0, 0);   // only where the fur is
+      }
+    }
+    requestAnimationFrame(paint);
+  }
+  requestAnimationFrame(paint);
+  const setColor = (c) => {                              // one colour
+    color = c; look = null; av.update({ color: c }); document.documentElement.style.setProperty("--c", c);
+    host.classList.add("plain");
+    document.querySelectorAll(".dot").forEach((b) => b.setAttribute("aria-pressed", b.dataset.c === c));
+    document.querySelectorAll("#looks button").forEach((b) => b.setAttribute("aria-pressed", "false"));
+  };
+  const setLook = (l) => {                               // several colours
+    look = l; av.update({ color: "#ffffff" }); document.documentElement.style.setProperty("--c", "#7466FF");
+    host.classList.remove("plain");
+    document.querySelectorAll("#looks button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.l === l[0]));
+    document.querySelectorAll(".dot").forEach((b) => b.setAttribute("aria-pressed", "false"));
+  };
+  // Walking: the gills swing down into six spider legs; the opposite three lift in turn, and Cere
+  // scuttles back and forth across the page, looking the way it goes.
+  let walkTimer = 0, walkAnim = 0, walkX = 0, walkDir = 1, step = 0;
+  function startWalk() {
+    if (walking) return;
+    walking = true; step = 0;
+    av.update({ definition: CERE_WALK[0], state: "idle", mood: "neutral" });
+    walkTimer = setInterval(() => { step ^= 1; av.update({ definition: CERE_WALK[step] }); }, 230);
+    let last = performance.now();
+    const move = (now) => {
+      const dt = Math.min(0.05, (now - last) / 1000); last = now;
+      const room = Math.max(0, (window.innerWidth - host.offsetWidth) / 2 - 16);
+      walkX += walkDir * dt * Math.max(90, window.innerWidth * 0.12);
+      if (walkX > room) { walkX = room; walkDir = -1; }
+      if (walkX < -room) { walkX = -room; walkDir = 1; }
+      host.style.transform = `translateX(${walkX}px) translateY(${step ? -4 : 0}px)`;
+      av.update({ lookAt: { x: walkDir * 0.85, y: 0.1 } });
+      walkAnim = requestAnimationFrame(move);
+    };
+    walkAnim = requestAnimationFrame(move);
+  }
+  function stopWalk() {
+    if (!walking) return;
+    walking = false; clearInterval(walkTimer); cancelAnimationFrame(walkAnim);
+    av.update({ definition, lookAt: null });
+    host.style.transition = "transform .6s ease"; host.style.transform = "";
+    setTimeout(() => { host.style.transition = ""; walkX = 0; }, 650);
+  }
+  const setState = (key) => {
+    current = key;
+    if (key === "walk") { startWalk(); } else { stopWalk(); }
+    document.querySelectorAll("#states button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.s === key));
+    if (key === "walk") return;
+    av.update(key === "happy" ? { state: "idle", mood: "happy" } : { state: key, mood: "neutral" });
+    document.querySelectorAll("#states button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.s === key));
+  };
+  const make = (where, label, attrs, onClick) => {
+    const b = document.createElement("button"); b.type = "button"; b.textContent = label;
+    Object.assign(b.dataset, attrs); b.addEventListener("click", onClick);
+    document.getElementById(where).appendChild(b); return b;
+  };
+  STATES.forEach(([k, label]) => make("states", label, { s: k }, () => setState(k)));
+  COLORS.forEach(([c, name]) => {
+    const b = make("colors", "", { c }, () => setColor(c));
+    b.className = "dot"; b.style.background = c; b.setAttribute("aria-label", name);
+  });
+  LOOKS.forEach((l) => {
+    const b = make("looks", l[0], { l: l[0] }, () => setLook(l));
+    b.style.backgroundImage = `linear-gradient(90deg, ${TRACT.map((c) => c + "55").join(", ")})`;
+  });
+  setLook(LOOKS[0]); setState("idle");
+
+  // Drag to turn it; let go and it turns back.
+  let drag = null, moved = false, back = 0;
+  host.addEventListener("pointerdown", (e) => {
+    drag = { x: e.clientX, y: e.clientY }; moved = false; cancelAnimationFrame(back);
+    host.setPointerCapture(e.pointerId); av.update({ holdGaze: true });
+  });
+  host.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (Math.abs(dx) + Math.abs(dy) > 4) moved = true;
+    av.update({ view: { yaw: dx * 0.012, pitch: Math.max(-0.8, Math.min(0.8, -dy * 0.01)) } });
+  });
+  const release = (e) => {
+    if (!drag) return;
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag = null;
+    av.update({ holdGaze: false });
+    if (!moved) { react(); return; }
+    let yaw = dx * 0.012, pitch = Math.max(-0.8, Math.min(0.8, -dy * 0.01));
+    const ease = () => {
+      yaw *= 0.86; pitch *= 0.86;
+      av.update({ view: { yaw, pitch } });
+      if (Math.abs(yaw) + Math.abs(pitch) > 0.005) back = requestAnimationFrame(ease);
+      else av.update({ view: { yaw: 0, pitch: 0 } });
+    };
+    back = requestAnimationFrame(ease);
+  };
+  host.addEventListener("pointerup", release);
+  host.addEventListener("pointercancel", release);
+  host.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); react(); } });
+
+  // A click: a happy hop, then a little celebration in the next colour, then back to what it was doing.
+  let busy = false;
+  function react() {
+    if (busy) return; busy = true;
+    const was = current;
+    av.update({ state: "idle", mood: "happy" });
+    setTimeout(() => {
+      if (look) { const i = LOOKS.indexOf(look); setLook(LOOKS[(i + 1) % LOOKS.length]); }
+      else { const i = COLORS.findIndex((x) => x[0] === color); setColor(COLORS[(i + 1) % COLORS.length][0]); }
+      av.update({ state: "done", mood: "neutral" });
+    }, 1200);
+    setTimeout(() => { setState(was); busy = false; }, 3600);
+  }
+})();
+</script>
+</body>
+</html>
