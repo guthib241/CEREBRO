@@ -566,6 +566,10 @@ border-bottom:1px solid var(--line)}
 .row{grid-template-columns:1fr auto;gap:8px 12px}.row .meter{grid-column:1/-1;grid-row:2}.c{margin-left:0}}
 """
 
+# The CEREBRO mark, small: the tab icon of the report pages.
+FAVICON_SVG = """<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512"><defs><clipPath id="sq"><path d="M325.9 10.0c61.6 0 92.4 0 116.0 11.9a110.0 110.0 0 0 1 48.0 48.0c11.9 23.5 11.9 54.3 11.9 116.0L502.0 325.9c0 61.6 0 92.4 -11.9 116.0a110.0 110.0 0 0 1 -48.0 48.0c-23.5 11.9 -54.3 11.9 -116.0 11.9L186.0 502.0c-61.6 0 -92.4 0 -116.0 -11.9a110.0 110.0 0 0 1 -48.0 -48.0c-11.9 -23.5 -11.9 -54.3 -11.9 -116.0L10.0 186.0c0 -61.6 0 -92.4 11.9 -116.0a110.0 110.0 0 0 1 48.0 -48.0c23.5 -11.9 54.3 -11.9 116.0 -11.9Z"/></clipPath><path id="c" d="M224.7 385.9Q177.1 385.9 145.5 372.5Q113.8 359.2 97.9 333.1Q82.1 307.0 82.1 268.4Q82.1 212.0 118.6 181.5Q155.0 151.0 225.0 151.0Q263.9 151.0 293.6 162.7Q323.3 174.4 340.0 195.7Q356.7 217.0 356.7 246.0H291.3Q291.3 231.8 282.9 221.7Q274.5 211.7 259.3 206.2Q244.1 200.8 224.0 200.8Q200.2 200.8 184.1 208.9Q167.9 217.0 159.5 231.1Q151.1 245.3 151.1 264.1V272.4Q151.1 291.2 159.5 305.6Q167.9 319.9 183.9 328.0Q199.9 336.1 223.0 336.1Q244.8 336.1 260.5 331.0Q276.1 325.9 284.6 316.0Q293.0 306.1 293.0 292.2H357.0Q357.0 320.2 340.8 341.4Q324.7 362.5 295.1 374.2Q265.6 385.9 224.7 385.9Z"/><clipPath id="cc"><use href="#c"/></clipPath><clipPath id="k0"><rect x="72.2" y="150.5" width="294.9" height="35.1"/></clipPath><clipPath id="k1"><rect x="72.2" y="200.6" width="294.9" height="35.1"/></clipPath><clipPath id="k2"><rect x="72.2" y="250.8" width="294.9" height="35.1"/></clipPath><clipPath id="k3"><rect x="72.2" y="301.0" width="294.9" height="35.1"/></clipPath><clipPath id="k4"><rect x="72.2" y="351.2" width="294.9" height="35.1"/></clipPath><linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".26"/><stop offset=".45" stop-color="#fff" stop-opacity=".06"/><stop offset="1" stop-color="#fff" stop-opacity=".14"/></linearGradient><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0d0f13"/><stop offset="1" stop-color="#000"/></linearGradient><radialGradient id="haze" cx=".72" cy=".5" r=".55"><stop offset="0" stop-color="#7466FF" stop-opacity=".22"/><stop offset=".55" stop-color="#2E9BFF" stop-opacity=".07"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient><filter id="glow" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB"><feGaussianBlur in="SourceGraphic" stdDeviation="5" result="b"/><feColorMatrix in="b" type="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 .9 0" result="g"/><feMerge><feMergeNode in="g"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs><g clip-path="url(#sq)"><rect width="512" height="512" fill="url(#bg)"/><g clip-path="url(#cc)"><path class="gp" pathLength="1" d="M80.2 193.1H359.0" stroke="#FF3B5C" stroke-width="15.6"/><path class="gp" pathLength="1" d="M80.2 243.3H359.0" stroke="#F048D2" stroke-width="15.6"/><path class="gp" pathLength="1" d="M80.2 293.5H359.0" stroke="#2E9BFF" stroke-width="15.6"/><path class="gp" pathLength="1" d="M80.2 343.7H359.0" stroke="#29E0A4" stroke-width="15.6"/></g><use class="sl" href="#c" fill="#E9ECEF" clip-path="url(#k0)"/><use class="sl" href="#c" fill="#E9ECEF" clip-path="url(#k1)"/><use class="sl" href="#c" fill="#E9ECEF" clip-path="url(#k2)"/><use class="sl" href="#c" fill="#E9ECEF" clip-path="url(#k3)"/><use class="sl" href="#c" fill="#E9ECEF" clip-path="url(#k4)"/></g><path d="M325.9 10.0c61.6 0 92.4 0 116.0 11.9a110.0 110.0 0 0 1 48.0 48.0c11.9 23.5 11.9 54.3 11.9 116.0L502.0 325.9c0 61.6 0 92.4 -11.9 116.0a110.0 110.0 0 0 1 -48.0 48.0c-23.5 11.9 -54.3 11.9 -116.0 11.9L186.0 502.0c-61.6 0 -92.4 0 -116.0 -11.9a110.0 110.0 0 0 1 -48.0 -48.0c-11.9 -23.5 -11.9 -54.3 -11.9 -116.0L10.0 186.0c0 -61.6 0 -92.4 11.9 -116.0a110.0 110.0 0 0 1 48.0 -48.0c23.5 -11.9 54.3 -11.9 116.0 -11.9Z" fill="none" stroke="url(#rim)" stroke-width="2"/></svg>"""
+FAVICON = "data:image/svg+xml," + quote(FAVICON_SVG, safe=" =:/;,'()")
+
 # CHECKLIST.html keeps your place: open sections and where you scrolled survive the refresh
 # every 10 seconds, and the Live button pauses the refresh while you read.
 CHECKLIST_JS = """(function () {
@@ -4512,6 +4516,7 @@ class Grabber:
                                      '<i></i><span></span></button>')
         return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">{refresh}
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Checklist - {esc(self.host)}</title>
+<link rel="icon" href="{FAVICON}">
 <style>{REPORT_CSS}</style></head><body{live_attr}><main>
 <header class=top><div><h1>Checklist</h1>
 <p class=sub>{esc(self.host)} &middot; {"finished" if self.phase == "done" else "step " + step} &middot; updated {time.strftime("%d %b %Y %H:%M:%S")}</p></div>
@@ -4568,6 +4573,7 @@ class Grabber:
             for kind, link, name, what, why in rows)
         f.write_text(f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>To do by hand ({len(rows)})</title>
+<link rel="icon" href="{FAVICON}">
 <style>{REPORT_CSS}</style></head><body><main>
 <header class=top><div><h1>To do by hand</h1>
 <p class=sub>{len(rows)} thing(s) the agent tried and couldn't do. Each has the link to open.
@@ -4976,6 +4982,7 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
         none = '<tr><td class=empty colspan=5>None found.</td></tr>'
         html = f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>LIST summary - {esc(self.host)}</title>
+<link rel="icon" href="{FAVICON}">
 <style>{REPORT_CSS}</style></head><body><main>
 <header class=top><div><h1>Everything found on {esc(self.host)}</h1>
 <p class=sub>{time.strftime('%d %b %Y %H:%M')} &middot; {'after downloading' if final else 'before downloading'} &middot;

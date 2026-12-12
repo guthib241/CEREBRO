@@ -1,5 +1,10 @@
 <div align="center">
 
+<img src="assets/cerebro-logo.svg" alt="The CEREBRO mark: a sliced C with five coloured tracts leaving through its opening" width="112">
+
+<br>
+<br>
+
 <img src="assets/cerebro-banner.svg" alt="CEREBRO: a complete offline copy of a website you log into" width="100%">
 
 <p>
@@ -55,6 +60,8 @@ While it runs, open **`CHECKLIST.html`** in your browser. It shows the whole sit
 </picture>
 
 ## Run it
+
+<img src="assets/cerebro-start.svg" alt="Start it in three steps: 1 install Python from python.org, 2 download this repository as a ZIP and unzip it, 3 double-click start_windows.bat or run bash start_mac_linux.sh" width="100%">
 
 **You need** Python 3.10 or newer, ffmpeg (for videos that stream in pieces), and about ten minutes for setup. Google Drive for desktop is optional: save into your Drive folder and the copy is on every device you use.
 
@@ -296,7 +303,7 @@ python cerebro.py https://site.com/dashboard --login-url https://site.com/login 
 
 ### Spin the wordmark
 
-GitHub opens `.stl` files in a 3D viewer you can rotate and zoom: **[open the CEREBRO wordmark in 3D](assets/cerebro-wordmark.stl)**. It's the logo's eleven slices, each stepped back like a stack of scans.
+GitHub opens `.stl` files in a 3D viewer you can rotate and zoom: **[open the CEREBRO wordmark in 3D](assets/cerebro-wordmark.stl)**. It's the wordmark's eleven slices, each stepped back like a stack of scans.
 
 ## Keep it private, use it fairly
 
@@ -312,6 +319,8 @@ CEREBRO is released under the [MIT License](LICENSE). The two fonts in `docs/ass
 <br>
 
 <div align="center">
+
+<img src="assets/cerebro-footer.svg" alt="The CEREBRO mark with the site's tracts flowing into it from both sides. Every page. Every file. Offline. Free and open source, under the MIT License." width="100%">
 
 <sub>The full manual, section by section, is in <a href="docs/GUIDE.md">docs/GUIDE.md</a>.</sub>
 
