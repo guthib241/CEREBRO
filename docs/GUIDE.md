@@ -169,18 +169,26 @@ itself (if you said `y` to question 6) and the work starts.
 
 ### Watching it work
 
-* **In the black window**, the bottom line keeps updating with two progress bars:
+* **In the window**, a line shows which of the four steps it's on (Map, List, Download,
+  Check), each page and file gets one short line, and the bottom line keeps updating: a
+  progress bar for all pages or all files, the page or file it's on, and, while downloading,
+  about how long is left. At the end a summary shows what was saved and where.
+  The colours and the CEREBRO wordmark appear only in a terminal. When the output goes to
+  a file, or the `NO_COLOR` environment variable is set, it prints plain text with two
+  progress bars instead:
   ```
   ALL PAGES [█████░░░░░░░░░░░]  33% 6/18  |  THIS PAGE [████████████░░░░]  75% presentations
   ALL FILES [██████████░░░░░░]  60% 18/30  |  now: Lesson plan.pdf
   ```
-  At the end it shows one bar for everything:
-  `ALL OF IT [████████████████████████] 100%  33 of 33 files saved`.
-* **`CHECKLIST.html`** (open it in your browser while it runs; it refreshes itself) shows
-  the **main site → its sections → every page → every file**, each with a box that
-  **ticks itself** when it's done (✅ done, ⬜ waiting, ⏳ working on it now, ❌ couldn't).
-  Every level shows its counts ("6/6 pages ✓ · 12/12 files ✓"), and every page has a link
-  to open it on the site and to its offline copy.
+  `_agent_state/log.txt` is always plain text.
+* **`CHECKLIST.html`** (open it in your browser while it runs) shows the **main site → its
+  sections → every page → every file**, each with a mark that **ticks itself** when it's
+  done: a green tick for done, an empty ring for waiting, a spinning ring for the page it's
+  on now, a red cross for what it couldn't do. Every level shows its counts ("6/6 pages ·
+  12/12 files"), and every page has a link to open it on the site and to its offline copy.
+  It updates itself every 10 seconds and keeps the sections you opened or closed and where
+  you had scrolled. Press **Live** at the top to pause the updates while you read, and again
+  to carry on. It follows your computer's light or dark setting.
 
 **It remembers what it has done** (in the `_agent_state` folder). Every page and file has
 its own status, so a page is never mapped twice and a file is **never downloaded twice**,
@@ -195,15 +203,17 @@ can't do (a code, a captcha) does it open the browser window for you.
 **What it couldn't do** is listed at the end, both in the window and in **`TO DO BY HAND.html`**.
 Only real problems are listed: a file that failed 3 times, a page that never opened, or a
 presentation it couldn't step through. Each one has **the exact link**, what to click, and
-which folder to save the file in. Files that are only waiting for your download allowance
+which folder to save the file in. Tick each one off as you do it: the page remembers the ticks. Files that are only waiting for your download allowance
 aren't listed, because the agent gets those by itself next time.
 
 **How long:** mapping takes about 10–60 seconds per page. Downloading takes a few seconds
 per file, because it pauses between files on purpose. A big site can take a night or more,
 so keep the laptop plugged in and set it not to sleep.
 
-**Stopping and continuing:** press **Ctrl+C** at any time. Start it again (press Enter to
-use the same answers) and it **continues where it stopped**, in the same step, without
+**Stopping and continuing:** press **Ctrl+C** at any time. If the browser is in the middle
+of something, it finishes that first (a second or two), then saves everything, brings
+`CHECKLIST.html` and the other reports up to date, and closes. Start it again (press Enter
+to use the same answers) and it **continues where it stopped**, in the same step, without
 downloading anything twice.
 
 ## 3. Checking the list before downloading

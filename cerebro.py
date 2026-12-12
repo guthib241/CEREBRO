@@ -47,8 +47,10 @@ import mimetypes
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
+import textwrap
 import threading
 import time
 import uuid
@@ -244,6 +246,400 @@ go(0);
 
 
 # --------------------------------------------------------------------------- #
+# How it looks in the window
+# --------------------------------------------------------------------------- #
+# Colour, the CEREBRO wordmark and the summary cards appear only when a person is watching
+# a terminal. When the output goes to a file or another program, or NO_COLOR is set, every
+# line is plain text exactly as before. The log file is always plain.
+
+# The five colours of the CEREBRO wordmark, one per slice.
+TRACTS = [(255, 59, 92), (240, 72, 210), (116, 102, 255), (46, 155, 255), (41, 224, 164)]
+STEP_NAMES = ["Map", "List", "Download", "Check"]
+STEP_COLOUR = {"MAP": TRACTS[0], "LIST": TRACTS[1], "DOWNLOAD": TRACTS[2], "CHECK": TRACTS[3]}
+# Words in colour stay readable on dark and on light windows.
+GOOD, BAD, WAIT, GREY = (23, 165, 124), (230, 50, 80), (116, 102, 255), (128, 134, 143)
+
+# The wordmark, drawn in slices like the logo: every row of the letters is one slice.
+WORDMARK = {
+    "C": [" ######", "##     ", "##     ", "##     ", " ######"],
+    "E": ["#######", "##     ", "###### ", "##     ", "#######"],
+    "R": ["###### ", "##   ##", "###### ", "##  ## ", "##   ##"],
+    "B": ["###### ", "##   ##", "###### ", "##   ##", "###### "],
+    "O": [" ##### ", "##   ##", "##   ##", "##   ##", " ##### "],
+}
+
+
+def _colour_codes_work():
+    """Windows 10 and later understand colour codes once they are switched on."""
+    if os.name != "nt":
+        return True
+    try:
+        import ctypes
+        k = ctypes.windll.kernel32
+        h = k.GetStdHandle(-11)                        # this window's output
+        mode = ctypes.c_uint32()
+        if not k.GetConsoleMode(h, ctypes.byref(mode)):
+            return False
+        return bool(mode.value & 4 or k.SetConsoleMode(h, mode.value | 4))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+class Look:
+    """Colours and shapes for the window. With colour off, everything is the plain text."""
+    CODE = re.compile(r"\x1b\[[0-9;]*m")
+
+    def __init__(self):
+        env = os.environ
+        try:
+            tty = sys.stdout.isatty()
+        except Exception:  # noqa: BLE001
+            tty = False
+        self.on = not env.get("NO_COLOR") and (bool(env.get("FORCE_COLOR"))
+                                                or (tty and env.get("TERM") != "dumb" and _colour_codes_work()))
+        try:
+            "▀━●○›·—".encode(getattr(sys.stdout, "encoding", None) or "ascii")
+        except Exception:  # noqa: BLE001
+            self.on = False                            # the window can't show the shapes
+        self.true = (env.get("COLORTERM", "").lower() in ("truecolor", "24bit") or os.name == "nt"
+                     or env.get("TERM_PROGRAM") in ("iTerm.app", "vscode", "WezTerm", "ghostty", "Hyper"))
+
+    # ---- the pieces ----
+    def _fg(self, rgb):
+        if self.true:
+            return "38;2;%d;%d;%d" % rgb
+        lv = (0, 95, 135, 175, 215, 255)               # the nearest of the 256 standard colours
+        i = [min(range(6), key=lambda n: abs(lv[n] - c)) for c in rgb]
+        return "38;5;%d" % (16 + 36 * i[0] + 6 * i[1] + i[2])
+
+    def paint(self, text, rgb=None, bold=False, dim=False):
+        if not self.on or not text:
+            return text
+        codes = (["1"] if bold else []) + ([self._fg(GREY)] if dim and not rgb else []) + \
+                ([self._fg(rgb)] if rgb else [])
+        return f"\x1b[{';'.join(codes)}m{text}\x1b[0m" if codes else text
+
+    def width(self, text):
+        return len(self.CODE.sub("", text))
+
+    def fit(self, text, width):
+        """Cut to what fits on one line, counting only the letters you see."""
+        if self.width(text) <= width:
+            return text
+        out, seen = [], 0
+        for piece in re.split(r"(\x1b\[[0-9;]*m)", text):
+            if piece.startswith("\x1b["):
+                out.append(piece)
+            elif seen < width - 1:
+                take = piece[:width - 1 - seen]
+                out.append(take)
+                seen += len(take)
+        return "".join(out) + "\u2026\x1b[0m"
+
+    def bar(self, done, total, width, rgb):
+        """━━━━━━━━━━━━━━━━━━━━━━ a thin bar: the part done in colour, the rest grey."""
+        frac = 0.0 if total <= 0 else min(1.0, max(0.0, done / total))
+        n = int(round(frac * width))
+        return self.paint("━" * n, rgb) + self.paint("━" * (width - n), (80, 86, 96))
+
+    def stamp(self, hms):
+        return self.paint(hms, dim=True)
+
+    # ---- whole blocks ----
+    def banner(self, lines=()):
+        """The CEREBRO wordmark in five coloured slices, then a few lines under it."""
+        cols = shutil.get_terminal_size((80, 20)).columns
+        rows = ["  ".join(WORDMARK[ch][r] for ch in "CEREBRO") for r in range(5)]
+        print()
+        if cols >= len(rows[0]) + 4:
+            for r, row in enumerate(rows):
+                print("  " + self.paint(row.replace("#", "▀"), TRACTS[r]))
+        else:
+            print("  " + self.paint("CEREBRO", TRACTS[0], bold=True))
+        print()
+        for s in lines:
+            print("  " + s)
+        if lines:
+            print()
+
+    def step(self, n, text):
+        """● Map ─ ○ List ─ ○ Download ─ ○ Check, then what this step does."""
+        parts = []
+        for i, name in enumerate(STEP_NAMES, 1):
+            col = STEP_COLOUR[name.upper()]
+            if i < n:
+                parts.append(self.paint("●", col) + " " + self.paint(name, dim=True))
+            elif i == n:
+                parts.append(self.paint("●", col) + " " + self.paint(name, col, bold=True))
+            else:
+                parts.append(self.paint("○ " + name, dim=True))
+        text = text[:1].upper() + text[1:]
+        return ["", "  " + self.paint(" ─ ", dim=True).join(parts), "    " + text, ""]
+
+    def card(self, title, rgb, rows, notes=()):
+        """A dot and a title, then label / value rows lined up."""
+        out = ["", "  " + self.paint("●", rgb) + " " + self.paint(title, bold=True), ""]
+        w = max([len(k) for k, _ in rows] or [0])
+        for k, v in rows:
+            out.append("    " + self.paint(k.ljust(w), dim=True) + "   " + v)
+        if notes:
+            out.append("")
+            out += ["    " + self.paint(s, dim=True) for s in notes]
+        out.append("")
+        return out
+
+    def ask(self, prompt, note=""):
+        """A question: its number, the question in bold, the help under it, what Enter alone
+        gives in grey, then the place to type."""
+        m = re.match(r"^(\d+)\.\s+(.*)$", prompt, re.S)
+        num, rest = (m.group(1), m.group(2)) if m else ("", prompt)
+        rest = re.sub(r"\s+Type (y or n|a number)$", "", rest)
+        if " - " in rest:
+            title, more = rest.split(" - ", 1)
+        else:
+            m = re.match(r"^(.*?\?)\s+(.+)$", rest, re.S) or re.match(r"^(.*?)\s+(\(.+\))$", rest, re.S)
+            title, more = (m.group(1), m.group(2)) if m else (rest, "")
+        if more.startswith("(") and more.endswith(")"):
+            more = more[1:-1]
+        cols = min(shutil.get_terminal_size((80, 20)).columns, 100) - 8
+        head = self.paint(num.rjust(2), TRACTS[(int(num) - 1) % 5], bold=True) if num else "  "
+        lines = ["", "  " + head + "  " + self.paint(title[:1].upper() + title[1:], bold=True)]
+        if more:
+            lines += ["      " + s for s in textwrap.wrap(more[:1].upper() + more[1:], max(cols, 30))]
+        if note:
+            lines.append("      " + self.paint(note, dim=True))
+        return "\n".join(lines) + "\n    " + self.paint("\u203a", TRACTS[2], bold=True) + " "
+
+    def say(self, text, rgb=None):
+        """A short answer to what was typed (try again, can't save there ...)."""
+        return "      " + self.paint(text.strip(), rgb or BAD)
+
+    # ---- one log line, as the window shows it ----
+    def line(self, hms, msg):
+        t = self.stamp(hms)
+        m = re.match(r"^STEP (\d) of 4 - (\w+): (.*)$", msg)
+        if m:
+            return self.step(int(m.group(1)), m.group(3))
+        m = re.match(r"^MAP \[[^\]]*\]\s+(\d+)%\s+(page \d+ of \d+) found so far · (\d+) files found · (.*)$", msg)
+        if m:
+            pct, where, files, url = m.groups()
+            path = urlparse(url).path or "/"
+            nf = int(files)
+            return [f"{t}  {self.paint(pct.rjust(3) + '%', dim=True)}  {where}"
+                    f"{self.paint(' · ', dim=True)}{nf:,} file{'s' if nf != 1 else ''} so far  "
+                    f"{self.paint(path, dim=True)}"]
+        m = re.match(r"^  page done \[[^\]]*\]\s+\d+% · (.*)$", msg)
+        if m:
+            return [f"{t}        {self.paint(chr(0x25cf), GOOD)} {self.paint(m.group(1), dim=True)}"]
+        m = re.match(r"^DOWNLOAD \[[^\]]*\]\s+(\d+)%\s+(\d+)/(\d+) (saved|taken from|could not save)(.*)$", msg)
+        if m:
+            pct, i, n, verb, rest = m.groups()
+            col = {"saved": GOOD, "taken from": TRACTS[2], "could not save": BAD}[verb]
+            return [f"{t}  {self.paint(pct.rjust(3) + '%', dim=True)}  {i.rjust(len(n))} of {n}  "
+                    f"{self.paint(verb, col)}{rest}"]
+        if msg.startswith("COMPLETENESS: COMPLETE"):
+            return [f"{t}  {self.paint(chr(0x25cf), GOOD)} " + self.paint("Complete", GOOD, bold=True)
+                    + self.paint(" — nothing missing.", dim=True)]
+        if msg.startswith("COMPLETENESS:"):
+            return [f"{t}  {self.paint(chr(0x25cf), WAIT)} " + self.paint("Not complete yet", WAIT, bold=True)
+                    + self.paint(" — " + msg.split(" - ", 1)[-1], dim=True)]
+        if (msg.startswith(("DOWNLOAD LIMIT:", "Stopped.")) or "still to get. Waiting" in msg
+                or "wait for your next download allowance" in msg):
+            return [f"{t}  {self.paint(chr(0x25cf), WAIT)} {self.paint(msg, WAIT)}"]
+        if msg.startswith(("Something went wrong", "It stopped and couldn't", "STOPPED")):
+            return [f"{t}  {self.paint(chr(0x25cf), BAD)} {self.paint(msg, BAD, bold=True)}"]
+        if msg.startswith("  ") or msg.startswith("("):
+            return [f"{t}  {self.paint(msg, dim=True)}"]
+        return [f"{t}  {msg}"]
+
+
+LOOK = Look()
+
+
+# --------------------------------------------------------------------------- #
+# The report pages: CHECKLIST.html, LIST summary.html, TO DO BY HAND.html
+# --------------------------------------------------------------------------- #
+# One look for all three: the computer's own font, light or dark like the computer,
+# round status marks instead of emoji, and the five wordmark colours for progress.
+
+REPORT_CSS = """
+:root{color-scheme:light dark;--bg:#f5f5f7;--card:#fff;--text:#1d1d1f;--soft:#6e6e73;--line:#e2e2e7;
+--track:#e8e8ed;--link:#4f42e0;--ok:#16a37a;--bad:#e2334f;--now:#2e9bff;--hover:rgba(0,0,0,.04);
+--t1:#ff3b5c;--t2:#f048d2;--t3:#7466ff;--t4:#2e9bff;--t5:#29e0a4}
+@media (prefers-color-scheme:dark){:root{--bg:#000;--card:#1c1c1e;--text:#f5f5f7;--soft:#98989d;--line:#2e2e31;
+--track:#2c2c2e;--link:#a49dff;--ok:#29e0a4;--bad:#ff4d6a;--hover:rgba(255,255,255,.06)}}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.47 -apple-system,BlinkMacSystemFont,
+"SF Pro Text","Segoe UI Variable Text","Segoe UI",system-ui,Roboto,"Helvetica Neue",Arial,sans-serif;
+-webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums}
+main{max-width:1000px;margin:0 auto;padding:56px 28px 96px}
+h1{font:700 40px/1.08 -apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI Variable Display","Segoe UI",
+system-ui,sans-serif;letter-spacing:-.025em;margin:0;overflow-wrap:anywhere}
+h2{font-size:21px;font-weight:650;letter-spacing:-.015em;margin:44px 0 12px}
+.sub{color:var(--soft);margin:10px 0 0}
+a{color:var(--link);text-decoration:none}
+a:hover{text-decoration:underline}
+.top{display:flex;align-items:flex-end;justify-content:space-between;gap:16px 24px;flex-wrap:wrap;margin:0 0 28px}
+.live{font:inherit;font-size:13px;color:var(--soft);background:var(--card);border:0;border-radius:999px;
+padding:7px 15px 7px 12px;box-shadow:0 0 0 1px var(--line);cursor:pointer;display:inline-flex;align-items:center;gap:9px}
+.live i{width:8px;height:8px;border-radius:50%;background:var(--ok);animation:pulse 2s ease-in-out infinite}
+.live.off i{background:var(--soft);animation:none}
+@keyframes pulse{50%{opacity:.3}}
+.steps{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 16px;padding:0;list-style:none}
+.steps li{display:inline-flex;align-items:center;gap:9px;padding:7px 15px 7px 12px;border-radius:999px;
+background:var(--card);color:var(--soft);font-size:14px;box-shadow:0 0 0 1px var(--line)}
+.steps li i{width:8px;height:8px;border-radius:50%;opacity:.3}
+.steps .now{color:var(--text);font-weight:600}
+.steps .now i,.steps .done i{opacity:1}
+.group{background:var(--card);border-radius:16px;box-shadow:0 0 0 1px var(--line);margin:0 0 22px;overflow:hidden}
+.row{display:grid;grid-template-columns:minmax(150px,1.1fr) 2fr minmax(160px,auto);gap:18px;align-items:center;
+padding:13px 20px}
+.row+.row{border-top:1px solid var(--line)}
+.row.big{padding:18px 20px}
+.row.big .l{font-weight:600}
+.row.part .l{padding-left:14px;color:var(--soft)}
+.row .v{text-align:right;color:var(--soft);white-space:nowrap}
+.row .v b{color:var(--text);font-weight:600;margin-right:6px}
+.meter{display:block;height:6px;border-radius:999px;background:var(--track);overflow:hidden}
+.row.big .meter{height:8px}
+.meter i{display:block;height:100%;border-radius:inherit;min-width:0}
+.key{display:flex;flex-wrap:wrap;gap:6px 18px;color:var(--soft);font-size:13px;margin:26px 0 12px}
+.key span{display:inline-flex;align-items:center;gap:7px}
+.m{display:inline-block;flex:none;width:16px;height:16px;border-radius:50%;position:relative;vertical-align:-3px}
+.m.ok{background:var(--ok)}
+.m.ok::after{content:"";position:absolute;left:5.6px;top:3.1px;width:3.4px;height:7.4px;border:solid #fff;
+border-width:0 1.8px 1.8px 0;transform:rotate(45deg)}
+.m.wait,.m.na{box-shadow:inset 0 0 0 1.5px var(--soft);opacity:.6}
+.m.skip{background:var(--soft)}
+.m.skip::after,.m.na::after{content:"";position:absolute;left:4.5px;right:4.5px;top:7.2px;height:1.6px;
+border-radius:1px;background:#fff}
+.m.na::after{background:var(--soft)}
+.m.bad{background:var(--bad)}
+.m.bad::before,.m.bad::after{content:"";position:absolute;left:7.2px;top:4.2px;width:1.6px;height:7.6px;
+border-radius:1px;background:#fff;transform:rotate(45deg)}
+.m.bad::after{transform:rotate(-45deg)}
+.m.now{box-shadow:inset 0 0 0 1.5px var(--track)}
+.m.now::after{content:"";position:absolute;inset:0;border-radius:50%;border:2px solid transparent;
+border-top-color:var(--now);border-right-color:var(--now);animation:spin .9s linear infinite}
+.m.dir{border-radius:4px;width:16px;height:13px;vertical-align:-2px;box-shadow:inset 0 0 0 1.5px var(--soft);opacity:.6}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.m.now::after,.live i{animation:none}}
+.tree{padding:10px 8px}
+.tree summary,.tree .leaf{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;padding:7px 12px;
+border-radius:10px;list-style:none}
+.tree summary{cursor:pointer}
+.tree summary::-webkit-details-marker{display:none}
+.tree summary::before{content:"";width:6px;height:6px;border:solid var(--soft);border-width:0 1.6px 1.6px 0;
+transform:rotate(-45deg);margin:0 3px 0 1px;transition:transform .15s}
+.tree details[open]>summary::before{transform:rotate(45deg)}
+.tree .leaf{padding-left:30px;border-radius:0}
+.tree summary:hover{background:var(--hover)}
+.tree details details,.tree details>.leaf,.tree details>ul{margin-left:18px;border-left:1px solid var(--line)}
+.tree b{font-weight:600}
+.t{color:var(--soft)}
+.c{margin-left:auto;color:var(--soft);font-size:13px;white-space:nowrap}
+.o{font-size:13px;padding:2px 10px;border-radius:999px;background:rgba(116,102,255,.12)}
+.o:hover{text-decoration:none;background:rgba(116,102,255,.2)}
+.tree ul{list-style:none;margin:2px 0 8px;padding:0 0 0 26px}
+.tree li{display:flex;align-items:center;flex-wrap:wrap;gap:4px 9px;padding:4px 0}
+.k{font-size:11.5px;color:var(--soft);padding:1px 8px;border-radius:999px;box-shadow:inset 0 0 0 1px var(--line)}
+.note{font-size:13px;color:var(--soft)}
+.foot{color:var(--soft);font-size:13px;margin-top:26px}
+.tbl{width:100%;border-collapse:collapse}
+.tbl th{font-size:12px;font-weight:600;color:var(--soft);text-align:left;padding:13px 20px 9px;
+border-bottom:1px solid var(--line)}
+.tbl td{padding:11px 20px;border-bottom:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}
+.tbl tr:last-child td{border-bottom:0}
+.tbl .n{text-align:right;white-space:nowrap}
+.tbl .sub td:first-child{padding-left:38px;color:var(--soft)}
+.tbl .total td{font-weight:600}
+.empty{color:var(--soft)}
+.todo{list-style:none;padding:0}
+.todo li{display:grid;grid-template-columns:22px 1fr;gap:14px;padding:16px 20px;align-items:start}
+.todo li+li{border-top:1px solid var(--line)}
+.todo input{width:18px;height:18px;margin:2px 0 0;accent-color:var(--ok);cursor:pointer}
+.todo li.done .what{opacity:.45}
+.todo .what p{margin:3px 0 0}
+.todo .link{font-size:13px;overflow-wrap:anywhere}
+@media (max-width:640px){main{padding:34px 16px 64px}h1{font-size:32px}
+.row{grid-template-columns:1fr auto;gap:8px 12px}.row .meter{grid-column:1/-1;grid-row:2}.c{margin-left:0}}
+"""
+
+# CHECKLIST.html keeps your place: open sections and where you scrolled survive the refresh
+# every 10 seconds, and the Live button pauses the refresh while you read.
+CHECKLIST_JS = """(function () {
+  var K = 'cerebro-checklist:' + location.pathname, live = document.body.hasAttribute('data-live');
+  var btn = document.getElementById('live');
+  function load() { try { return JSON.parse(sessionStorage.getItem(K) || '{}'); } catch (e) { return {}; } }
+  function save(extra) {
+    try {
+      var s = load(), open = {};
+      document.querySelectorAll('details[data-k]').forEach(function (d) { open[d.getAttribute('data-k')] = d.open ? 1 : 0; });
+      s.open = open; s.y = window.scrollY;
+      for (var k in extra || {}) s[k] = extra[k];
+      sessionStorage.setItem(K, JSON.stringify(s));
+    } catch (e) {}
+  }
+  var s = load();
+  if (s.open) document.querySelectorAll('details[data-k]').forEach(function (d) {
+    var k = d.getAttribute('data-k'); if (k in s.open) d.open = !!s.open[k]; });
+  if (s.y) window.scrollTo(0, s.y);
+  window.addEventListener('pagehide', function () { save(); });
+  if (!live || !btn) return;
+  var paused = !!s.paused;
+  function show() {
+    btn.hidden = false; btn.className = 'live' + (paused ? ' off' : '');
+    btn.lastChild.textContent = paused ? 'Paused \\u2013 click to update' : 'Live \\u2013 updates every 10 s';
+  }
+  show();
+  btn.onclick = function () { paused = !paused; save({paused: paused}); show(); if (!paused) location.reload(); };
+  setInterval(function () { if (!paused) { save(); location.reload(); } }, 10000);
+})();"""
+
+# TO DO BY HAND.html remembers the boxes you ticked.
+TODO_JS = """(function () {
+  var K = 'cerebro-todo:' + location.pathname, done = {};
+  try { done = JSON.parse(localStorage.getItem(K) || '{}'); } catch (e) {}
+  document.querySelectorAll('.todo input[data-k]').forEach(function (box) {
+    var k = box.getAttribute('data-k'), li = box.closest('li');
+    box.checked = !!done[k]; li.classList.toggle('done', box.checked);
+    box.onchange = function () {
+      done[k] = box.checked ? 1 : 0; li.classList.toggle('done', box.checked);
+      try { localStorage.setItem(K, JSON.stringify(done)); } catch (e) {}
+    };
+  });
+})();"""
+
+
+# Traffic that never carries a page's content: video and audio that keep streaming, live
+# connections, beacons, and analytics, advertising and chat services. Waiting for a page to
+# finish loading doesn't wait for these, or a looping video would hold every page up 15 s.
+BACKGROUND_TYPES = {"media", "websocket", "eventsource", "ping", "manifest"}
+BACKGROUND_HOSTS = re.compile(
+    r"(^|\.)(google-analytics\.com|analytics\.google\.com|googletagmanager\.com|doubleclick\.net|"
+    r"googlesyndication\.com|googleadservices\.com|connect\.facebook\.net|hotjar\.(com|io)|clarity\.ms|"
+    r"segment\.(io|com)|mixpanel\.com|amplitude\.com|heapanalytics\.com|fullstory\.com|nr-data\.net|"
+    r"sentry\.io|browser-intake-datadoghq\.(com|eu)|intercom\.io|intercomcdn\.com|driftt?\.com|"
+    r"zdassets\.com|hs-analytics\.net|hs-banner\.com|hsadspixel\.net|bat\.bing\.com|ads-twitter\.com|"
+    r"ads\.linkedin\.com|snap\.licdn\.com|ct\.pinterest\.com|quantserve\.com|scorecardresearch\.com|"
+    r"crazyegg\.com|mouseflow\.com|smartlook\.(com|cloud)|lr-ingest\.(io|com)|pendo\.io|"
+    r"cookielaw\.org|onetrust\.com|plausible\.io|stats\.wp\.com|pixel\.wp\.com)$", re.I)
+
+
+def background_request(r):
+    """True for a request that never carries the site's content (see above)."""
+    try:
+        if r.resource_type in BACKGROUND_TYPES:
+            return True
+        u = urlparse(r.url)
+        return (os.path.splitext(u.path.lower())[1] in SEGMENT_EXT
+                or bool(BACKGROUND_HOSTS.search(u.hostname or "")))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+# --------------------------------------------------------------------------- #
 # Small helpers
 # --------------------------------------------------------------------------- #
 
@@ -260,13 +656,24 @@ def set_log_file(path):
         LOG_FILE = None
 
 
-def log(msg):
+def log(msg, screen=True):
+    """A message in the window (above the progress line) and in log.txt. With screen=False
+    it goes only into log.txt, because the window shows the same thing as a card."""
+    STOP.check()
     STATUS.clear()
-    line = f"{time.strftime('%H:%M:%S')} {msg}"
-    try:
-        print(line, flush=True)
-    except UnicodeEncodeError:
-        print(line.encode("ascii", "replace").decode(), flush=True)
+    hms = time.strftime("%H:%M:%S")
+    line = f"{hms} {msg}"
+    shown = [line]
+    if LOOK.on:
+        try:
+            shown = LOOK.line(hms, msg)
+        except Exception:  # noqa: BLE001
+            shown = [line]
+    for text in shown if screen else []:
+        try:
+            print(text, flush=True)
+        except UnicodeEncodeError:
+            print(text.encode("ascii", "replace").decode(), flush=True)
     if STATUS.tty and STATUS.text:
         sys.stdout.write(STATUS.text)
         sys.stdout.flush()
@@ -522,6 +929,17 @@ def how_long(seconds):
     return f"{h} h {m} min" if h else f"{max(m, 1)} min"
 
 
+def time_left(seconds):
+    """about 4 min left"""
+    return "less than a minute left" if seconds < 60 else f"about {how_long(seconds + 30)} left"
+
+
+def took_so_far(start):
+    """12 min so far"""
+    s = time.monotonic() - (start or time.monotonic())
+    return f"{int(s)} s so far" if s < 60 else f"{how_long(s)} so far"
+
+
 class BrowserGone(Exception):
     """The browser window closed or crashed: start it again and carry on from there."""
 
@@ -603,7 +1021,7 @@ class Status:
 
     def clear(self):
         if self.tty and self.text:
-            sys.stdout.write("\r" + " " * len(self.text) + "\r")
+            sys.stdout.write("\r\x1b[2K" if LOOK.on else "\r" + " " * len(self.text) + "\r")
             sys.stdout.flush()
 
     def show(self, text):
@@ -611,7 +1029,7 @@ class Status:
             return
         self.clear()
         width = max(shutil.get_terminal_size((120, 20)).columns - 1, 40)
-        self.text = text[:width]
+        self.text = LOOK.fit(text, width) if LOOK.on else text[:width]
         try:
             sys.stdout.write(self.text)
         except UnicodeEncodeError:
@@ -628,6 +1046,48 @@ class Status:
 
 
 STATUS = Status()
+
+
+def _browser_busy():
+    """True while the browser connection is waiting for an answer (its own event loop runs)."""
+    try:
+        import greenlet
+        return greenlet.getcurrent().parent is not None
+    except Exception:  # noqa: BLE001
+        return False
+
+
+class Stopper:
+    """Ctrl+C. If the browser is busy at that moment, stopping waits for its answer (a second
+    or two) - stopping in the middle of it broke the connection, and the program then hung
+    instead of saving. Then it stops as always: saves everything, writes the reports, closes."""
+
+    def __init__(self):
+        self.pending, self.asked_at = False, 0.0
+
+    def install(self):
+        try:
+            signal.signal(signal.SIGINT, self.handler)
+        except (ValueError, OSError, AttributeError):
+            pass
+
+    def handler(self, signum, frame):
+        if not _browser_busy() or (self.pending and time.monotonic() - self.asked_at > 20):
+            self.pending = False
+            raise KeyboardInterrupt
+        if not self.pending:
+            self.pending, self.asked_at = True, time.monotonic()
+            STATUS.show(f"  {LOOK.paint(chr(0x25cf), WAIT)} Stopping - saving everything and writing the "
+                        "reports first" if LOOK.on else "STOPPING - saving everything and writing the reports first...")
+
+    def check(self):
+        """Stop here if Ctrl+C was pressed while the browser was busy."""
+        if self.pending and not _browser_busy():
+            self.pending = False
+            raise KeyboardInterrupt
+
+
+STOP = Stopper()
 
 
 class Grabber:
@@ -650,6 +1110,7 @@ class Grabber:
         self.state_file = self.state_dir / "progress.json"
         self.session_file = self.state_dir / "login_session.json"
         self.ffmpeg = shutil.which("ffmpeg")
+        self.started = time.monotonic()
         self.http = requests.Session()
         self.user_agent = "Mozilla/5.0"
         self.max_path = args.max_path or (245 if os.name == "nt" else 1000)
@@ -857,6 +1318,14 @@ class Grabber:
             "allowance": {"period": self.period, "used": self.dl_used},
         }), "utf-8")
         tmp.replace(self.state_file)
+        self._saved_at, self._saved_used = time.monotonic(), self.dl_used
+
+    def save_state_soon(self):
+        """While mapping: save at most every 10 seconds, but at once after anything that used
+        the download allowance. Stopping (Ctrl+C) or an error always saves everything."""
+        if (self.dl_used != getattr(self, "_saved_used", None)
+                or time.monotonic() - getattr(self, "_saved_at", 0) >= 10):
+            self.save_state()
 
     # ---------- scope ----------
     def in_scope(self, url):
@@ -978,8 +1447,10 @@ class Grabber:
         page.goto(target, wait_until="domcontentloaded", timeout=90000)
         self.settle(page)
         if self.a.auto_login:
-            user = os.environ.get("SITE_USER") or CREDS.get("user") or input("Username / email: ").strip()
-            pw = os.environ.get("SITE_PASS") or CREDS.get("pw") or getpass.getpass("Password (hidden): ")
+            user = (os.environ.get("SITE_USER") or CREDS.get("user")
+                    or input(LOOK.ask("Username or email") if LOOK.on else "Username / email: ").strip())
+            pw = (os.environ.get("SITE_PASS") or CREDS.get("pw")
+                  or getpass.getpass("      Password (hidden): " if LOOK.on else "Password (hidden): "))
             CREDS.update(user=user, pw=pw)          # memory only, for signing in again by itself
             try:
                 self.fill_login(page, user, pw)
@@ -999,11 +1470,20 @@ class Grabber:
                     return
         if again and getattr(self, "hidden_by_choice", False):
             raise SignInAgain("the site needs you to sign in again")
-        print("\n" + "=" * 70)
-        print("Check the browser window. If you're not fully logged in yet")
-        print("(2-step code, captcha, 'choose account', ...), finish it there.")
-        input("When you can see the logged-in site, press Enter here to start... ")
-        print("=" * 70 + "\n")
+        STATUS.done()
+        if LOOK.on:
+            print("\n  " + LOOK.paint(chr(0x25cf), TRACTS[3]) + " " + LOOK.paint("Sign in", bold=True))
+            print("      Check the browser window. If you're not fully logged in yet (2-step code,")
+            print("      captcha, 'choose account', ...), finish it there.")
+            input("    " + LOOK.paint("\u203a", TRACTS[2], bold=True)
+                  + " When you can see the logged-in site, press Enter here to start ")
+            print()
+        else:
+            print("\n" + "=" * 70)
+            print("Check the browser window. If you're not fully logged in yet")
+            print("(2-step code, captcha, 'choose account', ...), finish it there.")
+            input("When you can see the logged-in site, press Enter here to start... ")
+            print("=" * 70 + "\n")
         page.context.storage_state(path=str(self.session_file))
 
     def fill_login(self, page, user, pw):
@@ -1039,10 +1519,55 @@ class Grabber:
 
     # ---------- getting everything onto the page ----------
     def settle(self, page):
+        """Wait until the page has finished loading: nothing still on its way for half a second.
+        Video and audio that keep streaming, live connections, beacons and analytics are not
+        counted (they never carry the site's content), so a page with a looping video or a
+        chat widget is done in a second or two instead of 15. It never waits longer than
+        waiting for the whole network to go quiet would."""
+        end = time.monotonic() + 15
+        while True:
+            left = end - time.monotonic()
+            if left <= 0:
+                return
+            try:
+                page.wait_for_load_state("networkidle", timeout=max(1, min(250, int(left * 1000))))
+                return                                        # the whole network is quiet
+            except PWTimeout:
+                pass
+            except Exception:  # noqa: BLE001
+                return
+            if self.net_quiet(page):
+                return                                        # only background traffic is left
+            STOP.check()
+
+    @staticmethod
+    def watch_net(page):
+        """Keep count of the page's requests still on their way, leaving out background traffic."""
+        busy, mark = {}, [time.monotonic()]
+        page._sg_net = (busy, mark)
+
+        def start(r):
+            if not background_request(r):
+                busy[id(r)] = r
+                mark[0] = time.monotonic()
+
+        def end(r):
+            if busy.pop(id(r), None) is not None:
+                mark[0] = time.monotonic()
+        page.on("request", start)
+        page.on("requestfinished", end)
+        page.on("requestfailed", end)
+
+    @staticmethod
+    def net_quiet(page, quiet_for=0.5):
+        """Nothing but background traffic for half a second, and the page itself has loaded."""
+        w = getattr(page, "_sg_net", None)
+        if not w or w[0] or time.monotonic() - w[1][0] < quiet_for:
+            return False
         try:
-            page.wait_for_load_state("networkidle", timeout=15000)
+            return page.evaluate("document.readyState") == "complete"
         except Exception:  # noqa: BLE001
-            pass
+            return False
 
     def scroll_everything(self, page):
         """Scroll to the bottom (and inner scroll areas) so lazy content loads."""
@@ -3759,7 +4284,8 @@ class Grabber:
         (self.out / "OPEN WEBSITE OFFLINE.html").write_text(
             '<!DOCTYPE html><meta charset="utf-8"><title>Offline copy</title>'
             f'<meta http-equiv="refresh" content="0; url={target}">'
-            f'<p style="font-family:sans-serif">Opening the offline copy... '
+            f'<p style="font:15px -apple-system,BlinkMacSystemFont,\'Segoe UI\',system-ui,sans-serif;'
+            f'margin:40vh 0 0;text-align:center;color:#6e6e73">Opening the offline copy&hellip; '
             f'<a href="{target}">click here if it does not open</a>.</p>', "utf-8")
         (self.out / "Open website offline (Windows).bat").write_text(
             '@echo off\r\ncd /d "%~dp0"\r\n'
@@ -3835,27 +4361,35 @@ class Grabber:
 
     def page_progress(self, pct, what=""):
         """One line in the window that keeps updating: all pages, and the page it is on."""
+        STOP.check()
         done = len(self.pages) - (1 if self.pages and self.pages[-1]["url"] == getattr(self, "current_page", None) else 0)
         known = max(done + len(self.queue) + 1, 1)
+        if LOOK.on:
+            STATUS.show(f"  {LOOK.bar(done, known, 24, STEP_COLOUR['MAP'])}  {done} of {known} pages"
+                        f"{LOOK.paint('   this page ', dim=True)}{LOOK.bar(pct, 100, 8, STEP_COLOUR['MAP'])} "
+                        f"{LOOK.paint(what, dim=True)}{LOOK.paint('   ' + took_so_far(self.started), dim=True)}")
+            return
         STATUS.show(f"ALL PAGES {progress_bar(done, known, 16)} {done}/{known}  |  THIS PAGE "
                     f"{progress_bar(pct, 100, 16)} {what}")
 
     def write_checklist(self, final=False):
         """CHECKLIST.html: the whole site as a tree - the main site, its sections, every page
         and every file - each with a box that ticks itself when it is done."""
-        now = time.time()
-        if not final and now - getattr(self, "_checklist_at", 0) < 5:
+        if not final and time.monotonic() < getattr(self, "_checklist_next", 0):
             return
-        self._checklist_at = now
+        took = time.monotonic()
         try:
             tmp = self.out / "CHECKLIST.tmp"
             tmp.write_text(self.checklist_html(final), "utf-8")
             tmp.replace(self.out / "CHECKLIST.html")
         except Exception as e:  # noqa: BLE001
             log(f"(couldn't update CHECKLIST.html: {e})")
+        took = time.monotonic() - took
+        self._checklist_next = time.monotonic() + max(5.0, 20 * took)
 
-    FILE_ICON = {"saved": "&#9989;", "listed": "&#11036;", "failed": "&#10060;", "protected": "&#10060;",
-                 "skipped": "&#9197;&#65039;", "not-a-file": "&#10134;"}
+    FILE_ICON = {"saved": '<i class="m ok"></i>', "listed": '<i class="m wait"></i>',
+                 "failed": '<i class="m bad"></i>', "protected": '<i class="m bad"></i>',
+                 "skipped": '<i class="m skip"></i>', "not-a-file": '<i class="m na"></i>'}
 
     def checklist_html(self, final):
         esc = htmllib.escape
@@ -3889,10 +4423,11 @@ class Grabber:
                     "skipped": "left out by you", "not-a-file": "was a page, not a file"}.get(st, "")
             if st == "saved" and it.get("from_pack"):
                 note = "taken from the 'all resources' pack"
-            return (f'<li{why}>{self.FILE_ICON.get(st, "&#11036;")} {name} <span class=k>{esc(category(it))}</span>'
-                    + (f' <span class=n>{note}</span>' if note else "") + "</li>")
+            return (f'<li{why}>{self.FILE_ICON.get(st, self.FILE_ICON["listed"])} {name} '
+                    f'<span class=k>{esc(category(it))}</span>'
+                    + (f' <span class=note>{note}</span>' if note else "") + "</li>")
 
-        def render(node, depth):
+        def render(node, depth, key=""):
             pd = pt = fs = ft = 0
             parts = []
             u = node["url"]
@@ -3908,77 +4443,87 @@ class Grabber:
                 if files:
                     parts.append("<ul>" + "".join(file_line(it) for it in files) + "</ul>")
             for k in sorted(node["kids"]):
-                h, s = render(node["kids"][k], depth + 1)
+                h, s = render(node["kids"][k], depth + 1, key + "/" + k)
                 parts.append(h)
                 pd, pt, fs, ft = pd + s[0], pt + s[1], fs + s[2], ft + s[3]
             if u in done_pages:
-                icon = "&#9989;"
+                icon = '<i class="m ok"></i>'
             elif u and u == current:
-                icon = "&#9203;"
+                icon = '<i class="m now"></i>'
             elif u in bad_pages:
-                icon = "&#10060;"
+                icon = '<i class="m bad"></i>'
             elif u:
-                icon = "&#11036;"
+                icon = '<i class="m wait"></i>'
             else:
-                icon = "&#9989;" if pt and pd == pt else "&#128193;"
+                icon = '<i class="m ok"></i>' if pt and pd == pt else '<i class="m dir"></i>'
             title = esc((done_pages.get(u) or {}).get("title", "")) if u else ""
+            title = f"<span class=t>{title}</span>" if title else ""
             links = ""
             if u:
-                links += f' <a class=o href="{esc(u)}" target="_blank">open on the site</a>'
+                links += f' <a class=o href="{esc(u)}" target="_blank">Open on the site</a>'
                 if u in done_pages and not self.a.no_offline:
                     off = self.offline_page_path(u)
                     if off.exists():
-                        links += f' <a class=o href="{quote(str(off.relative_to(self.out)).replace(os.sep, "/"))}">offline copy</a>'
+                        links += f' <a class=o href="{quote(str(off.relative_to(self.out)).replace(os.sep, "/"))}">Offline copy</a>'
                 if u in bad_pages:
-                    links += f' <span class=n>didn\'t open: {esc(bad_pages[u][:120])}</span>'
-            counts = f'<span class=c>{pd}/{pt} pages &#10003; &middot; {fs}/{ft} files &#10003;</span>'
+                    links += f' <span class=note>didn\'t open: {esc(bad_pages[u][:120])}</span>'
+            counts = f'<span class=c>{pd:,}/{pt:,} pages &middot; {fs:,}/{ft:,} files</span>'
             head = f'{icon} <b>{esc(node["seg"] or "")}</b> {title} {counts}{links}'
             if not node["kids"] and not parts:
                 return f"<div class=leaf>{head}</div>", (pd, pt, fs, ft)
             opened = " open" if depth < 3 else ""
-            return f"<details{opened}><summary>{head}</summary>{''.join(parts)}</details>", (pd, pt, fs, ft)
+            return (f'<details{opened} data-k="{esc(key)}"><summary>{head}</summary>{"".join(parts)}</details>',
+                    (pd, pt, fs, ft))
 
         body, tot = [], [0, 0, 0, 0]
         for k in sorted(root["kids"]):
-            h, s = render(root["kids"][k], 0)
+            h, s = render(root["kids"][k], 0, k)
             body.append(h)
             tot = [a + b for a, b in zip(tot, s)]
         if files_by_page.get(""):
-            body.append("<details><summary>Files not tied to one page</summary><ul>"
+            body.append('<details data-k="(no page)"><summary><i class="m dir"></i> <b>Files not tied to one page</b>'
+                        '</summary><ul>'
                         + "".join(file_line(it) for it in files_by_page[""]) + "</ul></details>")
         wanted = [it for it in self.items.values() if it["status"] not in ("skipped", "not-a-file")]
 
-        def bar(label, done, total, note=""):
+        def bar(label, done, total, colour="var(--t4)", kind="part"):
             pct = int(100 * done / total) if total else 100
-            return (f'<tr><td>{label}</td><td><progress value="{done}" max="{max(total, 1)}"></progress></td>'
-                    f'<td><b>{pct}%</b> &nbsp;{done} of {total}{note}</td></tr>')
+            return (f'<div class="row {kind}"><span class=l>{label}</span><span class=meter><i style="width:{pct}%;'
+                    f'background:{colour}"></i></span><span class=v><b>{pct}%</b>{done:,} of {total:,}</span></div>')
         cats = {}
         for it in wanted:
             c = cats.setdefault(category(it), [0, 0])
             c[1] += 1
             c[0] += it["status"] == "saved"
-        rows = [bar("Pages mapped", len(self.pages), len(self.pages) + len(self.queue) + len(bad_pages)),
-                bar("All files saved", sum(c[0] for c in cats.values()), len(wanted))]
-        rows += [bar("&nbsp;&nbsp;" + esc(k), v[0], v[1]) for k, v in sorted(cats.items())]
+        rows = [bar("Pages mapped", len(self.pages), len(self.pages) + len(self.queue) + len(bad_pages),
+                    "var(--t1)", "big"),
+                bar("All files saved", sum(c[0] for c in cats.values()), len(wanted), "var(--t3)", "big")]
+        rows += [bar(esc(k), v[0], v[1]) for k, v in sorted(cats.items())]
         step = {"map": "1 of 4 - mapping the site", "list": "2 of 4 - making the list",
                 "download": "3 of 4 - downloading", "done": "finished"}.get(self.phase, self.phase)
-        refresh = "" if final else '<meta http-equiv="refresh" content="10">'
-        return f"""<!DOCTYPE html><html><head><meta charset="utf-8">{refresh}<title>Checklist</title>
-<style>body{{font:15px system-ui,sans-serif;margin:24px;color:#222}} h1{{font-size:22px}}
-table{{border-collapse:collapse;margin:8px 0 18px}} td{{padding:3px 10px}} progress{{width:260px;height:16px}}
-details{{margin:2px 0 2px 22px}} summary{{cursor:pointer;padding:2px 0}} .leaf{{margin:2px 0 2px 38px}}
-ul{{margin:2px 0 6px 18px;padding-left:18px;list-style:none}} li{{padding:1px 0}}
-.c{{color:#555;font-size:13px;margin-left:8px}} .k{{color:#777;font-size:12px}} .n{{color:#a15c00;font-size:12px}}
-a.o{{font-size:12px;margin-left:8px}} .key span{{margin-right:14px}}</style></head><body>
-<h1>Checklist: {esc(self.host)}</h1>
-<p>Step {step} &middot; updated {time.strftime("%d %b %Y %H:%M:%S")}
-{" &middot; this page refreshes itself every 10 seconds while the agent runs" if not final else ""}</p>
-<table>{"".join(rows)}</table>
-<p class=key><span>&#9989; done</span><span>&#11036; waiting</span><span>&#9203; working on it now</span>
-<span>&#10060; couldn't (see TO DO BY HAND.html)</span><span>&#9197;&#65039; left out by you</span></p>
-{"".join(body)}
-<p class=c>Vimeo/YouTube videos are listed in streamed_videos.csv (they play online). Other websites: outside_websites.csv.</p>
-</body></html>"""
+        now = {"map": 1, "list": 2, "download": 3}.get(self.phase, 5)
+        steps = "".join(f'<li class="{"done" if i < now else "now" if i == now else ""}">'
+                        f'<i style="background:var(--t{i})"></i>{name}</li>'
+                        for i, name in enumerate(STEP_NAMES, 1))
+        refresh = "" if final else '<noscript><meta http-equiv="refresh" content="10"></noscript>'
+        live_attr = "" if final else " data-live"
+        live_btn = "" if final else ('<button class=live id=live type=button hidden title="This page refreshes '
+                                     'itself every 10 seconds while the agent runs. Click to pause.">'
+                                     '<i></i><span></span></button>')
+        return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">{refresh}
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Checklist - {esc(self.host)}</title>
+<style>{REPORT_CSS}</style></head><body{live_attr}><main>
+<header class=top><div><h1>Checklist</h1>
+<p class=sub>{esc(self.host)} &middot; {"finished" if self.phase == "done" else "step " + step} &middot; updated {time.strftime("%d %b %Y %H:%M:%S")}</p></div>
+{live_btn}</header>
+<ul class=steps>{steps}</ul>
+<section class=group>{"".join(rows)}</section>
+<p class=key><span><i class="m ok"></i>done</span><span><i class="m wait"></i>waiting</span>
+<span><i class="m now"></i>working on it now</span><span><i class="m bad"></i>couldn't (see TO DO BY HAND.html)</span>
+<span><i class="m skip"></i>left out by you</span></p>
+<section class="group tree">{"".join(body)}</section>
+<p class=foot>Vimeo/YouTube videos are listed in streamed_videos.csv (they play online). Other websites: outside_websites.csv.</p>
+</main><script>{CHECKLIST_JS}</script></body></html>"""
 
     def todo_items(self):
         """Only what really needs a person: things the agent tried and could not do."""
@@ -4016,17 +4561,20 @@ a.o{{font-size:12px;margin-left:8px}} .key span{{margin-right:14px}}</style></he
             return rows
         esc = htmllib.escape
         items = "".join(
-            f'<li><input type=checkbox> <b>{esc(kind)}:</b> {esc(name[:150])}<br>'
-            f'<a href="{esc(link or "")}" target="_blank">{esc(link or "")}</a><br>{esc(what)}'
-            + (f'<br><span class=n>Reason: {esc(why[:200])}</span>' if why else "") + "</li>"
+            f'<li><input type=checkbox data-k="{esc(kind + "|" + (link or "") + "|" + name[:150])}" '
+            f'aria-label="Done: {esc(name[:150])}"><div class=what><b>{esc(kind)}:</b> {esc(name[:150])}'
+            f'<p class=link><a href="{esc(link or "")}" target="_blank">{esc(link or "")}</a></p><p>{esc(what)}</p>'
+            + (f'<p class=note>Reason: {esc(why[:200])}</p>' if why else "") + "</div></li>"
             for kind, link, name, what, why in rows)
-        f.write_text(f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>To do by hand</title>
-<style>body{{font:15px system-ui,sans-serif;margin:24px}} li{{margin:0 0 14px}} .n{{color:#a15c00;font-size:13px}}</style>
-</head><body><h1>To do by hand ({len(rows)})</h1>
-<p>The agent tried these and couldn't do them. Each has the link to open. Tick them off as you go.</p>
-<ol>{items}</ol>
-{f"<p>{waiting} other file(s) are simply waiting for your next download allowance - the agent gets those by itself.</p>" if waiting else ""}
-</body></html>""", "utf-8")
+        f.write_text(f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>To do by hand ({len(rows)})</title>
+<style>{REPORT_CSS}</style></head><body><main>
+<header class=top><div><h1>To do by hand</h1>
+<p class=sub>{len(rows)} thing(s) the agent tried and couldn't do. Each has the link to open.
+Tick them off as you go &ndash; this page remembers the ticks.</p></div></header>
+<ol class="group todo">{items}</ol>
+{f"<p class=foot>{waiting} other file(s) are simply waiting for your next download allowance - the agent gets those by itself.</p>" if waiting else ""}
+</main><script>{TODO_JS}</script></body></html>""", "utf-8")
         return rows
 
     def process_page(self, page, ctx, url, parent, depth):
@@ -4309,7 +4857,7 @@ a.o{{font-size:12px;margin-left:8px}} .key span{{margin-right:14px}}</style></he
                     ctx.storage_state(path=str(self.session_file))
                 except Exception:  # noqa: BLE001
                     pass
-            self.save_state()
+            self.save_state_soon()
         self.phase = "list"
         self.save_state()
 
@@ -4385,9 +4933,9 @@ a.o{{font-size:12px;margin-left:8px}} .key span{{margin-right:14px}}</style></he
         players = len({e["embed"] for e in self.embeds if is_player(e["embed"])})
 
         def row(label, listed, saved="", sub=False):
-            pad = ' style="padding-left:28px;color:#555"' if sub else ""
+            pad = ' class="sub"' if sub else ""
             sv = f'<td class="n">{saved}</td>' if final else ""
-            return f'<tr><td{pad}>{esc(label)}</td><td class="n">{listed}</td>{sv}</tr>'
+            return f'<tr{pad}><td>{esc(label)}</td><td class="n">{listed}</td>{sv}</tr>'
         dl = sum(cats[c]["listed"] for c in DOC_CATS)
         ds = sum(cats[c]["saved"] for c in DOC_CATS)
         rows = [row("Pages", f"{len(self.pages):,}", f"{len(self.pages):,}"),
@@ -4423,36 +4971,51 @@ a.o{{font-size:12px;margin-left:8px}} .key span{{margin-right:14px}}</style></he
                          f'<td class="n">{c["img"]}</td></tr>')
         allowance = ""
         if self.a.max_downloads:
-            allowance = (f"<p>Download allowance: {self.dl_used} of {self.a.max_downloads} used "
+            allowance = (f"<p class=sub>Download allowance: {self.dl_used} of {self.a.max_downloads} used "
                          f"({'this run' if self.a.limit_period == 'run' else 'this ' + self.a.limit_period}).</p>")
-        html = f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>LIST summary</title>
-<style>body{{font-family:system-ui,"Segoe UI",sans-serif;max-width:980px;margin:32px auto;padding:0 16px;color:#222}}
-table{{border-collapse:collapse;width:100%;margin:10px 0 28px}}td,th{{border-bottom:1px solid #e6e6e6;padding:7px 10px;text-align:left}}
-th{{background:#f5f6f8}}td.n,th.n{{text-align:right;font-variant-numeric:tabular-nums}}h1{{font-size:24px}}h2{{font-size:18px;margin-top:30px}}
-.muted{{color:#666;font-size:14px}}a{{color:#1a5fb4}}</style></head><body>
-<h1>Everything found on {esc(self.host)}</h1>
-<p class="muted">{time.strftime('%Y-%m-%d %H:%M')} · {'after downloading' if final else 'before downloading'} ·
-full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}
-<table><tr><th>What</th><th class="n">On the list</th>{'<th class="n">Saved</th>' if final else ''}</tr>{''.join(rows)}
-<tr><td>Size of the files</td><td class="n">about {size / 1e9:.2f} GB{f' + {unknown:,} files of unknown size' if unknown else ''}</td>{'<td></td>' if final else ''}</tr></table>
+        none = '<tr><td class=empty colspan=5>None found.</td></tr>'
+        html = f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>LIST summary - {esc(self.host)}</title>
+<style>{REPORT_CSS}</style></head><body><main>
+<header class=top><div><h1>Everything found on {esc(self.host)}</h1>
+<p class=sub>{time.strftime('%d %b %Y %H:%M')} &middot; {'after downloading' if final else 'before downloading'} &middot;
+full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
+<section class=group><table class=tbl><tr><th>What</th><th class="n">On the list</th>{'<th class="n">Saved</th>' if final else ''}</tr>{''.join(rows)}
+<tr class=total><td>Size of the files</td><td class="n">about {size / 1e9:.2f} GB{f' + {unknown:,} files of unknown size' if unknown else ''}</td>{'<td></td>' if final else ''}</tr></table></section>
 <h2>Outside websites ({len(self.outside)})</h2>
-<table><tr><th>Website</th><th class="n">Links</th><th>Example</th></tr>{drows}</table>
+<section class=group><table class=tbl><tr><th>Website</th><th class="n">Links</th><th>Example</th></tr>{drows or none}</table></section>
 <h2>Pages ({len(self.pages)})</h2>
-<table><tr><th>Page (opens the offline copy)</th><th class="n">Documents</th><th class="n">Presentations</th><th class="n">Videos</th><th class="n">Images</th></tr>{''.join(prows)}</table>
-</body></html>"""
+<section class=group><table class=tbl><tr><th>Page (opens the offline copy)</th><th class="n">Documents</th><th class="n">Presentations</th><th class="n">Videos</th><th class="n">Images</th></tr>{''.join(prows) or none}</table></section>
+</main></body></html>"""
         (self.out / "LIST summary.html").write_text(html, "utf-8")
 
     def list_phase(self):
         log("STEP 2 of 4 - LIST: writing the list of everything found.")
         self.write_list()
-        print("\n" + "=" * 26 + " THE LIST " + "=" * 26)
-        print("\n".join(self.counts_text()))
-        print(f"Full list: {self.out / 'LIST.csv'}")
-        print(f"Summary:   {self.out / 'LIST summary.html'}")
-        print("=" * 62 + "\n", flush=True)
+        STATUS.done()
+        if LOOK.on:
+            rows = [tuple(x.strip() for x in t.partition(":")[::2]) for t in self.counts_text()]
+            for t in LOOK.card(f"Everything found on {self.host}", STEP_COLOUR["LIST"], rows,
+                               [f"Full list   {self.out / 'LIST.csv'}",
+                                f"Summary     {self.out / 'LIST summary.html'}"])[1:-1]:
+                print(t)
+        else:
+            print("\n" + "=" * 26 + " THE LIST " + "=" * 26)
+            print("\n".join(self.counts_text()))
+            print(f"Full list: {self.out / 'LIST.csv'}")
+            print(f"Summary:   {self.out / 'LIST summary.html'}")
+            print("=" * 62 + "\n", flush=True)
         self.phase = "download"
         self.save_state()
         if self.a.review and not self.a.list_only:
+            if LOOK.on:
+                print("\n  " + LOOK.paint(chr(0x25cf), STEP_COLOUR["LIST"]) + " "
+                      + LOOK.paint("The list is ready", bold=True) + LOOK.paint(" - nothing has been downloaded yet.", dim=True))
+                print("      Check 'LIST summary.html'. To leave something out, delete its row in LIST.csv")
+                print("      and save it (keep the ID column).")
+                print("      To stop for now, close this window; running again later starts the download.")
+                input("    " + LOOK.paint("\u203a", TRACTS[2], bold=True) + " Press Enter here to start downloading ")
+                return
             print("The list is ready - nothing has been downloaded yet.")
             print("Check 'LIST summary.html'. To leave something out, delete its row in LIST.csv")
             print("and save it (keep the ID column). Then press Enter here to start downloading.")
@@ -4518,13 +5081,21 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}
                 log(f"{len(todo)} more file(s) were shown inside presentations - getting them too.")
             self.sync_cookies(ctx)
             self.found_in_decks = 0
+            round_start = time.monotonic()
             for i, it in enumerate(todo, 1):
                 if it["status"] == "saved":
                     continue
                 if self.limit_hit and it["kind"] != "images":
                     continue                         # allowance used up: the rest waits for next time
-                STATUS.show(f"ALL FILES {progress_bar(i - 1, len(todo), 16)} {i - 1}/{len(todo)}  |  now: "
-                            f"{self.item_name(it)[:60]}")
+                if LOOK.on:
+                    per = (time.monotonic() - round_start) / (i - 1) if i > 3 else 0
+                    eta = time_left(per * (len(todo) - i + 1)) if per else ""
+                    STATUS.show(f"  {LOOK.bar(i - 1, len(todo), 24, STEP_COLOUR['DOWNLOAD'])}  "
+                                f"{i - 1} of {len(todo)} files" + (LOOK.paint('   ' + eta, dim=True) if eta else "")
+                                + LOOK.paint("   now ", dim=True) + self.item_name(it)[:60])
+                else:
+                    STATUS.show(f"ALL FILES {progress_bar(i - 1, len(todo), 16)} {i - 1}/{len(todo)}  |  now: "
+                                f"{self.item_name(it)[:60]}")
                 self.download_item(it, page, ctx, i, len(todo))
                 if self.browser_gone(page):
                     if it["status"] != "saved":      # not its fault: try it again after the restart
@@ -5133,7 +5704,8 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}
     def open_browser(self, pw, headless, state=None, ua=None):
         """A browser with everything the agent listens to. Returns (browser, context, page)."""
         browser = pw.chromium.launch(
-            headless=headless, args=["--mute-audio", "--autoplay-policy=no-user-gesture-required"])
+            headless=headless, args=["--mute-audio", "--autoplay-policy=no-user-gesture-required"],
+            handle_sigint=False)          # Ctrl+C: the program finishes its reports, then closes the browser
         ctx_args = {"viewport": {"width": 1400, "height": 900}, "accept_downloads": True}
         if state:
             ctx_args["storage_state"] = state
@@ -5168,10 +5740,12 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}
             if p is page or getattr(p, "_sg", False):
                 return
             p._sg = True
+            self.watch_net(p)
             p.on("dialog", on_dialog)
             p.on("response", lambda r: self.responses.append(r))
             p.on("download", lambda d: self.pending_dl.append(d))
         page._sg = True
+        self.watch_net(page)
         page.on("response", lambda r: self.responses.append(r))
         page.on("download", lambda d: self.pending_dl.append(d))
         page.on("dialog", on_dialog)
@@ -5203,7 +5777,11 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}
         self.write_checklist(final=True)
         end = time.time() + wait
         while time.time() < end:
-            STATUS.show(f"WAITING for the download limit to reset - carrying on in {how_long(end - time.time())}")
+            if LOOK.on:
+                STATUS.show(f"  {LOOK.paint(chr(0x25cf), WAIT)} Waiting for the download limit to reset"
+                            f"{LOOK.paint('   carrying on in ' + how_long(end - time.time()), dim=True)}")
+            else:
+                STATUS.show(f"WAITING for the download limit to reset - carrying on in {how_long(end - time.time())}")
             time.sleep(min(30.0, max(1.0, end - time.time())))
         STATUS.done()
         if self.period_key() != self.period:        # a new day (week, month): a fresh allowance
@@ -5252,6 +5830,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}
                             break
                         self.download_phase(page, ctx)
             except KeyboardInterrupt:
+                self.stopped = True
                 log("Stopped. Run the same command again to continue where it left off.")
             finally:
                 try:
@@ -5281,20 +5860,49 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}
         wanted = [it for it in self.items.values() if it["status"] not in ("skipped", "not-a-file")]
         done_n = sum(1 for it in wanted if it["status"] == "saved")
         left = sum(1 for it in wanted if it["status"] in ("listed", "failed"))
-        log(f"ALL OF IT {progress_bar(done_n, len(wanted))}  {done_n} of {len(wanted)} files saved"
-            + (f" · {left} still to get (run again)" if left else ""))
-        log(f"Pages: {len(self.pages)} · files saved: {len(saved)} ({total:.2f} GB) · "
-            f"everything is in: {self.out}")
-        log(f"Checklist of every page and file: {self.out / 'CHECKLIST.html'}")
+        lines = [f"ALL OF IT {progress_bar(done_n, len(wanted))}  {done_n} of {len(wanted)} files saved"
+                 + (f" · {left} still to get (run again)" if left else ""),
+                 f"Pages: {len(self.pages)} · files saved: {len(saved)} ({total:.2f} GB) · "
+                 f"everything is in: {self.out}",
+                 f"Checklist of every page and file: {self.out / 'CHECKLIST.html'}"]
         todo = getattr(self, "todo", None) or []
         if todo:
-            log(f"TO DO BY HAND: {len(todo)} thing(s) the agent couldn't do - links in "
-                f"'{self.out / 'TO DO BY HAND.html'}':")
-            for n, (kind, link, name, what, why) in enumerate(todo[:10], 1):
-                log(f"  {n}. {kind}: {name[:70]} - {link}")
+            lines.append(f"TO DO BY HAND: {len(todo)} thing(s) the agent couldn't do - links in "
+                         f"'{self.out / 'TO DO BY HAND.html'}':")
+            lines += [f"  {n}. {kind}: {name[:70]} - {link}"
+                      for n, (kind, link, name, what, why) in enumerate(todo[:10], 1)]
             if len(todo) > 10:
-                log(f"  ... and {len(todo) - 10} more in the file.")
+                lines.append(f"  ... and {len(todo) - 10} more in the file.")
+        for line in lines:
+            log(line, screen=not LOOK.on)
+        if LOOK.on:
+            self.show_card(done_n, len(wanted), left, total, todo)
+        if not getattr(self, "stopped", False):
+            DONE["out"] = self.out
         self.upload()
+
+    def show_card(self, done_n, wanted, left, gb, todo):
+        """The end, in the window: what was saved, what is left, and where it all is."""
+        stopped = getattr(self, "stopped", False)
+        title, col = (("Paused", WAIT) if stopped else ("Finished for now", WAIT) if left
+                      else ("Finished", GOOD))
+        size = ("" if not done_n else "under 1 MB" if gb < 0.001 else f"{gb * 1000:.0f} MB" if gb < 1
+                else f"{gb:.2f} GB")
+        rows = [("Pages", f"{len(self.pages):,}"),
+                ("Files saved", f"{done_n:,} of {wanted:,}" + (LOOK.paint(f"   {size}", dim=True) if size else ""))]
+        if left:
+            rows.append(("Still to get", f"{left:,}" + LOOK.paint("   run it again to carry on", dim=True)))
+        if todo:
+            rows.append(("To do by hand", f"{len(todo):,}" + LOOK.paint("   see TO DO BY HAND.html", dim=True)))
+        rows += [("", ""), ("Saved in", str(self.out))]
+        if (self.out / "OPEN WEBSITE OFFLINE.html").exists():
+            rows.append(("Open it", "OPEN WEBSITE OFFLINE.html"))
+        rows.append(("Checklist", "CHECKLIST.html"))
+        card = LOOK.card(title, col, rows, [f"{kind}: {name[:70]}" for kind, link, name, what, why in todo[:5]])
+        card[3:3] = ["    " + LOOK.bar(done_n, max(wanted, 1), 36, GOOD if not left else WAIT)
+                     + f"  {int(100 * done_n / wanted) if wanted else 100}%", ""]
+        for t in card[:-1]:
+            print(t)
 
     def upload(self):
         if self.a.rclone:
@@ -5309,6 +5917,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}
 
 
 ANSWERS_FILE = "my_answers.json"
+DONE = {}                 # filled in when a run gets to the end (not stopped): where it saved
 
 
 def _clean(text):
@@ -5345,29 +5954,37 @@ def suggest_folder():
     return str((docs if docs.is_dir() else home) / "SiteBackup")
 
 
+def _say(text):
+    """A short answer to what was typed: try again, can't save there ..."""
+    return LOOK.say(text) if LOOK.on else "   " + text
+
+
 def ask_url(prompt, required, default=None):
     while True:
         extra = f" [just Enter = {default}]" if default else ""
-        a = _clean(_ask(prompt + extra + "\n   > "))
+        q = (LOOK.ask(prompt, f"Press Enter for {default}" if default else "") if LOOK.on
+             else prompt + extra + "\n   > ")
+        a = _clean(_ask(q))
         if not a:
             if default:
                 return default
             if not required:
                 return ""
-            print("   Please type the website address.")
+            print(_say("Please type the website address."))
             continue
         if not re.match(r"^https?://", a, re.I):
             a = "https://" + a.lstrip("/")
         host = urlparse(a).netloc
         if host and ("." in host or host.split(":")[0] in ("localhost", "127.0.0.1")):
             return a
-        print("   That doesn't look like a website address. It should look like "
-              "https://www.yoursite.com/dashboard - try again.")
+        print(_say("That doesn't look like a website address. It should look like "
+                   "https://www.yoursite.com/dashboard - try again."))
 
 
 def ask_folder(prompt, default):
     while True:
-        a = _clean(_ask(f"{prompt}\n   [just Enter = {default}]\n   > ")) or default
+        q = LOOK.ask(prompt, f"Press Enter for {default}") if LOOK.on else f"{prompt}\n   [just Enter = {default}]\n   > "
+        a = _clean(_ask(q)) or default
         p = Path(os.path.expandvars(os.path.expanduser(a)))
         try:
             p.mkdir(parents=True, exist_ok=True)
@@ -5376,45 +5993,57 @@ def ask_folder(prompt, default):
             t.unlink()
             return str(p)
         except OSError as e:
-            print(f"   Can't save in that folder ({e.strerror or e}).")
+            print(_say(f"Can't save in that folder ({e.strerror or e})."))
             if os.name == "nt" and re.match(r"^[A-Za-z]:", a):
-                print("   If it's your Google Drive: check Google Drive for desktop is running, and open "
-                      "'This PC' to see which letter your Drive has.")
-            print("   Try again.")
+                print(_say("If it's your Google Drive: check Google Drive for desktop is running, and open "
+                           "'This PC' to see which letter your Drive has."))
+            print(_say("Try again."))
 
 
 def ask_number(prompt, default=0):
     while True:
         extra = f" [just Enter = {default or 'no limit'}]"
-        a = _clean(_ask(prompt + extra + "\n   > "))
+        q = (LOOK.ask(prompt, f"Type a number - press Enter for {default or 'no limit'}") if LOOK.on
+             else prompt + extra + "\n   > ")
+        a = _clean(_ask(q))
         if not a:
             return int(default or 0)
         a = re.sub(r"\D+$", "", a.replace(",", ""))       # "20 files" -> 20
         if a.isdigit():
             return int(a)
-        print("   Please type just a number, like 20 - or press Enter if there is no limit.")
+        print(_say("Please type just a number, like 20 - or press Enter if there is no limit."))
 
 
 def ask_yes_no(prompt, default=False):
     while True:
-        a = _clean(_ask(prompt + f" [just Enter = {'y' if default else 'n'}]\n   > ")).lower()
+        q = (LOOK.ask(prompt, f"Type y or n - press Enter for {'yes' if default else 'no'}") if LOOK.on
+             else prompt + f" [just Enter = {'y' if default else 'n'}]\n   > ")
+        a = _clean(_ask(q)).lower()
         if not a:
             return default
         if a in ("y", "yes", "ha", "haan"):
             return True
         if a in ("n", "no", "nahi"):
             return False
-        print("   Please type y or n.")
+        print(_say("Please type y or n."))
 
 
-def show_answers(a):
-    print(f"   Website:              {a.get('url')}")
-    print(f"   Login page:           {a.get('login_url') or '(same website)'}")
-    print(f"   Save to:              {a.get('out')}")
-    print(f"   Download limit:       {str(a['max_downloads']) + ' files a day' if a.get('max_downloads') else 'no limit'}")
-    print(f"   Stop after the list:  {'yes' if a.get('review') else 'no'}")
-    print(f"   Hidden browser:       {'yes, after you log in' if a.get('hide_browser', True) else 'no'}")
-    print(f"   Wait for the limit:   {'yes, and carry on by itself' if a.get('keep_going', True) else 'no'}")
+def show_answers(a, title=""):
+    rows = [("Website", a.get("url")),
+            ("Login page", a.get("login_url") or "(same website)"),
+            ("Save to", a.get("out")),
+            ("Download limit", str(a["max_downloads"]) + " files a day" if a.get("max_downloads") else "no limit"),
+            ("Stop after the list", "yes" if a.get("review") else "no"),
+            ("Hidden browser", "yes, after you log in" if a.get("hide_browser", True) else "no"),
+            ("Wait for the limit", "yes, and carry on by itself" if a.get("keep_going", True) else "no")]
+    if LOOK.on:
+        for t in LOOK.card(title or "Your answers", TRACTS[2], rows)[:-1]:
+            print(t)
+        return
+    if title:
+        print(title + ":")
+    for k, v in rows:
+        print(f"   {k + ':':<22}{v}")
 
 
 def ask_questions(args):
@@ -5427,13 +6056,16 @@ def ask_questions(args):
     except (OSError, ValueError):
         old = {}
     line = "=" * 70
-    print(line)
-    print("  CEREBRO - makes a copy of your website that works without internet")
-    print(line)
+    if LOOK.on:
+        LOOK.banner([LOOK.paint("Makes a copy of your website that works without internet.", dim=True)])
+    else:
+        print(line)
+        print("  CEREBRO - makes a copy of your website that works without internet")
+        print(line)
     if old.get("url") and old.get("out"):
-        print("Your answers from last time:")
-        show_answers(old)
-        if not ask_yes_no("Use them again? (n = change them)", default=True):
+        show_answers(old, "Your answers from last time")
+        if not ask_yes_no("Use them again? (Type n to change them)" if LOOK.on else "Use them again? (n = change them)",
+                          default=True):
             old_defaults = old
         else:
             ans = old
@@ -5441,7 +6073,8 @@ def ask_questions(args):
     else:
         old_defaults = {}
     if old_defaults is not None:
-        print()
+        if not LOOK.on:
+            print()
         ans = {}
         ans["url"] = ask_url("1. Website address - the page you see after you log in, for example "
                              "https://www.yoursite.com/dashboard", True, old_defaults.get("url"))
@@ -5467,17 +6100,21 @@ def ask_questions(args):
         try:                                   # it may have been made on another computer
             Path(ans["out"]).mkdir(parents=True, exist_ok=True)
         except OSError as e:
-            print(f"   Can't save in {ans['out']} ({e.strerror or e}).")
+            print(_say(f"Can't save in {ans['out']} ({e.strerror or e})."))
             ans["out"] = ask_folder("Folder to save everything in", suggest_folder())
             try:
                 memo.write_text(json.dumps(ans, indent=1), "utf-8")
             except OSError:
                 pass
-    print()
-    print("Starting with:")
-    show_answers(ans)
-    print("Next it asks for your username and password (the password stays hidden as you type).")
-    print(line)
+    if not LOOK.on:
+        print()
+    show_answers(ans, "Starting with")
+    if LOOK.on:
+        print("\n    " + LOOK.paint("Next it asks for your username and password (the password stays hidden "
+                                    "as you type).", dim=True) + "\n")
+    else:
+        print("Next it asks for your username and password (the password stays hidden as you type).")
+        print(line)
     args.url = ans["url"]
     args.login_url = ans.get("login_url") or None
     args.out = ans["out"]
@@ -5488,11 +6125,26 @@ def ask_questions(args):
     args.auto_login = True
 
 
+def offer_to_open(out):
+    """The copy is ready: open it with one key."""
+    target = next((p for p in (out / "OPEN WEBSITE OFFLINE.html", out / "CHECKLIST.html") if p.exists()), None)
+    if target is None:
+        return
+    what = "the offline copy of the website" if target.name.startswith("OPEN") else "the checklist"
+    try:
+        if ask_yes_no(f"Open {what} now?", default=True):
+            import webbrowser
+            webbrowser.open(target.as_uri())
+    except (KeyboardInterrupt, EOFError):
+        pass
+
+
 def wait_to_close(asked):
     """Started by double-clicking the program itself: keep the window open to read it."""
     if asked and not os.environ.get("CEREBRO_STARTER"):
         try:
-            input("\nPress Enter to close this window...")
+            input("\n    " + LOOK.paint("\u203a", TRACTS[2], bold=True) + " Press Enter to close this window "
+                  if LOOK.on else "\nPress Enter to close this window...")
         except (EOFError, KeyboardInterrupt):
             pass
 
@@ -5570,6 +6222,7 @@ def main():
     ap.add_argument("--restart", action="store_true", help="Ignore saved progress, start over")
     ap.add_argument("--relogin", action="store_true", help="Log in again when resuming")
     args = ap.parse_args()
+    STOP.install()
     asked = not args.url
     if asked:
         try:
@@ -5577,12 +6230,17 @@ def main():
         except KeyboardInterrupt:
             print("\nStopped.")
             return
+    if LOOK.on and not asked:
+        LOOK.banner([LOOK.paint("Website  ", dim=True) + str(args.url),
+                     LOOK.paint("Save to  ", dim=True) + str(Path(args.out).expanduser().resolve())])
     set_log_file(Path(args.out) / "_agent_state" / "log.txt")
-    log(f"CEREBRO started: {args.url} -> {args.out}")
+    log(f"CEREBRO started: {args.url} -> {args.out}", screen=not LOOK.on)
     if keep_awake():
         log("The computer won't go to sleep while the agent works.")
     try:
         run_with_retries(args)
+        if asked and DONE.get("out") and LOOK.on and sys.stdin.isatty():
+            offer_to_open(DONE["out"])
     finally:
         STATUS.done()
         wait_to_close(asked)

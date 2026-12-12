@@ -39,11 +39,20 @@ It is slow on purpose. It maps the whole site before it downloads anything, it n
 | **3** | **Download** | It downloads the list one file at a time, 3 seconds apart. **Packs come first**, and a file that is already inside a pack is taken from the pack instead of being downloaded again. When your allowance is used up it stops, and the rest waits for the next run. |
 | **4** | **Check** | It links the offline copy to the saved files and compares what was saved with the list. The result is **COMPLETE**, or a list of exactly what is missing. |
 
+**Busy pages don't slow it down.** A page counts as loaded once nothing new has arrived for half a second. A video that keeps playing, a chat window or an analytics tracker never stops sending, so every page that had one used to wait the full 15 seconds, several times over. CEREBRO now leaves that background traffic out, and it never waits longer than it did before. On a test site with a looping video and an analytics beacon on every page, a full run took **1 min 11 s instead of 5 min 46 s** and saved exactly the same files. On pages without that traffic, the speed is the same as before.
+
 ## Watch it work
 
-<img src="assets/cerebro-console.svg" alt="A run in the console: it reuses last time's answers, signs in, maps 33 pages, writes the list, downloads 33 files packs first and reports COMPLETE" width="100%">
+<img src="assets/cerebro-console.svg" alt="A run in the window: the sliced CEREBRO wordmark, sign-in, the four steps with one live progress line, the list of everything found, downloads packs first within a 20 a day allowance, and a summary that says Finished" width="100%">
 
-Everything the program prints is in plain words, and two progress bars update at the bottom of the window. While it runs, open **`CHECKLIST.html`** in your browser: it shows the whole site as a tree (main site, sections, every page, every file), and each box ticks itself when that item is done: ✅ done, ⬜ waiting, ⏳ working on it now, ❌ couldn't.
+In a terminal the window stays calm: the wordmark once, a line showing which of the four steps it's on, one short line per page or file, a single progress line at the bottom with the time left, and a summary at the end. Everything is in plain words. When the output goes to a file, or `NO_COLOR` is set, it prints plain text instead, and `log.txt` is always plain.
+
+While it runs, open **`CHECKLIST.html`** in your browser. It shows the whole site as a tree (main site, sections, every page, every file), and each item ticks itself when it's done. It follows your computer's light or dark setting and updates itself every 10 seconds without losing your place; press **Live** to pause it while you read.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screens/checklist-dark.png">
+  <img src="assets/screens/checklist-light.png" alt="CHECKLIST.html halfway through downloading: the four steps with Download highlighted, pages mapped 9 of 9, files saved 12 of 31 with a bar for each type, and the site as a tree with a tick or an empty ring beside every page and file" width="100%">
+</picture>
 
 ## Run it
 
@@ -170,7 +179,7 @@ flowchart LR
     B --> W
 ```
 
-Press **Ctrl+C** at any time to stop. Start it again, press Enter to use the same answers, and it continues where it stopped, in the same step. If it ever has to give up, everything is written to `_agent_state/log.txt` inside your save folder: send that file if you need help.
+Press **Ctrl+C** at any time to stop. It saves everything, brings the checklist and the reports up to date, and closes. Start it again, press Enter to use the same answers, and it continues where it stopped, in the same step. If it ever has to give up, everything is written to `_agent_state/log.txt` inside your save folder: send that file if you need help.
 
 What it couldn't do is listed at the end, in the window and in **`TO DO BY HAND.html`**. Only real problems go there (a file that failed 3 times, a page that never opened), each with the exact link, what to click and which folder to save the file in.
 
