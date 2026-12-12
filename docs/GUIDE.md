@@ -11,9 +11,12 @@ This program opens a browser window, logs in to your site, and works in **four s
 
 1. **MAP**: several **agents** (hidden browsers, `--agents`) visit **every page** once, side
    by side, and find everything.
-   * With no download limit to keep to, a page's files start downloading as soon as that page
-     is done, while the agents carry on with the other pages. With a limit (or `--review`), it
-     downloads nothing yet.
+   * Meanwhile the pages' **source code is read straight over the connection**, several
+     pages at once, far ahead of the browsers. That finds the site's pages and the files they
+     link to within minutes. The browsers still visit every page, so nothing is left out.
+   * With no download limit to keep to, files start downloading as soon as they are found,
+     while the agents carry on with the pages. With a limit (or `--review`), it downloads
+     nothing yet.
    * It reads each page three ways: the page source, the page as shown, and the data the
      page loads in the background (what *Inspect › Network* shows).
    * It follows every link and opens every tab, "Show more" and "Load more", and every
@@ -113,10 +116,17 @@ SiteBackup/                          (inside your Google Drive folder)
   source/                            ← the site's background data, CSS, JavaScript and fonts
 ```
 
-Ran an earlier version already? On its first run the new version **moves your saved files
-into the Files folders** and fixes the offline website to match.
+Ran an earlier version already? Stop it (close its window), put the new files in place of
+the old ones, start it and give the **same save folder**. It carries on where the old one
+stopped: pages and files already done are not done again, saved files are **moved into the
+Files folders**, the login is moved out of the folder, and at the end every link in the
+offline website is fixed.
 
 ## 1. One-time setup (about 10 minutes)
+
+The starter (`start_windows.bat`, `start_mac_linux.sh`) installs what's missing by itself:
+Python and ffmpeg (through winget on Windows 10 and 11, or Homebrew on a Mac), then the
+browser and libraries it needs. Steps 1 and 2 are only for when that didn't work.
 
 1. Install **Python 3.10 or newer** from https://www.python.org/downloads/
    (on Windows, tick **"Add Python to PATH"** during install).
@@ -377,6 +387,9 @@ python cerebro.py https://site.com/dashboard --login-url https://site.com/login 
 | `--agents N` | about one for every two processor cores (2 to 6) | How many agents (hidden browsers) work side by side. More is faster but needs a stronger computer |
 | `--downloads N` | `6` | How many files download at the same time |
 | `--download-delay S` | `0` | Seconds each download lane waits after a file, to go easy on a slow site |
+| `--scouts N` | `4` | Pages whose source code is read at the same time, ahead of the browsers |
+| `--no-scout` | off | Don't read the source ahead; only the browsers find things |
+| `--keep-trackers` | off | Let pages load their analytics, ads and chat widgets (left out by default) |
 | `--forget-login` | off | At the end, delete the saved login from this computer without asking |
 | `--keep-login` | off | At the end, keep the saved login without asking |
 | `--keep-going` | off | When the limit is used up, wait for it to reset and carry on |

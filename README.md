@@ -39,21 +39,23 @@ It is fast without cutting corners. Several agents work side by side, each in it
 
 | | Step | What happens |
 |:-:|:--|:--|
-| **1** | **Map** | Several **agents** visit the pages side by side, each page once. Each reads a page three ways: the page source, the page as shown, and the data the page loads in the background (what *Inspect › Network* shows). They follow every link and open every tab, section button, "Show more" and "Load more". They press Download and Print buttons only to see which file each one gives, and stop the request before it reaches the site, so **mapping never uses your download allowance**. With no download limit to keep to, a page's files start downloading as soon as that page is done. |
+| **1** | **Map** | Several **agents** visit the pages side by side, each page once. Each reads a page three ways: the page source, the page as shown, and the data the page loads in the background (what *Inspect › Network* shows). They follow every link and open every tab, section button, "Show more" and "Load more". They press Download and Print buttons only to see which file each one gives, and stop the request before it reaches the site, so **mapping never uses your download allowance**. Meanwhile the pages' **source code is read straight over the connection**, several pages at once, far ahead of the browsers. That finds the site's pages and the files they link to within minutes, so with no download limit to keep to, **downloads start right away and never wait for the browsers**. The browsers still visit every page, so nothing is left out; things are only found sooner. |
 | **2** | **List** | It writes one list of everything it found, with counts: pages, documents, packs, presentations, images, videos and outside websites. You can check the list first and leave things out. |
 | **3** | **Download** | It downloads several files at once (6 by default), at your connection's full speed. **Packs come first**, and a file that is already inside a pack is taken from the pack instead of being downloaded again. If the connection drops in the middle of a file, it carries on from where the file stopped. When your allowance is used up it stops, and the rest waits for the next run. |
 | **4** | **Check** | It goes over every link in the offline copy. Each one opens the saved page or file, or the live site if that one wasn't saved, so no link leads nowhere. Then it compares what was saved with the list. The result is **COMPLETE**, or a list of exactly what is missing. |
 
 ### How fast
 
-| On the test site | Before | Now |
+| On the test site | First version | Now |
 |:--|--:|--:|
-| 25 pages and 75 files, plain connection | 8 min 1 s | **1 min 7 s** |
-| 611 MB of files over a **30 Mbps** connection | 11 min 50 s | **3 min 7 s** |
-| The same over **60 Mbps** | | **1 min 44 s** |
-| The internet drops for 15 s, the site sends "busy" errors, downloads break off half way | gave up after 4 of 67 pages | **all 67 pages and 211 files** |
+| 25 pages and 75 files, plain connection | 8 min 1 s | **32 s** |
+| 611 MB of files over a **30 Mbps** connection | 11 min 50 s | **2 min 55 s** |
+| The same over **60 Mbps** | | **1 min 30 s** |
+| The internet drops for 15 s, the site sends "busy" errors, downloads break off half way | gave up after 4 of 67 pages | **all 67 pages and 211 files, in 1 min 38 s** |
 
-The time follows your connection. 611 MB takes 2 min 43 s to come down a 30 Mbps line, and the whole run took 3 min 7 s, mapping included, because the pages are mapped while the files download. By the same sum, **5 GB at 30 Mbps is about 23 minutes of downloading, so about half an hour in all**, and less on a faster connection. The pages take a few seconds each, shared between the agents, so a site with very many pages takes longer; more agents (`--agents`) make that part faster. The test ran on a small 2-core computer with 2 agents; you can run it yourself with [`tests/`](tests/).
+The time follows your connection. 611 MB takes 2 min 43 s to come down a 30 Mbps line, and the whole run took 2 min 55 s, mapping included, because files download while the pages are still being mapped. By the same sum, **5 GB at 30 Mbps is about 23 minutes of downloading, so under half an hour in all**, and less on a faster connection. The pages take a second or two each, shared between the agents, so a site with very many pages takes longer; more agents (`--agents`) make that part faster. The test ran on a small 2-core computer with 2 agents; you can run it yourself with [`tests/`](tests/).
+
+What makes it fast: no fixed pauses (after a click it waits only while something is loading), a press that starts nothing is over in a quarter of a second, analytics, ads and chat widgets are never loaded, and hidden browsers run at full speed.
 
 A page counts as loaded once nothing new has arrived for half a second, leaving out videos that keep streaming, chat windows and analytics, so busy pages don't hold it up either.
 
@@ -74,18 +76,18 @@ While it runs, open **`CHECKLIST.html`** in your browser. It shows the whole sit
 
 <img src="assets/cerebro-start.svg" alt="Start it in three steps: 1 install Python from python.org, 2 download this repository as a ZIP and unzip it, 3 double-click start_windows.bat or run bash start_mac_linux.sh" width="100%">
 
-**You need** Python 3.10 or newer, ffmpeg (for videos that stream in pieces), and about ten minutes for setup. Google Drive for desktop is optional: save into your Drive folder and the copy is on every device you use.
+**You need** nothing but the download: the starter gets everything else itself. Google Drive for desktop is optional: save into your Drive folder and the copy is on every device you use.
 
-1. Install **Python** from [python.org/downloads](https://www.python.org/downloads/). On Windows, tick **Add python.exe to PATH** on the installer's first screen.
-2. Install **ffmpeg**: `winget install ffmpeg` on Windows, or `brew install ffmpeg` on a Mac.
-3. Download this repository (**Code › Download ZIP**) and unzip it, for example onto your Desktop.
-4. Start it:
+1. Download this repository (**Code › Download ZIP**) and unzip it, for example onto your Desktop.
+2. Start it:
 
 | Windows | macOS and Linux |
 |:--|:--|
 | Double-click **`start_windows.bat`** in the unzipped folder (not inside the ZIP). | Open Terminal in the folder and run **`bash start_mac_linux.sh`**. |
 
-The first start installs what it needs: Playwright with its Chromium browser, and three small libraries (requests, markdownify and Pillow). Then the program asks its questions.
+The first start installs what's missing, by itself: **Python** and **ffmpeg** (through winget on Windows 10 and 11, or Homebrew on a Mac), Playwright with its Chromium browser, and three small libraries (requests, markdownify and Pillow). That takes a few minutes, once. Then the program asks its questions. If Python can't be installed automatically, it says so and tells you where to get it: [python.org/downloads](https://www.python.org/downloads/) (tick **Add python.exe to PATH**).
+
+**Already have a copy from an older version?** Stop the old one (close its window), put the new files in place of the old ones, start it and give the **same save folder**. It carries on where the old one stopped: pages and files already done are not done again, the files are sorted into the type folders, the login is moved out of the folder, and at the end every link in the offline copy is fixed.
 
 <details>
 <summary><b>The questions it asks</b></summary>
@@ -291,6 +293,9 @@ python cerebro.py https://site.com/dashboard --login-url https://site.com/login 
 | `--agents N` | about one for every two processor cores (2 to 6) | How many agents (hidden browsers) work side by side. More is faster but needs a stronger computer |
 | `--downloads N` | `6` | How many files download at the same time |
 | `--download-delay S` | `0` | Seconds each download lane waits after a file, to go easy on a slow site |
+| `--scouts N` | `4` | Pages whose source code is read at the same time, ahead of the browsers |
+| `--no-scout` | off | Don't read the source ahead; only the browsers find things |
+| `--keep-trackers` | off | Let pages load their analytics, ads and chat widgets (left out by default) |
 | `--forget-login` | off | At the end, delete the saved login from this computer without asking |
 | `--keep-login` | off | At the end, keep the saved login without asking |
 | `--keep-going` | off | When the limit is used up, wait for it to reset and carry on |

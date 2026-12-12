@@ -2,6 +2,15 @@
 # CEREBRO for Mac / Linux: it asks its questions itself.
 cd "$(dirname "$0")" || exit 1
 export CEREBRO_STARTER=1
+# Homebrew (Mac) can get what's missing by itself
+if ! command -v python3 >/dev/null 2>&1 && command -v brew >/dev/null 2>&1; then
+  echo "Python is not installed yet - getting it now (one time only)..."
+  brew install python
+fi
+if ! command -v ffmpeg >/dev/null 2>&1 && command -v brew >/dev/null 2>&1; then
+  echo "Getting ffmpeg (for the site's own videos) - one time only..."
+  brew install ffmpeg >/dev/null 2>&1
+fi
 if ! command -v python3 >/dev/null 2>&1; then
   echo "Python 3 is not installed. Get it from https://www.python.org/downloads/ and run this again."
   read -r -p "Press Enter to close..." _

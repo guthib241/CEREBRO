@@ -49,6 +49,7 @@ import html as htmllib
 import io
 import json
 import mimetypes
+import queue as queue_mod
 import os
 import re
 import shutil
@@ -61,6 +62,7 @@ import time
 import uuid
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import parse_qsl, quote, unquote, urldefrag, urlencode, urljoin, urlparse
 
@@ -667,6 +669,11 @@ BACKGROUND_HOSTS = re.compile(
     r"cookielaw\.org|onetrust\.com|plausible\.io|stats\.wp\.com|pixel\.wp\.com)$", re.I)
 
 
+# The same hosts as a whole address (for the browser, which leaves them out).
+TRACKER_URL = re.compile(r"^https?://([^/?#]*\.)?" + BACKGROUND_HOSTS.pattern[len(r"(^|\.)"):-1]
+                         + r"(:\d+)?(/|$)", re.I)
+
+
 def background_request(r):
     """True for a request that never carries the site's content (see above)."""
     try:
@@ -929,6 +936,14 @@ class SignInAgain(Exception):
 CREDS = {}
 
 
+def _enter(prompt):
+    """Wait for Enter. With no keyboard at all (started by a scheduler), carry on."""
+    try:
+        input(prompt)
+    except EOFError:
+        print()
+
+
 def keep_awake():
     """Stop the computer from going to sleep while the agent works (the screen may still go off)."""
     try:
@@ -1053,6 +1068,69 @@ class Net:
 
 
 NET = Net()
+
+
+class SourceLinks(HTMLParser):
+    """What a page's source code points at: links (with their words), videos, audio, frames
+    and files. The same shape the browser's own look at the page gives."""
+
+    def __init__(self, base):
+        super().__init__(convert_charrefs=True)
+        self.base = base
+        self.found = {"links": [], "images": [], "videos": [], "audio": [], "frames": [], "files": []}
+        self.open_link = None
+
+    def url(self, v):
+        v = (v or "").strip()
+        if not v or v[0] == "#" or re.match(r"^(javascript|mailto|tel|sms|data|blob|about):", v, re.I):
+            return None
+        try:
+            u = urljoin(self.base, v)
+        except ValueError:
+            return None
+        return u if u.lower().startswith(("http://", "https://")) else None
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "base" and a.get("href"):
+            self.base = urljoin(self.base, a["href"])
+        elif tag in ("a", "area"):
+            u = self.url(a.get("href"))
+            if u:
+                self.open_link = [u, a.get("title") or a.get("aria-label") or "", "download" in a]
+                self.found["links"].append(self.open_link)
+        elif tag in ("video", "audio", "source", "track"):
+            u = self.url(a.get("src") or a.get("data-src"))
+            if u:
+                k = kind_of(u)
+                if re.search(r"\.(vtt|srt)(\?|$)", u, re.I):
+                    self.found["files"].append(u)
+                elif k in ("videos", "stream") or tag == "video":
+                    self.found["videos"].append(u)
+                elif k == "audio" or tag == "audio":
+                    self.found["audio"].append(u)
+        elif tag in ("iframe", "frame", "embed"):
+            u = self.url(a.get("src"))
+            if u:
+                self.found["frames"].append([u, a.get("title") or ""])
+        elif tag == "object":
+            u = self.url(a.get("data"))
+            if u:
+                self.found["frames"].append([u, a.get("title") or ""])
+        for k in ("data-href", "data-url", "data-link", "data-file", "data-download"):
+            v = a.get(k)
+            if v and re.search(r"[/.]", v):
+                u = self.url(v)
+                if u:
+                    self.found["links"].append([u, "", False])
+
+    def handle_data(self, data):
+        if self.open_link is not None and len(self.open_link[1]) < 200:
+            self.open_link[1] = (self.open_link[1] + " " + data).strip()[:200]
+
+    def handle_endtag(self, tag):
+        if tag in ("a", "area"):
+            self.open_link = None
 
 
 class SafeDict(dict):
@@ -1322,6 +1400,7 @@ class Grabber:
         self.file_lock = threading.Lock()   # putting a finished file in its place
         self.limit_hit = None       # why downloads stopped in this run, if they did
         self.working = {}            # pages the agents are on right now: url -> [url, parent, depth]
+        self.need_signin = None
         self.agent_count = max(1, args.agents or default_agents())
         NET.probe = f"{urlparse(self.start).scheme}://{self.host}/"
         self.load_state()
@@ -1674,6 +1753,8 @@ class Grabber:
                 return False
             self.seen.add(n)
             self.queue.append([n, parent, depth])
+        if getattr(self, "scout_q", None) is not None:
+            self.scout_q.put((n, depth))                 # its source is read ahead of the browsers
         if late and self.phase != "map":
             self.flags["late_pages"] = True
         return True
@@ -1736,7 +1817,15 @@ class Grabber:
         something it can't do (a code, a captcha) does it ask you."""
         target = self.a.login_url or self.start
         log(f"Opening {target}")
-        page.goto(target, wait_until="domcontentloaded", timeout=90000)
+        for attempt in range(1, 5):
+            try:
+                page.goto(target, wait_until="domcontentloaded", timeout=90000)
+                break
+            except Exception as e:  # noqa: BLE001
+                if attempt == 4 or not is_transient(e):
+                    raise
+                NET.wait()
+                time.sleep(2.0 * attempt)
         self.settle(page)
         if self.a.auto_login:
             user = (os.environ.get("SITE_USER") or CREDS.get("user")
@@ -1768,14 +1857,14 @@ class Grabber:
             print("\n  " + LOOK.paint(chr(0x25cf), TRACTS[3]) + " " + LOOK.paint("Sign in", bold=True))
             print("      Check the browser window. If you're not fully logged in yet (2-step code,")
             print("      captcha, 'choose account', ...), finish it there.")
-            input("    " + LOOK.paint("\u203a", TRACTS[2], bold=True)
-                  + " When you can see the logged-in site, press Enter here to start ")
+            _enter("    " + LOOK.paint("\u203a", TRACTS[2], bold=True)
+                   + " When you can see the logged-in site, press Enter here to start ")
             print()
         else:
             print("\n" + "=" * 70)
             print("Check the browser window. If you're not fully logged in yet")
             print("(2-step code, captcha, 'choose account', ...), finish it there.")
-            input("When you can see the logged-in site, press Enter here to start... ")
+            _enter("When you can see the logged-in site, press Enter here to start... ")
             print("=" * 70 + "\n")
         self.save_session(page.context)
 
@@ -1812,26 +1901,48 @@ class Grabber:
 
     # ---------- getting everything onto the page ----------
     def settle(self, page):
-        """Wait until the page has finished loading: nothing still on its way for half a second.
-        Video and audio that keep streaming, live connections, beacons and analytics are not
-        counted (they never carry the site's content), so a page with a looping video or a
-        chat widget is done in a second or two instead of 15. It never waits longer than
+        """Wait until the page has finished loading: nothing still on its way for a third of a
+        second. Video and audio that keep streaming, live connections, beacons and analytics are
+        not counted (they never carry the site's content), so a page with a looping video or a
+        chat widget is done in a moment instead of 15 seconds. It never waits longer than
         waiting for the whole network to go quiet would."""
         end = time.monotonic() + 15
+        watched = getattr(page, "_sg_net", None) is not None
         while True:
             left = end - time.monotonic()
             if left <= 0:
                 return
-            try:
-                page.wait_for_load_state("networkidle", timeout=max(1, min(250, int(left * 1000))))
-                return                                        # the whole network is quiet
-            except PWTimeout:
-                pass
-            except Exception:  # noqa: BLE001
-                return
-            if self.net_quiet(page):
-                return                                        # only background traffic is left
+            if watched:
+                if self.net_quiet(page, 0.35):
+                    return
+                try:
+                    page.wait_for_timeout(100)
+                except Exception:  # noqa: BLE001
+                    return
+            else:
+                try:
+                    page.wait_for_load_state("networkidle", timeout=max(1, min(250, int(left * 1000))))
+                    return                                        # the whole network is quiet
+                except PWTimeout:
+                    pass
+                except Exception:  # noqa: BLE001
+                    return
             STOP.check()
+
+    def calm(self, page, most_ms, least_ms=100):
+        """After a click: wait a moment, then only as long as something is still loading -
+        instead of a fixed pause every time."""
+        try:
+            page.wait_for_timeout(least_ms)
+            w = getattr(page, "_sg_net", None)
+            if w is None:
+                page.wait_for_timeout(max(0, most_ms - least_ms))
+                return
+            end = time.monotonic() + (most_ms - least_ms) / 1000
+            while time.monotonic() < end and (self.loading(page) or time.monotonic() - w[1][0] < 0.15):
+                page.wait_for_timeout(50)
+        except Exception:  # noqa: BLE001
+            pass
 
     @staticmethod
     def watch_net(page):
@@ -1841,47 +1952,74 @@ class Grabber:
 
         def start(r):
             if not background_request(r):
-                busy[id(r)] = r
+                busy[id(r)] = time.monotonic()
                 mark[0] = time.monotonic()
 
         def end(r):
             if busy.pop(id(r), None) is not None:
                 mark[0] = time.monotonic()
+
+        def moved(frame):
+            try:
+                if frame == page.main_frame:
+                    busy.clear()                  # a new page: the old one's requests are gone
+            except Exception:  # noqa: BLE001
+                pass
         page.on("request", start)
         page.on("requestfinished", end)
         page.on("requestfailed", end)
+        page.on("framenavigated", moved)
 
     @staticmethod
-    def net_quiet(page, quiet_for=0.5):
-        """Nothing but background traffic for half a second, and the page itself has loaded."""
+    def loading(page):
+        """Is something the page asked for still on its way? A request stopped by the guard, or
+        one that became a download, never reports back: after 8 seconds it no longer counts."""
         w = getattr(page, "_sg_net", None)
-        if not w or w[0] or time.monotonic() - w[1][0] < quiet_for:
+        if not w:
+            return False
+        now = time.monotonic()
+        for k, t in list(w[0].items()):
+            if now - t > 8:
+                w[0].pop(k, None)
+        return bool(w[0])
+
+    def net_quiet(self, page, quiet_for=0.5):
+        """Nothing but background traffic for a moment, and the page itself has loaded."""
+        w = getattr(page, "_sg_net", None)
+        if not w or self.loading(page) or time.monotonic() - w[1][0] < quiet_for:
             return False
         try:
             return page.evaluate("document.readyState") == "complete"
         except Exception:  # noqa: BLE001
             return False
 
+    SCROLL_JS = """() => {
+        let inner = 0;
+        window.scrollTo(0, document.body.scrollHeight);
+        document.querySelectorAll('*').forEach(el => {
+            if (el.scrollHeight > el.clientHeight + 50 && /(auto|scroll)/.test(getComputedStyle(el).overflowY)) {
+                el.scrollTop = el.scrollHeight; inner++; }
+        });
+        return [document.body.scrollHeight, window.innerHeight, inner];
+    }"""
+
     def scroll_everything(self, page):
-        """Scroll to the bottom (and inner scroll areas) so lazy content loads."""
+        """Scroll to the bottom (and inner scroll areas) so lazy content loads. Each step waits
+        only while something is loading; a page with nothing to scroll costs no time."""
         try:
-            page.evaluate("""async () => {
-                const sleep = ms => new Promise(r => setTimeout(r, ms));
-                let last = -1;
-                for (let i = 0; i < 60; i++) {
-                    window.scrollTo(0, document.body.scrollHeight);
-                    document.querySelectorAll('*').forEach(el => {
-                        if (el.scrollHeight > el.clientHeight + 50 &&
-                            /(auto|scroll)/.test(getComputedStyle(el).overflowY))
-                            el.scrollTop = el.scrollHeight;
-                    });
-                    await sleep(250);
-                    const h = document.body.scrollHeight;
-                    if (h === last) break;
-                    last = h;
-                }
-                window.scrollTo(0, 0);
-            }""")
+            if not page.evaluate("() => !!document.body"):
+                return
+            last = -1
+            for _ in range(60):
+                h, view, inner = page.evaluate(self.SCROLL_JS)
+                if h <= view + 4 and not inner and last < 0:
+                    break                                 # the whole page is in view already
+                self.calm(page, 1500, 120)
+                h = page.evaluate("() => document.body.scrollHeight")
+                if h == last:
+                    break
+                last = h
+            page.evaluate("() => window.scrollTo(0, 0)")
         except Exception:  # noqa: BLE001
             pass
 
@@ -1911,7 +2049,7 @@ class Grabber:
                 before = page.evaluate(size)
                 self.click_mark = len(self.responses)
                 page.locator("[data-sg-more]").first.click(timeout=3000)
-                page.wait_for_timeout(1500)
+                self.calm(page, 2500, 250)
                 if not self.same_page(page.url, url):
                     self.note_page(page.url, url, depth)
                     self.back_to(page, url)
@@ -1960,7 +2098,7 @@ class Grabber:
                 if el.count() and el.is_visible():
                     self.click_mark = len(self.responses)
                     el.click(timeout=1500, no_wait_after=True)
-                    page.wait_for_timeout(250)
+                    self.calm(page, 400, 60)
                     if not self.same_page(page.url, start):
                         self.note_page(page.url, start, depth)
                         self.back_to(page, start)
@@ -2018,7 +2156,7 @@ class Grabber:
                 before = page.evaluate(size)
                 self.click_mark = len(self.responses)
                 el.click(timeout=1500)
-                page.wait_for_timeout(450)
+                self.calm(page, 600, 150)
                 if not self.same_page(page.url, start):
                     self.note_page(page.url, start, depth)
                     self.back_to(page, start)
@@ -2499,9 +2637,9 @@ class Grabber:
             rel = Path(Path(folder).name)
         return self.out / "Files" / file_type(kind, name) / rel
 
-    def register_file(self, tmp, folder, kind, name, page_url):
+    def register_file(self, tmp, folder, kind, name, page_url, sha=None):
         """Move a finished download into place - or drop it if this exact file is already saved."""
-        sha = sha1_file(tmp)
+        sha = sha or sha1_file(tmp)
         size = tmp.stat().st_size
         with self.file_lock:                  # two agents never pick the same name for two files
             old = self.hashes.get(sha)
@@ -2523,12 +2661,12 @@ class Grabber:
     def speed(self):
         """Bytes a second over the last few seconds (all agents together)."""
         now = time.monotonic()
-        marks = self.__dict__.setdefault("_speed_marks", [])
-        total = getattr(self, "bytes_in", 0)
-        marks.append((now, total))
-        while len(marks) > 2 and now - marks[0][0] > 6:
-            marks.pop(0)
-        t0, b0 = marks[0]
+        with self.lock:
+            marks = self.__dict__.setdefault("_speed_marks", [])
+            marks.append((now, getattr(self, "bytes_in", 0)))
+            while len(marks) > 2 and now - marks[0][0] > 6:
+                marks.pop(0)
+            (t0, b0), total = marks[0], marks[-1][1]
         return (total - b0) / (now - t0) if now - t0 >= 1 else 0.0
 
     def download_file(self, url, kind, label, folder, page_url):
@@ -2538,6 +2676,7 @@ class Grabber:
         headers = {"Referer": page_url or self.start, "User-Agent": self.user_agent}
         tmp, done, size, encoded = None, 0, 0, False
         name = real = None
+        digest = hashlib.sha1()
         tries = slow = 0
         while True:
             tries += 1
@@ -2603,11 +2742,13 @@ class Grabber:
                     mode = "ab"                             # carrying on where it stopped
                 else:
                     done, mode = 0, "wb"                    # the site sent all of it again
+                    digest = hashlib.sha1()
                 try:
                     with open(tmp, mode) as f:
                         for chunk in r.iter_content(1024 * 256):
                             if chunk:
                                 f.write(chunk)
+                                digest.update(chunk)
                                 done += len(chunk)
                                 self.count_bytes(len(chunk))
                                 if STOP.halt.is_set():
@@ -2629,7 +2770,7 @@ class Grabber:
         if real == "images" and done < self.a.min_image_bytes:
             tmp.unlink(missing_ok=True)
             raise SkipFile("tiny image")
-        return self.register_file(tmp, folder, real, name, page_url)
+        return self.register_file(tmp, folder, real, name, page_url, sha=digest.hexdigest())
 
     def download_stream(self, url, folder, page_url):
         """HLS (.m3u8) / DASH (.mpd) streams of the site's own videos. Encrypted or DRM
@@ -2844,7 +2985,7 @@ class Grabber:
             except Exception:  # noqa: BLE001
                 pass
 
-    def guarded_click(self, page, ctx, locator, wait_ms, strict=False):
+    def guarded_click(self, page, ctx, locator, wait_ms, strict=False, least=250):
         """Click with the guard on. Returns (intercepted requests, browser downloads, new tabs).
         strict: also stop everything else the button sends except plain reads (icon-only buttons)."""
         self.guard_strict = strict
@@ -2855,12 +2996,22 @@ class Grabber:
         try:
             locator.scroll_into_view_if_needed(timeout=2000)
             locator.click(timeout=3000)
+            w = getattr(page, "_sg_net", None)
+            clicked = time.monotonic()
             waited = 0
             while waited < wait_ms:
-                page.wait_for_timeout(250)
-                waited += 250
+                page.wait_for_timeout(100)
+                waited += 100
                 if self.intercepted or len(self.pending_dl) > before_dl:
-                    page.wait_for_timeout(400)
+                    page.wait_for_timeout(300)
+                    break
+                # nothing asked for since the press, no new tab, same address: it did nothing more
+                if (w is not None and waited >= least and not self.loading(page) and w[1][0] < clicked
+                        and len(ctx.pages) == before_pages and page.url == self.guard_page):
+                    break
+                if w is not None and waited >= least + 100 and not self.loading(page) \
+                        and time.monotonic() - w[1][0] > 0.3 \
+                        and len(ctx.pages) == before_pages and page.url == self.guard_page:
                     break
         finally:
             self.guard_strict = False
@@ -2960,7 +3111,8 @@ class Grabber:
             self.click_mark = len(self.responses)
             try:
                 got = self.guarded_click(page, ctx, page.locator(f'[data-sg-btn="{c["i"]}"]').first,
-                                         4000 if is_dl else 1500, strict=bool(c.get("strict")))
+                                         4000 if is_dl else 1500, strict=bool(c.get("strict")),
+                                         least=700 if is_dl else 250)
             except Exception:  # noqa: BLE001
                 continue
             found += self.record_target(url, depth, via, *got)
@@ -3153,7 +3305,7 @@ class Grabber:
             before = strip_frag(page.url)
             self.click_mark = len(self.responses)
             page.locator(f'[data-sg-tab="{k}"]').first.click(timeout=2500)
-            page.wait_for_timeout(700)
+            self.calm(page, 1200, 200)
             now = strip_frag(page.url)
             if now != before:
                 n = normalize(now)
@@ -5233,8 +5385,13 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
                 self.pages.remove(e)
             except ValueError:
                 pass
-            if e.get("print") and self.prints.get(e["print"]) == url:
-                self.prints.pop(e["print"], None)
+            for k in [k for k, v in self.prints.items() if v == url]:
+                self.prints.pop(k, None)
+            for a in [a for a in self.pages if a.get("same_as") == url]:
+                self.pages.remove(a)
+                self.page_index.pop(a["url"], None)
+                if not any(q[0] == a["url"] for q in self.queue):
+                    self.queue.append([a["url"], a.get("parent"), a.get("depth", 1)])
 
     def requeue(self, url, parent, depth):
         with self.qlock:
@@ -5314,6 +5471,12 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
 
     def keep_page(self, page, ctx, url, parent, depth):
         """The page is open (at its own address): everything on it, then its copy."""
+        fp0 = self.fingerprint(page)
+        if fp0:                                  # the same as a page already saved? then that's all
+            first = self.prints.get("0" + fp0)
+            if first and first != url and first in self.page_index:
+                self.page_alias(url, parent, depth, first)
+                return
         self.load_everything(page, url, depth)
         for attempt in range(1, 4):
             if not self.error_page(page):
@@ -5340,6 +5503,8 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
             if first != url and (first in self.page_index or first in self.working):
                 self.page_alias(url, parent, depth, first)
                 return
+        if fp0:
+            self.prints.setdefault("0" + fp0, url)
         self.sync_cookies(ctx)
         try:
             self.process_page(page, ctx, url, parent, depth, fp=fp)
@@ -5423,6 +5588,75 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
             except Exception as e:  # noqa: BLE001
                 it["why"] = str(e)[:200]
 
+    # ---------- reading the source ahead of the browsers ----------
+    def start_scouts(self):
+        """While the agents' browsers work through the pages (opening every tab and button),
+        the pages' source code is read straight over the connection, several at once. That
+        finds the site's pages and the files they link to within minutes, so the downloads
+        don't wait for the browsers. The browsers still visit every page: nothing is left out,
+        things are only found sooner."""
+        self.scout_q, self.scouted, self.scout_stop = queue_mod.Queue(), set(), threading.Event()
+        for u, _, depth in list(self.queue):
+            self.scout_q.put((u, depth))
+        self.scout_threads = [threading.Thread(target=self.scout_loop, daemon=True, name=f"scout-{i + 1}")
+                              for i in range(max(1, self.a.scouts))]
+        for t in self.scout_threads:
+            t.start()
+
+    def stop_scouts(self):
+        self.scout_stop.set()
+        for t in self.scout_threads:
+            t.join(timeout=10)
+        self.scout_q = None
+
+    def scout_loop(self):
+        while not self.scout_stop.is_set() and not STOP.halt.is_set():
+            try:
+                url, depth = self.scout_q.get(timeout=0.5)
+            except queue_mod.Empty:
+                continue
+            if url in self.page_index or url in self.scouted or (
+                    self.a.max_depth is not None and depth > self.a.max_depth):
+                continue
+            try:
+                self.scout_one(url, depth)
+            except KeyboardInterrupt:
+                return
+            except Exception as e:  # noqa: BLE001   (the browser visits the page anyway)
+                if is_transient(e):
+                    NET.wait()
+
+    def scout_one(self, url, depth):
+        NET.ready()
+        with self.http.get(url, headers={"Referer": self.start, "User-Agent": self.user_agent,
+                                         "Accept": "text/html,application/xhtml+xml"},
+                           stream=True, timeout=(15, 60), allow_redirects=True) as r:
+            if r.status_code == 429:
+                ra = r.headers.get("retry-after", "")
+                NET.slow_down(min(int(ra), 120) if ra.isdigit() else 20)
+                return
+            ct = r.headers.get("content-type", "")
+            if r.status_code >= 400 or not ct.startswith(("text/html", "application/xhtml")):
+                return                                    # not a page: the browser finds out what it is
+            if int(r.headers.get("content-length") or 0) > 8_000_000:
+                return
+            final = normalize(r.url)
+            if not final or urlparse(final).netloc.lower() not in self.allowed_hosts:
+                return                                    # sent somewhere else (a sign-in service)
+            text = r.text
+        if (re.search(r"<input[^>]+type=[\"']?password", text, re.I)
+                and urlparse(final).path.rstrip("/") != urlparse(url).path.rstrip("/")):
+            return                                        # the login page instead: not signed in here
+        parser = SourceLinks(r.url)
+        try:
+            parser.feed(text)
+        except Exception:  # noqa: BLE001
+            pass
+        self.record_found(parser.found, url, depth)
+        for fu, k in self.files_in_text([text], url):
+            self.add_item(fu, k, url, how="data")
+        self.scouted.add(url)
+
     # ---------- step 1, with several agents side by side ----------
     def map_phase(self, page, ctx):
         early = self.early_downloads_allowed()
@@ -5443,6 +5677,10 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
                 t = threading.Thread(target=self.agent_thread, args=(k, "map"), daemon=True, name=f"agent-{k + 1}")
                 t.start()
                 threads.append(t)
+        scout = not self.a.no_scout and self.a.scouts > 0
+        if scout:
+            log("  The pages' source code is read ahead of the browsers, so pages and files are found sooner.")
+            self.start_scouts()
         if early:
             self.start_early_downloads()
         ok = False
@@ -5451,6 +5689,8 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
             ok = True
         finally:
             STOP.halt.set()                         # every agent stops (they're done, or the run is)
+            if scout:
+                self.stop_scouts()
             if early and not ok:
                 self.stop_early_downloads()         # stopping: files on their way stop too
             for t in threads:
@@ -5459,7 +5699,8 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
             if early and ok:
                 self.stop_early_downloads()
         if self.need_signin:
-            raise self.need_signin
+            e, self.need_signin = self.need_signin, None
+            raise e
         if self.queue and not (self.a.max_pages and len(self.pages) >= self.a.max_pages):
             return                                   # something stopped it: carry on next time
         self.phase = "list"
@@ -5877,8 +6118,10 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                 pool.shutdown(wait=True, cancel_futures=not ok)
                 for t in threads:
                     t.join(timeout=None if ok else 30)
-                if not ok:
-                    STOP.halt.clear()
+                STOP.halt.clear()
+            if self.need_signin:                       # an agent was logged out and needs you
+                e, self.need_signin = self.need_signin, None
+                raise e
             if self.limit_hit:
                 break
         STATUS.done()
@@ -5977,6 +6220,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         if self.limit_hit or STOP.halt.is_set():
             return
         busy = set(self.working)
+        scouted = getattr(self, "scouted", None) or ()
         pack_pages = set()
         for iid, f in list(self.early_busy.items()):
             it = self.items.get(iid)
@@ -5984,7 +6228,8 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                 pack_pages |= set(it.get("pages") or []) | {it.get("page")}
         cands = [it for it in self.items.values()
                  if it["status"] == "listed" and it["id"] not in self.early_busy and self.http_ok(it)
-                 and it.get("page") in self.page_index and it.get("page") not in busy]
+                 and ((it.get("page") in self.page_index and it.get("page") not in busy)
+                      or it.get("page") in scouted)]
         cands.sort(key=self.download_order)
         for it in cands:
             pages = set(it.get("pages") or []) | {it.get("page")}
@@ -6116,7 +6361,10 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                     if not os.path.splitext(name)[1]:
                         name += Path(rel).suffix
                     tmp = self.tmp_path(name)
-                    shutil.copyfile(self.out / rel, tmp)
+                    try:
+                        os.link(self.out / rel, tmp)           # no extra space where the disk allows it
+                    except OSError:
+                        shutil.copyfile(self.out / rel, tmp)
                     info = self.register_file(tmp, folder, "images", safe_name(name, 100), it["page"])
                     used_net = False
             if info is None and it["kind"] == "documents" and not self.is_pack(it):
@@ -6378,17 +6626,21 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                 if not p.exists():
                     swap[os.path.normcase(str(p))] = self.out / it["path"]
         attr = re.compile(r'(\s(?:href|src|poster|data)=")([^"]*)(")')
+        btn_by_page, vids_by_page = {}, {}
+        for it in saved.values():
+            for v in it.get("vias") or []:
+                for k in (v.get("key"), v.get("parent")):
+                    if k:
+                        btn_by_page.setdefault(v.get("page"), {}).setdefault(k, []).append(it["path"])
+            if it["kind"] in ("videos", "stream"):
+                for pg in it.get("pages") or []:
+                    vids_by_page.setdefault(pg, []).append(it["path"])
         for entry in self.pages:
+            if entry.get("same_as") or not entry.get("offline_files"):
+                continue
             odir = self.offline_dir(entry["url"])
-            btn_paths = {}
-            for it in saved.values():
-                for v in it.get("vias") or []:
-                    if v.get("page") == entry["url"]:
-                        for k in (v.get("key"), v.get("parent")):
-                            if k:
-                                btn_paths.setdefault(k, []).append(it["path"])
-            vids = [it["path"] for it in saved.values()
-                    if it["kind"] in ("videos", "stream") and entry["url"] in (it.get("pages") or [])]
+            btn_paths = btn_by_page.get(entry["url"], {})
+            vids = vids_by_page.get(entry["url"], [])
             for name in entry.get("offline_files") or []:
                 f = odir / name
                 if not f.exists():
@@ -6889,7 +7141,10 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         """A browser with everything the agent listens to. Returns (browser, context, page)."""
         own = {"executable_path": os.environ["CEREBRO_BROWSER"]} if os.environ.get("CEREBRO_BROWSER") else {}
         browser = pw.chromium.launch(
-            headless=headless, args=["--mute-audio", "--autoplay-policy=no-user-gesture-required"],
+            headless=headless, args=["--mute-audio", "--autoplay-policy=no-user-gesture-required",
+                                     # a hidden or covered window works at full speed
+                                     "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
+                                     "--disable-backgrounding-occluded-windows"],
             handle_sigint=False, **own)   # Ctrl+C: the program finishes its reports, then closes the browser
         ctx_args = {"viewport": {"width": 1400, "height": 900}, "accept_downloads": True}
         if state:
@@ -6906,6 +7161,13 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
             page = ctx.new_page()
             self.user_agent = ctx_args["user_agent"]
         ctx.add_init_script("window.print = function () {};")   # no print dialogs
+        if not getattr(self.a, "keep_trackers", False):         # analytics, ads, chat widgets: never
+            def no_tracker(route):                              # part of the site's content
+                try:
+                    route.abort()
+                except Exception:  # noqa: BLE001
+                    pass
+            ctx.route(TRACKER_URL, no_tracker)
 
         def on_dialog(d):
             msg = d.message or ""
@@ -7432,6 +7694,11 @@ def main():
     ap.add_argument("--keep-login", action="store_true",
                     help="At the end, keep the saved login without asking (for the next run)")
     ap.add_argument("--no-early", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--no-scout", action="store_true",
+                    help="Don't read the pages' source code ahead of the browsers")
+    ap.add_argument("--scouts", type=int, default=4, help="Pages whose source is read at the same time (default 4)")
+    ap.add_argument("--keep-trackers", action="store_true",
+                    help="Let pages load their analytics, ads and chat widgets (left out by default: faster)")
     ap.add_argument("--rclone", help="After finishing, upload with rclone, e.g. gdrive:SiteBackup")
     ap.add_argument("--only-under", help="Only pages whose address starts with this, e.g. /courses/")
     ap.add_argument("--also-host", action="append",
