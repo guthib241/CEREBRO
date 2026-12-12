@@ -9,7 +9,11 @@
 
 This program opens a browser window, logs in to your site, and works in **four steps**:
 
-1. **MAP**: it visits **every page** once and finds everything, but downloads nothing yet.
+1. **MAP**: several **agents** (hidden browsers, `--agents`) visit **every page** once, side
+   by side, and find everything.
+   * With no download limit to keep to, a page's files start downloading as soon as that page
+     is done, while the agents carry on with the other pages. With a limit (or `--review`), it
+     downloads nothing yet.
    * It reads each page three ways: the page source, the page as shown, and the data the
      page loads in the background (what *Inspect › Network* shows).
    * It follows every link and opens every tab, "Show more" and "Load more", and every
@@ -30,8 +34,10 @@ This program opens a browser window, logs in to your site, and works in **four s
 2. **LIST**: it writes **one list of everything found, with counts**: pages, documents
    (PDF / Word / PowerPoint / Excel / ZIP packs), presentations, images, videos, Vimeo/YouTube
    videos and outside websites. You can check the list first, and leave things out.
-3. **DOWNLOAD**: it downloads everything on the list **one file at a time, with a pause
-   between files** (3 seconds by default).
+3. **DOWNLOAD**: it downloads everything on the list **several files at once** (6 by
+   default, `--downloads`), at your connection's full speed, so the faster the connection,
+   the sooner it's done. If the connection drops in the middle of a file, it carries on from
+   where the file stopped.
    * **"Download all resources" and other packs come first.** Then every file that is
      already inside a pack is **taken from the pack instead of being downloaded again**.
      One download covers the whole Print section. Anything not in the pack is still
@@ -40,8 +46,11 @@ This program opens a browser window, logs in to your site, and works in **four s
      the next run.
    * If a link has expired, it gets a fresh one. If a file came from a button, it presses
      the button again.
-4. **CHECK**: it connects the offline copy to the saved files and compares what was saved
-   with the list. The result is **COMPLETE**, or a list of exactly what is missing.
+4. **CHECK**: it goes over **every link in the offline copy**: each one opens the saved
+   page or file (also the site's own `/wp-content/...` style links to logos, arrows and
+   buttons), or the live site if that one wasn't saved, so **no link leads nowhere**. Then it
+   compares what was saved with the list. The result is **COMPLETE**, or a list of exactly
+   what is missing.
 
 | On the website | What you get |
 |---|---|
@@ -51,6 +60,7 @@ This program opens a browser window, logs in to your site, and works in **four s
 | **Interactive presentations**: "Presentation: …" with **Get started**, and classroom presentation mode | Stepped through **slide by slide**: a picture of each slide, the text of each slide, **one PDF of all slides**, and an offline slide viewer. With **Show interactive elements**, it opens **every hand-icon spot on every slide** and keeps a picture of what each one shows: pop-ups, and slides you can only reach through a spot. Worksheets and videos shown on slides go on the list too |
 | Pages, tabs, section buttons, accordions, ⌄ buttons, "Load more" lists, "Read more" buttons, cards | The full text of every page, tab and section, screenshots, and a working offline copy |
 | Images, the site's own audio and video files | Saved |
+| **Every other kind of file**: Excel and other office files, e-books, data and calendar files, archives and installers, design, 3D and CAD files, code, Scratch, GeoGebra and H5P files, and anything else a link or a button gives | Saved under its real name, sorted into the type folders |
 | Videos played through **Vimeo / YouTube** (CPD, learner demos, walkthroughs) | **Listed, not downloaded.** Title, page and link of every video in `streamed_videos.csv`; in the offline copy they play when you're online |
 | Links to other websites | The website and the links, in `outside_websites.csv` (not visited) |
 | Tests and quizzes | Questions and answer options (it never submits anything) |
@@ -77,7 +87,8 @@ SiteBackup/                          (inside your Google Drive folder)
   streamed_videos.csv                ← every Vimeo / YouTube video, with page and link
   outside_websites.csv               ← every other website the pages link to
   ZIP_CONTENTS.csv                   ← what's inside each ZIP pack
-  NOT_SAVED.md                       ← anything not saved, and why
+  NOT_SAVED.md                       ← a short summary of anything not saved, and why
+  NOT_SAVED.csv                      ← the same, one row per page or file
 
   Files/                             ← EVERY downloaded file, one folder for each type:
     PDF/                     units/art/lesson-3/Types of lines - activity.pdf …
@@ -94,7 +105,7 @@ SiteBackup/                          (inside your Google Drive folder)
     units/art/lesson-3/
       Lesson 3 Types of lines.md     ← all the text, every tab and section included
       test.md                        ← quiz questions and options
-      screenshot.png, screenshot - tab 3 Print.png …
+      screenshot.jpg, screenshot - tab 3 Print.jpg …
       page - as shown.html           ← the page as the browser showed it (Inspect › Elements)
       page - original source.html    ← exactly what "View page source" shows
       network log.json               ← every request the page made (Inspect › Network)
@@ -138,7 +149,10 @@ answer and asks again, with an explanation, if something can't work.
 6. **Hide the browser after you log in?**: `y` (best for Remote Desktop and overnight)
 7. **When the download limit is used up, wait and carry on by itself?**: `y` to keep going
    day after day without you
-8. **Username** and **password**: you type these into the program on your own computer. The
+8. **How many agents at the same time?**: each agent is a hidden browser working on its own
+   pages. More is faster but needs a stronger computer. Press Enter for the suggestion it
+   shows (about one for every two processor cores)
+9. **Username** and **password**: you type these into the program on your own computer. The
    password stays hidden while you type and is never written to a file. It's kept only in
    memory while the program runs, so it can sign in again by itself if the site logs it
    out in the night.
@@ -171,14 +185,15 @@ itself (if you said `y` to question 6) and the work starts.
 
 * **In the window**, a line shows which of the four steps it's on (Map, List, Download,
   Check), each page and file gets one short line, and the bottom line keeps updating: a
-  progress bar for all pages or all files, the page or file it's on, and, while downloading,
-  about how long is left. At the end a summary shows what was saved and where.
+  progress bar for all pages or all files, how many agents are busy, and, while downloading,
+  the speed and about how long is left. If the internet drops, that line says so and for how
+  long, and a line appears when it's back. At the end a summary shows what was saved and where.
   The colours and the CEREBRO wordmark appear only in a terminal. When the output goes to
   a file, or the `NO_COLOR` environment variable is set, it prints plain text with two
   progress bars instead:
   ```
-  ALL PAGES [█████░░░░░░░░░░░]  33% 6/18  |  THIS PAGE [████████████░░░░]  75% presentations
-  ALL FILES [██████████░░░░░░]  60% 18/30  |  now: Lesson plan.pdf
+  ALL PAGES [█████░░░░░░░░░░░]  33% 6/18  |  3 of 3 agents busy   12 files saved · 3.4 MB/s
+  ALL FILES [██████████░░░░░░]  60% 18/30  |  3.6 MB/s  |  about 4 min left
   ```
   `_agent_state/log.txt` is always plain text.
 * **`CHECKLIST.html`** (open it in your browser while it runs) shows the **main site → its
@@ -194,11 +209,22 @@ itself (if you said `y` to question 6) and the work starts.
 its own status, so a page is never mapped twice and a file is **never downloaded twice**,
 however many times you run it.
 
-**If something goes wrong** (the internet drops, the browser crashes, the site is slow),
-it saves everything, waits 30 seconds and **carries on by itself from where it stopped**.
-It tries up to 5 times in a row; as long as it keeps getting further, it keeps going. If
-the site logs it out, it **signs in again by itself**. Only if the site wants something it
-can't do (a code, a captcha) does it open the browser window for you.
+**If the internet drops**, every agent waits for it to come back (the window says so and
+for how long), then carries on with the same page or file. Nothing is skipped because of it,
+and a download carries on from where it stopped instead of starting over. If the site is busy
+for a moment (an error 5xx) or asks to slow down, it waits and tries again. Pages and files
+that still fail get **one more try at the end**.
+
+**If something else goes wrong** (the browser crashes, an unexpected error), it saves
+everything, waits 30 seconds and **carries on by itself from where it stopped**. It tries up
+to 5 times in a row; as long as it keeps getting further, it keeps going. If the site logs it
+out, it **signs in again by itself**. Only if the site wants something it can't do (a code, a
+captcha) does it open the browser window for you.
+
+**The same page under several addresses** (one "Page not found" page behind many links, a
+redirect, an account page with ten tabs in its address) is saved once, and links to the other
+addresses open that copy. A link to a page the site doesn't have (it answers "not found") is
+noted, not saved.
 
 **What it couldn't do** is listed at the end, both in the window and in **`TO DO BY HAND.html`**.
 Only real problems are listed: a file that failed 3 times, a page that never opened, or a
@@ -206,9 +232,11 @@ presentation it couldn't step through. Each one has **the exact link**, what to 
 which folder to save the file in. Tick each one off as you do it: the page remembers the ticks. Files that are only waiting for your download allowance
 aren't listed, because the agent gets those by itself next time.
 
-**How long:** mapping takes about 10–60 seconds per page. Downloading takes a few seconds
-per file, because it pauses between files on purpose. A big site can take a night or more,
-so keep the laptop plugged in and set it not to sleep.
+**How long:** two things happen at the same time. The files take about as long as your
+connection needs for them (5 GB at 30 Mbps is about 23 minutes of downloading), and the
+pages take a few seconds each, shared between the agents. A faster connection or more agents
+make it quicker. A site with a download limit takes as many days as the limit needs, so keep
+the laptop plugged in and set it not to sleep.
 
 **Stopping and continuing:** press **Ctrl+C** at any time. If the browser is in the middle
 of something, it finishes that first (a second or two), then saves everything, brings
@@ -261,6 +289,10 @@ At the end it:
 * tries again **every page and file that failed** (expired links get a fresh link; files
   from buttons get the button pressed again; refused files are tried through the
   logged-in browser)
+* points **every link in the offline copy** at the saved page or file, or at the live site
+  if that one wasn't saved, and fetches again any logo, picture or style that failed before
+* writes **`NOT_SAVED.md`**: one short table first (saved and not saved, for pages and
+  files), then what wasn't saved and why; every address is in `NOT_SAVED.csv`
 * checks every saved file is really on disk and not empty
 * checks every page has its offline copy
 * writes **COMPLETENESS_CHECK.md**: the list count next to the saved count for each type,
@@ -342,7 +374,11 @@ python cerebro.py https://site.com/dashboard --login-url https://site.com/login 
 | `--list-only` | off | Only map the site and make the list; download on a later run |
 | `--max-downloads N` | `0` (no limit) | Your download allowance per period; the rest waits for the next run |
 | `--limit-period` | `day` | When your allowance resets: `day`, `week`, `month` or `run` |
-| `--download-delay S` | `3` | Seconds to wait between file downloads |
+| `--agents N` | about one for every two processor cores (2 to 6) | How many agents (hidden browsers) work side by side. More is faster but needs a stronger computer |
+| `--downloads N` | `6` | How many files download at the same time |
+| `--download-delay S` | `0` | Seconds each download lane waits after a file, to go easy on a slow site |
+| `--forget-login` | off | At the end, delete the saved login from this computer without asking |
+| `--keep-login` | off | At the end, keep the saved login without asking |
 | `--keep-going` | off | When the limit is used up, wait for it to reset and carry on |
 | `--hide-browser` | off | After you sign in, work with a hidden browser |
 | `--headless` | off | Hide the browser window from the start (only after a first run that saved the login) |
@@ -351,8 +387,8 @@ python cerebro.py https://site.com/dashboard --login-url https://site.com/login 
 | `--skip REGEX` | none | Leave out matching pages, e.g. `"forum\|blog"` |
 | `--max-pages N` | `0` (no limit) | Stop mapping after this many pages |
 | `--max-depth N` | no limit | How many links deep to follow from the start page |
-| `--delay S` | `1` | Seconds to wait on each page while mapping (raise it for slow sites) |
-| `--workers N` | `3` | Design files (CSS, JavaScript, fonts) fetched at the same time |
+| `--delay S` | `0` | Extra seconds to wait on each page while mapping (it already waits until the page has loaded) |
+| `--workers N` | `8` | Design files (CSS, pictures, fonts) each agent fetches at the same time |
 | `--max-expand N` | `150` | Most accordions and "Show more" sections opened per page |
 | `--max-load-more N` | `100` | Most presses of "Load more" per page |
 | `--max-buttons N` | `150` | Most download and video buttons pressed per page while mapping |
@@ -373,10 +409,20 @@ python cerebro.py https://site.com/dashboard --login-url https://site.com/login 
 `python cerebro.py --help` prints the same list.
 
 ## Keep private
-`SiteBackup/_agent_state/login_session.json` holds your logged-in session, so anyone with
-it could use your account. Don't share the SiteBackup folder until you've deleted
-`_agent_state`. You can delete it once the check says COMPLETE. Sign-in data from the
-site, such as tokens, is never written into `source/` or the network logs.
+Your login (the site's cookies) is **never kept in the SiteBackup folder**, so the folder is
+safe to keep in Google Drive or to share. It's kept in a private folder on your computer:
+`%LOCALAPPDATA%\CEREBRO` on Windows, `~/Library/Application Support/CEREBRO` on a Mac,
+`~/.local/state/cerebro` on Linux. When a run finishes, it asks:
+
+* **Delete your login from this computer now?** `y` deletes it; you sign in again next time.
+* **Also delete CEREBRO's working files for this copy?** (only when the check says COMPLETE)
+  `y` leaves just the copy itself; `n` keeps the progress notes, so a later run only fetches
+  what's new.
+
+`--forget-login` and `--keep-login` answer the first question for you. A copy made by an
+older version that kept the login in `_agent_state` has it moved out on the next run.
+Sign-in data from the site, such as tokens, is never written into `source/` or the network
+logs.
 
 Only use this on a site whose content you're allowed to keep. Teacher resource platforms
 usually license their materials for your own school's use, so keep the copy for that.

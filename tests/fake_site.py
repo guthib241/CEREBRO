@@ -1,0 +1,344 @@
+"""A fake members-only teaching site, with the problems real ones have, on purpose.
+
+  python3 tests/fake_site.py PORT [--subjects 4 --units 3 --lessons 4 --file-kb 60 --mbps 0
+                         --outage START,SECONDS --fail 8 --cut 10 --log FILE]
+
+What it has (each one went wrong on a real site once):
+  - WordPress-style '/wp-content/uploads/...' logos, arrows and buttons on every page, a
+    stylesheet with '/wp-content/...' pictures and a font in it, lazy pictures (data-src)
+  - downloads through '/file-download.php?id=...' with the real name in Content-Disposition
+  - '/my-account/?tab=1..10' (the same page ten times), '/missing-N' (404 'Page not found')
+    and '/old-page-N' (the same 'Page not found' page, but answered with 200)
+  - '/go/<lesson>' redirects to the lesson
+  - --outage: for SECONDS, starting START seconds after the first request, every connection is
+    dropped (like the internet going away); --fail: that share (%) of pages, files and pictures
+    answer 503 the first time; --cut: that share of files stop half way the first time
+  - --mbps: everything shares one connection of that speed (like home Wi-Fi)
+"""
+import argparse
+import hashlib
+import io
+import random
+import threading
+import time
+import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, quote, urlparse
+
+ap = argparse.ArgumentParser()
+ap.add_argument("port", type=int)
+ap.add_argument("--subjects", type=int, default=4)
+ap.add_argument("--units", type=int, default=3)
+ap.add_argument("--lessons", type=int, default=4)
+ap.add_argument("--file-kb", type=int, default=60)
+ap.add_argument("--mbps", type=float, default=0)
+ap.add_argument("--outage", default="")
+ap.add_argument("--fail", type=int, default=0)
+ap.add_argument("--cut", type=int, default=0)
+ap.add_argument("--log", default="/tmp/kapow-requests.log")
+A = ap.parse_args()
+
+SUBJECTS = ["Art and design", "Computing", "Science", "History", "Music", "Geography"][:A.subjects]
+RES = [("Lesson plan", ".pdf"), ("Activity sheet", ".docx"), ("Presentation", ".pptx")]
+LOCK = threading.Lock()
+FIRST = [None]
+SEEN = {}
+
+
+def slug(t):
+    return t.lower().replace(" ", "-")
+
+
+def lessons():
+    for si, s in enumerate(SUBJECTS):
+        for u in range(1, A.units + 1):
+            for n in range(1, A.lessons + 1):
+                yield si, s, u, n
+
+
+def lesson_url(s, u, n):
+    return f"/subjects/{slug(s)}/unit-{u}/lesson-{n}/"
+
+
+FILES = {}          # id -> (name, size)
+for si, s, u, n in lessons():
+    for ri, (r, ext) in enumerate(RES):
+        fid = f"{si}{u:02d}{n:02d}{ri}"
+        size = int(A.file_kb * 1024 * (0.6 + 0.8 * random.Random(fid).random()))
+        FILES[fid] = (f"{s} Y{u} L{n} - {r}{ext}", size)
+
+
+class Bucket:
+    """One shared connection of a set speed."""
+
+    def __init__(self, mbps):
+        self.rate = mbps * 1e6 / 8
+        self.lock = threading.Lock()
+        self.t = time.monotonic()
+        self.tokens = 0.0
+
+    def take(self, n):
+        if not self.rate:
+            return
+        with self.lock:
+            now = time.monotonic()
+            self.tokens = min(self.rate * 0.2, self.tokens + (now - self.t) * self.rate)
+            self.t = now
+            self.tokens -= n
+            wait = -self.tokens / self.rate if self.tokens < 0 else 0.0
+        if wait > 0:
+            time.sleep(wait)
+
+
+BUCKET = Bucket(A.mbps)
+
+
+def unlucky(key, pct):
+    return pct and int(hashlib.md5(key.encode()).hexdigest(), 16) % 100 < pct
+
+
+def outage_now():
+    if not A.outage or FIRST[0] is None:
+        return False
+    start, dur = (float(x) for x in A.outage.split(","))
+    t = time.monotonic() - FIRST[0]
+    return start <= t < start + dur
+
+
+def head(title):
+    return f"""<!doctype html><html><head><meta charset="utf-8"><title>{title} | Kapow-like</title>
+<link rel="stylesheet" href="/wp-content/themes/kapow/style.css">
+<link rel="icon" href="/wp-content/uploads/2023/05/favicon.png"></head><body>
+<header><a href="/dashboard"><img class="logo" src="/wp-content/uploads/2023/05/Logo-white.svg" alt="Kapow"></a>
+<nav>""" + "".join(f'<a href="/subjects/{slug(s)}/"><img src="/wp-content/uploads/icons/arrow-right.svg" alt="">{s}</a>'
+                  for s in SUBJECTS) + """<a href="/my-account/?tab=1">My account</a><a href="/logout">Log out</a></nav></header><main>"""
+
+
+FOOT = """</main><footer><img src="/wp-content/uploads/2023/05/footer-logo.svg" alt=""><a href="/missing-1">Help</a>
+<a href="/old-page-1">Old resources</a></footer></body></html>"""
+
+
+def lesson_page(si, s, u, n):
+    links = "".join(
+        f'<li><a class="btn" href="/file-download.php?id={si}{u:02d}{n:02d}{ri}">'
+        f'<img src="/wp-content/uploads/icons/download.svg" alt="">Download {r}</a></li>'
+        for ri, (r, ext) in enumerate(RES))
+    nxt = lesson_url(s, u, n + 1) if n < A.lessons else f"/subjects/{slug(s)}/unit-{u}/"
+    return head(f"{s} Y{u} lesson {n}") + f"""
+<h1>{s}: unit {u}, lesson {n}</h1>
+<div role="tablist"><button role="tab" aria-selected="true" aria-controls="p1">Learning</button>
+<button role="tab" aria-selected="false" aria-controls="p2" onclick="document.getElementById('p1').hidden=true;document.getElementById('p2').hidden=false">Resources</button></div>
+<section id="p1"><p>In this lesson pupils explore {s.lower()} through hands-on activities, unit {u} lesson {n}.</p>
+<img class="hero" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" data-src="/wp-content/uploads/lessons/{si}-{u}-{n}.png" alt="Lesson picture"></section>
+<section id="p2" hidden><ul class="res">{links}</ul></section>
+<ul class="res-visible">{links}</ul>
+<p><a href="{nxt}">Next <img src="/wp-content/uploads/icons/arrow-right.svg" alt=""></a>
+<a href="/go/{si}-{u}-{n}">Short link to this lesson</a>
+<a href="/my-account/?tab={(n % 10) + 1}">Saved lessons</a> <a href="/missing-{(n % 10) + 1}">Teacher guide</a>
+<a href="/old-page-{(u % 10) + 1}">Archived version</a></p>""" + FOOT
+
+
+def unit_page(si, s, u):
+    items = "".join(f'<li><a href="{lesson_url(s, u, n)}">Lesson {n}</a></li>' for n in range(1, A.lessons + 1))
+    return head(f"{s} unit {u}") + f"""<h1>{s} unit {u}</h1><ul>{items}</ul>
+<p><a class="btn" href="/file-download.php?id=pack-{si}-{u}">Download all resources (ZIP)</a></p>""" + FOOT
+
+
+def subject_page(si, s):
+    items = "".join(f'<li><a href="/subjects/{slug(s)}/unit-{u}/">Unit {u}</a></li>' for u in range(1, A.units + 1))
+    return head(s) + f"<h1>{s}</h1><ul>{items}</ul>" + FOOT
+
+
+NOT_FOUND = head("Page not found") + "<h1>Page not found</h1><p>Sorry, we couldn't find that page.</p>" + FOOT
+
+
+def svg(label, colour):
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="120" height="40"><rect width="120" height="40" '
+            f'rx="8" fill="{colour}"/><text x="60" y="26" font-size="14" text-anchor="middle" '
+            f'fill="#fff">{label}</text></svg>').encode()
+
+
+def png(seed, w=64, h=64):
+    import struct
+    import zlib
+    rng = random.Random(seed)
+    c = bytes([rng.randrange(256) for _ in range(3)])
+    raw = b"".join(b"\x00" + c * w for _ in range(h))
+
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+CSS = b"""body{font-family:'Kapow',sans-serif;background:#fff url(/wp-content/uploads/2023/05/bg-pattern.png) repeat}
+@font-face{font-family:'Kapow';src:url(/wp-content/themes/kapow/fonts/kapow.woff2) format('woff2')}
+header{background:#1d2b64 url("/wp-content/uploads/2023/05/header-wave.svg") no-repeat}
+.btn{display:inline-block;padding:6px 10px;border-radius:6px;background:#ff3b5c;color:#fff}
+.logo{height:40px}nav a{margin:0 6px}"""
+
+
+def file_body(fid, size):
+    rng = random.Random(fid)
+    name = FILES[fid][0]
+    start = b"%PDF-1.4\n" if name.endswith(".pdf") else b"PK\x03\x04"
+    block = bytes(rng.randrange(256) for _ in range(4096))
+    reps = size // len(block) + 1
+    return (start + block * reps)[:size]
+
+
+def pack_body(si, u):
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr(f"{SUBJECTS[si]} unit {u} overview.pdf", b"%PDF-1.4\n" + b"x" * 5000)
+        z.writestr(f"{SUBJECTS[si]} unit {u} vocabulary.pdf", b"%PDF-1.4\n" + b"y" * 3000)
+    return out.getvalue()
+
+
+class H(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, fmt, *args):
+        pass
+
+    def note(self, code):
+        with LOCK, open(A.log, "a") as f:
+            f.write(f"{time.time():.3f} {self.command} {self.path} {code} {self.headers.get('Range', '')}\n")
+
+    def logged_in(self):
+        return "sid=ok" in (self.headers.get("Cookie") or "")
+
+    def send(self, code, body=b"", ctype="text/html; charset=utf-8", headers=None, cut=False):
+        self.note(code)
+        if isinstance(body, str):
+            body = body.encode()
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        if self.command == "HEAD":
+            return
+        end = len(body) // 2 if cut else len(body)
+        for i in range(0, end, 65536):
+            piece = body[i:min(i + 65536, end)]
+            BUCKET.take(len(piece))
+            self.wfile.write(piece)
+        if cut:
+            self.wfile.flush()
+            self.close_connection = True
+            self.connection.shutdown(2)
+
+    def first_time(self, key):
+        with LOCK:
+            SEEN[key] = SEEN.get(key, 0) + 1
+            return SEEN[key] == 1
+
+    def do_HEAD(self):
+        self.do_GET()
+
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        self.rfile.read(n)
+        if urlparse(self.path).path == "/login":
+            return self.send(303, b"", headers={"Location": "/dashboard", "Set-Cookie": "sid=ok; Path=/"})
+        self.send(204)
+
+    def do_GET(self):
+        with LOCK:
+            if FIRST[0] is None:
+                FIRST[0] = time.monotonic()
+        if outage_now():                         # the internet is gone: nothing comes back
+            self.note("DROP")
+            self.close_connection = True
+            try:
+                self.connection.shutdown(2)
+            except OSError:
+                pass
+            return
+        u = urlparse(self.path)
+        path, q = u.path, parse_qs(u.query)
+        if path.startswith("/wp-content/"):
+            if self.command == "GET" and unlucky(path, A.fail) and self.first_time(path):
+                return self.send(503, "busy")
+            if path.endswith(".css"):
+                return self.send(200, CSS, "text/css")
+            if path.endswith(".svg"):
+                name = path.rsplit("/", 1)[-1].split(".")[0]
+                return self.send(200, svg(name[:10], "#%06x" % (int(hashlib.md5(name.encode()).hexdigest(), 16) % 0xffffff)),
+                                 "image/svg+xml")
+            if path.endswith(".png"):
+                return self.send(200, png(path), "image/png")
+            if path.endswith(".woff2"):
+                return self.send(200, b"wOF2" + b"\0" * 2000, "font/woff2")
+            return self.send(404, "no")
+        if path == "/login":
+            return self.send(200, """<!doctype html><title>Log in</title><form method=post action=/login>
+<input name=user type=text placeholder=Email><input name=pass type=password><button>Log in</button></form>""")
+        if path == "/logout":
+            return self.send(303, b"", headers={"Location": "/login", "Set-Cookie": "sid=; Path=/; Max-Age=0"})
+        if not self.logged_in():
+            return self.send(302, b"", headers={"Location": "/login"})
+        if path == "/file-download.php":
+            fid = (q.get("id") or [""])[0]
+            if fid.startswith("pack-"):
+                _, si, u = fid.split("-")
+                body = pack_body(int(si), int(u))
+                name = f"{SUBJECTS[int(si)]} unit {u} - all resources.zip"
+            elif fid in FILES:
+                name, size = FILES[fid]
+                body = file_body(fid, size)
+            else:
+                return self.send(404, NOT_FOUND)
+            key = "dl" + fid
+            if self.command == "GET" and unlucky(key, A.fail) and self.first_time(key):
+                return self.send(503, "The server is busy")
+            hdr = {"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}", "Accept-Ranges": "bytes"}
+            rng = self.headers.get("Range")
+            if rng and rng.startswith("bytes="):
+                start = int(rng[6:].split("-")[0] or 0)
+                hdr["Content-Range"] = f"bytes {start}-{len(body) - 1}/{len(body)}"
+                return self.send(206, body[start:], "application/octet-stream", hdr)
+            cut = self.command == "GET" and len(body) > 100000 and unlucky("cut" + fid, A.cut) and self.first_time("cut" + fid)
+            return self.send(200, body, "application/octet-stream", hdr, cut=cut)
+        if not path.endswith("/") and "." not in path.rsplit("/", 1)[-1] and path not in ("/dashboard", "/login") \
+                and not path.startswith(("/missing-", "/old-page-", "/go/")):
+            loc = path + "/" + ("?" + u.query if u.query else "")     # like WordPress: add the slash
+            return self.send(301, b"", headers={"Location": loc})
+        if path.startswith("/missing-"):
+            return self.send(404, NOT_FOUND)
+        if path.startswith("/old-page-"):
+            return self.send(200, NOT_FOUND)
+        if path.startswith("/go/"):
+            si, u, n = (int(x) for x in path[4:].split("-"))
+            return self.send(301, b"", headers={"Location": lesson_url(SUBJECTS[si], u, n)})
+        if self.command == "GET" and path not in ("/dashboard",) and unlucky("page" + path, A.fail) \
+                and self.first_time("page" + path):
+            return self.send(503, "busy")
+        if path == "/my-account/":
+            return self.send(200, head("My account") + "<h1>My account</h1><p>Your saved lessons and settings.</p>" + FOOT)
+        if path in ("/", "/dashboard"):
+            body = head("Dashboard") + "<h1>Welcome back</h1><ul>" + "".join(
+                f'<li><a href="/subjects/{slug(s)}/">{s}</a></li>' for s in SUBJECTS) + "</ul>" + FOOT
+            return self.send(200, body)
+        parts = [p for p in path.split("/") if p]
+        names = {slug(s): (i, s) for i, s in enumerate(SUBJECTS)}
+        if len(parts) >= 2 and parts[0] == "subjects" and parts[1] in names:
+            si, s = names[parts[1]]
+            if len(parts) == 2:
+                return self.send(200, subject_page(si, s))
+            u = int(parts[2].split("-")[1])
+            if len(parts) == 3:
+                return self.send(200, unit_page(si, s, u))
+            n = int(parts[3].split("-")[1])
+            if n <= A.lessons:
+                return self.send(200, lesson_page(si, s, u, n))
+        return self.send(404, NOT_FOUND)
+
+
+ThreadingHTTPServer.daemon_threads = True
+ThreadingHTTPServer.handle_error = lambda self, request, address: None   # dropped connections: on purpose
+print(f"{len(FILES)} files, {sum(s for _, s in FILES.values()) / 1e6:.1f} MB, "
+      f"{len(SUBJECTS) * (1 + A.units * (1 + A.lessons)) + 1} pages", flush=True)
+ThreadingHTTPServer(("127.0.0.1", A.port), H).serve_forever()

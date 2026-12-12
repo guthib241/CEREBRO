@@ -443,7 +443,7 @@ footer p{margin:0;max-width:64ch}
       <div class="oscards">
         <div class="os"><b>Windows</b><p>Double-click <code>start_windows.bat</code> in the unzipped folder, not inside the ZIP.</p></div>
         <div class="os"><b>Mac or Linux</b><p>Open Terminal in the folder and run <code>bash start_mac_linux.sh</code>.</p></div>
-        <div class="os"><b>Keep it private</b><p><code>_agent_state/login_session.json</code> holds your signed-in session. Delete <code>_agent_state</code> before you share the folder.</p></div>
+        <div class="os"><b>Keep it private</b><p>Your login is never kept in the backup folder, only in a private folder on your computer. When a run finishes, it asks whether to delete it.</p></div>
       </div>
     </div>
   </div>
@@ -706,7 +706,7 @@ const DONE_T = SWEEP[1] + 0.1, T_END = DONE_T + 2.8;
 anchor(LIMIT_T, '18:04:27'); anchor(WAIT0, '18:04:28'); anchor(WAIT1, '24:09:59'); anchor(RESUME, '24:10:00');
 anchor(CHECK_T, '24:10:58'); anchor(DONE_T, '24:12:40'); anchor(T_END, '24:12:43');
 
-say(DL_T, stamp(DL_T) + ' STEP 3 of 4 - DOWNLOAD: 33 file(s), one at a time, 3 s apart - ZIP packs first.', 'ok');
+say(DL_T, stamp(DL_T) + ' STEP 3 of 4 - DOWNLOAD: 33 file(s), 6 at a time (as fast as the connection goes) - ZIP packs first.', 'ok');
 say(DL_T + 0.1, stamp(DL_T + 0.1) + ' Download allowance: 20 of 20 left (this day).');
 dlEvents.forEach(e => {
   const f = e.f;
@@ -716,7 +716,7 @@ say(LIMIT_T, stamp(LIMIT_T) + ' DOWNLOAD LIMIT: reached your allowance of 20 dow
 say(LIMIT_T + 0.08, stamp(LIMIT_T) + '   No more files will be downloaded now (pages, text, slides and the offline copy are still saved). Run again after your limit resets - it carries on from here.');
 say(WAIT0, stamp(WAIT0) + ' ' + day2.length + ' file(s) still to get. Waiting for the download limit to reset: carrying on at 00:10 (in ' + howLong(secsAt(RESUME) - secsAt(WAIT0)) + '). Leave the computer on; press Ctrl+C to stop instead.');
 say(RESUME, stamp(RESUME) + ' Carrying on with the downloads.');
-say(RESUME + 0.1, stamp(RESUME + 0.1) + ' STEP 3 of 4 - DOWNLOAD: ' + day2.length + ' file(s), one at a time, 3 s apart - ZIP packs first.', 'ok');
+say(RESUME + 0.1, stamp(RESUME + 0.1) + ' STEP 3 of 4 - DOWNLOAD: ' + day2.length + ' file(s), 6 at a time (as fast as the connection goes) - ZIP packs first.', 'ok');
 say(RESUME + 0.2, stamp(RESUME + 0.2) + ' Download allowance: 20 of 20 left (this day).');
 day2.forEach((f, k) => {
   f.how = 'saved'; f.day2 = true; f.tSave = D2 + k * 0.32;
@@ -1064,7 +1064,7 @@ const TREE = [
   ['site/', 1, 'dir', 'Each page\'s text and pictures, laid out like the website: all the text with every tab and section, screenshots, the page as shown, the original page source, and a network log of every request the page made.', 'site'],
   ['offline/', 1, 'dir', 'The offline website. It opens the files from Files/.'],
   ['source/', 1, 'dir', 'The site\'s background data, CSS, JavaScript and fonts. Sign-in data such as tokens is never written here.'],
-  ['_agent_state/', 1, 'dir', 'What it has done, so a page is never mapped twice and a file never downloaded twice. log.txt is what to send if you need help. login_session.json is your signed-in session: anyone with it could use your account.', 'private'],
+  ['_agent_state/', 1, 'dir', 'What it has done, so a page is never mapped twice and a file never downloaded twice. log.txt is what to send if you need help. Your login is never kept here: it stays in a private folder on your computer.'],
 ];
 const PREVIEW = {
   checklist: '<div>\u2705 yoursite.com <span style="color:#8C939C">6/6 sections \u2713 \u00b7 33/33 files \u2713</span></div><div style="padding-left:18px">\u2705 units <span style="color:#8C939C">8/8 pages \u2713 \u00b7 11/11 files \u2713</span></div><div style="padding-left:36px">\u2705 Lesson 3 Types of lines</div><div style="padding-left:54px">\u2705 Unit 4 resources.zip</div><div style="padding-left:54px">\u23f3 Bridget Riley - all slides.pdf</div><div style="padding-left:18px">\u2b1c assessment <span style="color:#8C939C">0/4 pages</span></div><div style="padding-left:36px">\u274c Moderation examples.pdf <span style="color:#8C939C">(failed 3 times, see TO DO BY HAND)</span></div>',

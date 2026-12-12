@@ -2,25 +2,30 @@
 """
 CEREBRO - a complete offline copy of a website you can log into, in four steps:
 
-  1. MAP       visit every page once. Read the page source, the page as shown and the data
-               it loads (Inspect > Network); follow every link; press tabs, section
-               buttons (Watch / Print / Extend ...), arrow buttons that hide videos, 'Read
-               more', 'Load more', cards and menus to see where they lead; press download
-               and print buttons to see what they give, but stop the request before it
-               reaches the site, so
-               mapping never uses your download allowance; play the site's own videos for
-               a moment to see their files; note every presentation, every Vimeo/YouTube
-               video and every outside website. Nothing is downloaded in this step.
+  1. MAP       visit every page once - several agents (browsers) side by side, --agents. Read
+               the page source, the page as shown and the data it loads (Inspect > Network);
+               follow every link; press tabs, section buttons (Watch / Print / Extend ...),
+               arrow buttons that hide videos, 'Read more', 'Load more', cards and menus to see
+               where they lead; press download and print buttons to see what they give, but
+               stop the request before it reaches the site, so mapping never uses your download
+               allowance; play the site's own videos for a moment to see their files; note
+               every presentation, every Vimeo/YouTube video and every outside website. With no
+               download limit to keep to, a page's files start downloading as soon as it's done.
   2. LIST      one list of everything found, with counts (pages, documents by type, ZIP
                packs, presentations, images, videos, outside websites). With --review it
                stops here so you can check it - and remove rows you don't want - first.
-  3. DOWNLOAD  everything on the list, one file at a time with a pause between files,
-               packs first, within your download allowance. What's left waits for the next
-               run. Expired links are refreshed; button files are pressed again.
+  3. DOWNLOAD  everything on the list, several files at once at the connection's full speed
+               (--downloads), packs first, within your download allowance. What's left waits
+               for the next run. Expired links are refreshed; button files are pressed again.
                Presentations are stepped through slide by slide ('Get started' included),
                and every interactive element on every slide is opened and pictured.
-  4. CHECK     the offline website is linked up to the saved files, and a report compares
-               what was saved with the list: COMPLETE, or exactly what is missing.
+  4. CHECK     every link in the offline website is pointed at the saved page or file - or at
+               the live site if it wasn't saved, never at nothing - and a report compares what
+               was saved with the list: COMPLETE, or exactly what is missing.
+
+When the internet drops, every agent waits for it to come back and carries on (a download
+carries on from where it stopped); pages and files that still fail get one more try at the
+end. The login is kept in a private folder on this computer, never in the backup folder.
 
 Every downloaded file goes into Files/<type>/ (PDF, Microsoft documents, Slides, Videos, ZIP
 files, Images, Audio, Other), in the website's own order inside each. Progress bars in the
@@ -54,6 +59,7 @@ import textwrap
 import threading
 import time
 import uuid
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import parse_qsl, quote, unquote, urldefrag, urlencode, urljoin, urlparse
@@ -79,10 +85,30 @@ DOC_EXT = {".pdf", ".ppt", ".pptx", ".pps", ".ppsx", ".key", ".odp", ".doc", ".d
            ".dotx", ".odt", ".rtf", ".txt", ".xls", ".xlsx", ".csv", ".ods", ".epub",
            ".zip", ".rar", ".7z", ".tar", ".gz", ".json", ".xml", ".ipynb", ".md",
            ".srt", ".vtt", ".pub", ".notebook", ".flipchart", ".gslides"}
+# Every other kind of file a site may offer is saved too: office files of every make,
+# e-books, data, archives and installers, design and 3D files, code and classroom tools.
+DOC_EXT |= {
+    ".dot", ".docm", ".dotm", ".xlsm", ".xlsb", ".xlt", ".xltx", ".xltm", ".pot", ".potx", ".potm",
+    ".pptm", ".ppsm", ".odg", ".odf", ".ott", ".ots", ".otp", ".fodt", ".fods", ".fodp", ".pages",
+    ".numbers", ".wpd", ".wps", ".xps", ".oxps", ".one", ".onepkg", ".vsd", ".vsdx", ".mpp", ".djvu",
+    ".chm", ".mobi", ".azw", ".azw3", ".fb2", ".tex", ".bib", ".tsv", ".yaml", ".yml", ".sql", ".db",
+    ".sqlite", ".mdb", ".accdb", ".sav", ".dta", ".parquet", ".ics", ".vcf", ".kml", ".kmz", ".gpx",
+    ".geojson", ".bz2", ".xz", ".zst", ".lz", ".lzma", ".cab", ".iso", ".dmg", ".pkg", ".msi", ".exe",
+    ".apk", ".ipa", ".deb", ".rpm", ".jar", ".tgz", ".tbz2", ".psd", ".ai", ".eps", ".indd", ".idml",
+    ".sketch", ".fig", ".xd", ".cdr", ".afdesign", ".afphoto", ".xcf", ".kra", ".stl", ".obj", ".fbx",
+    ".glb", ".gltf", ".3mf", ".3ds", ".blend", ".dae", ".step", ".stp", ".iges", ".igs", ".dwg", ".dxf",
+    ".skp", ".sldprt", ".f3d", ".gcode", ".py", ".r", ".rmd", ".java", ".c", ".cpp", ".h", ".cs",
+    ".swift", ".kt", ".go", ".rs", ".rb", ".sh", ".ps1", ".sb", ".sb2", ".sb3", ".hex", ".ino", ".uf2",
+    ".pde", ".ggb", ".h5p", ".imscc", ".mbz", ".scorm", ".swf", ".flp", ".gwb", ".nbk", ".apkg", ".mm",
+    ".xmind", ".mmap", ".cmap", ".sav", ".spv", ".nb", ".mw", ".mat", ".m", ".gsheet", ".gdoc", ".log"}
 IMG_EXT = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg", ".bmp", ".tif", ".tiff",
-           ".avif", ".ico", ".heic"}
-VID_EXT = {".mp4", ".m4v", ".mov", ".webm", ".mkv", ".avi", ".wmv", ".flv", ".mpg", ".mpeg"}
-AUD_EXT = {".mp3", ".m4a", ".wav", ".ogg", ".oga", ".aac", ".flac", ".opus"}
+           ".avif", ".ico", ".heic", ".heif", ".jxl", ".jfif", ".pjpeg", ".apng", ".cur", ".emf", ".wmf",
+           ".raw", ".cr2", ".nef", ".dng", ".arw", ".orf", ".rw2", ".jp2", ".j2k", ".icns", ".tga",
+           ".exr", ".hdr"}
+VID_EXT = {".mp4", ".m4v", ".mov", ".webm", ".mkv", ".avi", ".wmv", ".flv", ".mpg", ".mpeg",
+           ".ogv", ".3gp", ".3g2", ".m2ts", ".mts", ".vob", ".f4v", ".rm", ".rmvb", ".asf", ".divx", ".mxf"}
+AUD_EXT = {".mp3", ".m4a", ".wav", ".ogg", ".oga", ".aac", ".flac", ".opus", ".wma", ".aiff", ".aif",
+           ".aifc", ".amr", ".mid", ".midi", ".caf", ".ape", ".au", ".m4b", ".m4r", ".weba", ".spx"}
 STREAM_EXT = {".m3u8", ".mpd"}
 SEGMENT_EXT = {".ts", ".m4s", ".aac.ts"}          # pieces of a stream
 DESIGN_EXT = {".css", ".js", ".mjs", ".map", ".woff", ".woff2", ".ttf", ".otf", ".eot"}
@@ -147,7 +173,15 @@ PLAYER_HOSTS = re.compile(
 DOWNLOADISH = re.compile(
     r"/downloads?(/|$|\?)|[?&](download|dl|format|export)=|/export(/|$)|/attachments?(/|$)|"
     r"/files?/|/uploads?/|/storage/|/media/|/documents?/|/wp-content/uploads/|/pack(/|$)|"
-    r"/zip(/|$)|/pdf(/|$)|/docx?(/|$)|/pptx?(/|$)", re.I)
+    r"/zip(/|$)|/pdf(/|$)|/docx?(/|$)|/pptx?(/|$)|"
+    # download scripts: file-download.php?id=..., download.aspx?file=..., getfile?id=...
+    r"/[^/?#]*(download|getfile|get-file|get_file|fetchfile|dl)[^/?#]*\.(php|aspx?|jsp|cfm|cgi|ashx)(\?|$)|"
+    r"/(get|fetch|serve|open)[-_]?(file|attachment|document|resource)s?(/|$|\?)|"
+    r"[?&](file|fileid|file_id|attachment|attachment_id|docid|doc_id|resource_id|asset_id|download_id)=",
+    re.I)
+# What a page's address ends in (or nothing): everything else with a file ending is a file.
+PAGE_EXT = {"", ".html", ".htm", ".shtml", ".xhtml", ".php", ".php3", ".php5", ".asp", ".aspx", ".jsp", ".jspx",
+            ".cfm", ".cgi", ".pl", ".do", ".action", ".dll", ".nsf"}
 
 # Network data that is not the site's content (analytics, chat widgets, payments).
 NOISE_HOSTS = re.compile(
@@ -443,8 +477,10 @@ class Look:
         if msg.startswith("COMPLETENESS:"):
             return [f"{t}  {self.paint(chr(0x25cf), WAIT)} " + self.paint("Not complete yet", WAIT, bold=True)
                     + self.paint(" — " + msg.split(" - ", 1)[-1], dim=True)]
-        if (msg.startswith(("DOWNLOAD LIMIT:", "Stopped.")) or "still to get. Waiting" in msg
-                or "wait for your next download allowance" in msg):
+        if msg.startswith("The internet is back"):
+            return [f"{t}  {self.paint(chr(0x25cf), GOOD)} {msg}"]
+        if (msg.startswith(("DOWNLOAD LIMIT:", "Stopped.", "The internet connection dropped"))
+                or "still to get. Waiting" in msg or "wait for your next download allowance" in msg):
             return [f"{t}  {self.paint(chr(0x25cf), WAIT)} {self.paint(msg, WAIT)}"]
         if msg.startswith(("Something went wrong", "It stopped and couldn't", "STOPPED")):
             return [f"{t}  {self.paint(chr(0x25cf), BAD)} {self.paint(msg, BAD, bold=True)}"]
@@ -664,7 +700,6 @@ def log(msg, screen=True):
     """A message in the window (above the progress line) and in log.txt. With screen=False
     it goes only into log.txt, because the window shows the same thing as a card."""
     STOP.check()
-    STATUS.clear()
     hms = time.strftime("%H:%M:%S")
     line = f"{hms} {msg}"
     shown = [line]
@@ -673,20 +708,22 @@ def log(msg, screen=True):
             shown = LOOK.line(hms, msg)
         except Exception:  # noqa: BLE001
             shown = [line]
-    for text in shown if screen else []:
-        try:
-            print(text, flush=True)
-        except UnicodeEncodeError:
-            print(text.encode("ascii", "replace").decode(), flush=True)
-    if STATUS.tty and STATUS.text:
-        sys.stdout.write(STATUS.text)
-        sys.stdout.flush()
-    if LOG_FILE:
-        try:
-            with open(LOG_FILE, "a", encoding="utf-8") as f:
-                f.write(f"{time.strftime('%Y-%m-%d')} {line}\n")
-        except OSError:
-            pass
+    with STATUS.lock:
+        STATUS.clear()
+        for text in shown if screen else []:
+            try:
+                print(text, flush=True)
+            except UnicodeEncodeError:
+                print(text.encode("ascii", "replace").decode(), flush=True)
+        if STATUS.tty and STATUS.text:
+            sys.stdout.write(STATUS.text)
+            sys.stdout.flush()
+        if LOG_FILE:
+            try:
+                with open(LOG_FILE, "a", encoding="utf-8") as f:
+                    f.write(f"{time.strftime('%Y-%m-%d')} {line}\n")
+            except OSError:
+                pass
 
 
 def log_error(e):
@@ -770,8 +807,12 @@ def kind_of(url, content_type=""):
         return "images"
     if e in DOC_EXT or any(t in ct for t in (
             "pdf", "presentation", "powerpoint", "msword", "wordprocessing",
-            "spreadsheet", "excel", "zip", "octet-stream", "epub", "text/csv")):
+            "spreadsheet", "excel", "zip", "octet-stream", "epub", "text/csv", "text/calendar",
+            "text/vcard", "text/rtf", "model/", "compressed", "x-tar", "x-rar", "x-7z", "x-bzip",
+            "x-xz", "msdownload", "diskimage", "x-iso9660", "java-archive", "android.package")):
         return "documents"
+    if ct.startswith("application/vnd.") and not re.search(r"[+.](json|xml)\b|api", ct):
+        return "documents"            # every other office / vendor file format
     return None
 
 
@@ -927,6 +968,138 @@ def plain_error(e):
     return msg.splitlines()[0][:200]
 
 
+# Errors that pass: the connection dropped or the site was busy for a moment. Those are tried
+# again (after the internet is back), never given up on after one go.
+TRANSIENT = re.compile(
+    r"ERR_INTERNET_DISCONNECTED|ERR_NETWORK_CHANGED|ERR_NETWORK_IO_SUSPENDED|ERR_ADDRESS_UNREACHABLE|"
+    r"ERR_NAME_NOT_RESOLVED|ERR_NAME_RESOLUTION_FAILED|ERR_CONNECTION_(REFUSED|RESET|CLOSED|ABORTED|FAILED|"
+    r"TIMED_OUT)|ERR_TIMED_OUT|ERR_EMPTY_RESPONSE|ERR_PROXY_CONNECTION_FAILED|ERR_TUNNEL_CONNECTION_FAILED|"
+    r"ERR_HTTP2_PROTOCOL_ERROR|ERR_QUIC_PROTOCOL_ERROR|ERR_SOCKET_NOT_CONNECTED|ERR_NETWORK_ACCESS_DENIED|"
+    r"ERR_INCOMPLETE_CHUNKED_ENCODING|ERR_CONTENT_LENGTH_MISMATCH|Timeout \d+ms exceeded|timed? ?out|"
+    r"Connection (aborted|reset|refused|broken)|RemoteDisconnected|ConnectionError|ChunkedEncodingError|"
+    r"IncompleteRead|ProtocolError|Max retries exceeded|NewConnectionError|name resolution|"
+    r"Network is unreachable|No route to host|Broken ?pipe|EOF occurred|cut off|"
+    r"HTTP (5\d\d|429|408|425)\b", re.I)
+
+
+def is_transient(e):
+    return bool(TRANSIENT.search(f"{e.__class__.__name__}: {e}"))
+
+
+class Net:
+    """The internet connection. When it drops, every agent waits here until it is back,
+    then carries on with the page or file it was on - nothing is skipped because of it."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.up = threading.Event()
+        self.up.set()
+        self.probe = None
+        self.drops = 0
+        self.pause_until = 0.0          # the site asked everyone to slow down (HTTP 429)
+
+    @staticmethod
+    def reachable(url):
+        try:
+            requests.head(url, timeout=8, allow_redirects=False, headers={"User-Agent": "Mozilla/5.0"})
+            return True                  # any answer at all: the connection works
+        except requests.RequestException:
+            return False
+
+    def wait(self):
+        """After an error that may be the connection: if the site can't be reached, wait
+        (checking now and then) until it can. Returns at once when it can."""
+        if not self.up.is_set():
+            while not self.up.wait(1.0):
+                STOP.check()
+            return
+        with self.lock:
+            if not self.up.is_set() or not self.probe or self.reachable(self.probe):
+                return
+            self.up.clear()
+        self.drops += 1
+        since = time.monotonic()
+        log("The internet connection dropped. Every agent waits for it to come back - nothing is skipped.")
+        pause = 2.0
+        try:
+            while not self.reachable(self.probe):
+                waited = how_long(time.monotonic() - since) if time.monotonic() - since >= 60 else \
+                    f"{int(time.monotonic() - since)} s"
+                STATUS.show(f"  {LOOK.paint(chr(0x25cf), WAIT)} Waiting for the internet to come back"
+                            f"{LOOK.paint('   gone for ' + waited, dim=True)}" if LOOK.on
+                            else f"WAITING for the internet to come back (gone for {waited})")
+                end = time.monotonic() + pause
+                while time.monotonic() < end:
+                    STOP.check()
+                    time.sleep(0.25)
+                pause = min(pause * 1.5, 15.0)
+        finally:
+            self.up.set()
+            STATUS.done()                    # the 'waiting' line goes; the progress line comes back
+        gone = time.monotonic() - since
+        log(f"The internet is back (it was gone for {int(gone)} s). Carrying on." if gone < 60 else
+            f"The internet is back (it was gone for {how_long(gone)}). Carrying on.")
+
+    def slow_down(self, seconds):
+        self.pause_until = max(self.pause_until, time.monotonic() + seconds)
+
+    def ready(self):
+        """Before each request: wait while the connection is down or the site asked to slow down."""
+        while not self.up.wait(1.0):
+            STOP.check()
+        while time.monotonic() < self.pause_until:
+            STOP.check()
+            time.sleep(0.25)
+
+
+NET = Net()
+
+
+class SafeDict(dict):
+    """A dict several agents can read while others add to it: reading it takes a copy."""
+
+    def values(self):
+        return list(dict.values(self))
+
+    def items(self):
+        return list(dict.items(self))
+
+    def keys(self):
+        return list(dict.keys(self))
+
+    def __iter__(self):
+        return iter(list(dict.keys(self)))
+
+
+class _Agent(threading.local):
+    """What one agent (one browser) is busy with right now: its page's network traffic, the
+    downloads and dialogs it sees, the button it is pressing. Each agent has its own."""
+
+    def __init__(self):
+        self.responses, self.harvested, self.page_rows, self.page_seen = [], 0, [], set()
+        self.page_src_saved, self.drop, self.click_mark = False, [], 0
+        self.pending_dl, self.dialog_msgs, self.intercepted = [], [], []
+        self.guard_page, self.guard_strict, self.current_page = "", False, None
+
+
+def default_agents():
+    """How many agents (browsers) work side by side unless you say: about one for every two
+    processor cores, between 2 and 6."""
+    return max(2, min(6, (os.cpu_count() or 2) // 2))
+
+
+def private_dir():
+    """A folder only you can open, outside the backup: the login is kept here, never in the
+    folder you share. (CEREBRO_PRIVATE_DIR moves it, e.g. for tests.)"""
+    if os.environ.get("CEREBRO_PRIVATE_DIR"):
+        return Path(os.environ["CEREBRO_PRIVATE_DIR"])
+    if os.name == "nt":
+        return Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "CEREBRO"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "CEREBRO"
+    return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "cerebro"
+
+
 def how_long(seconds):
     seconds = max(0, int(seconds))
     h, m = divmod(seconds // 60, 60)
@@ -952,6 +1125,10 @@ class NotAFile(Exception):
     """What came back is a web page (or nothing), not the file."""
 
 
+class NeedBrowser(Exception):
+    """The file couldn't be fetched straight over the connection: a browser has to get it."""
+
+
 # Added to offline pages: cards / 'Read more' buttons open the offline copy of their page.
 NAV_SCRIPT = (
     "<script data-sg-nav>window.__sgNav=__MAP__;document.addEventListener('click',function(e){"
@@ -970,14 +1147,15 @@ DECK_SCRIPT = (
 
 # Every downloaded file goes into Files/<type>/<its page's place on the site>/.
 TYPE_FOLDERS = ["PDF", "Microsoft documents", "Slides", "Videos", "ZIP files", "Images", "Audio", "Other"]
-SLIDE_EXT = {".ppt", ".pptx", ".pps", ".ppsx", ".pot", ".potx", ".odp", ".key"}
+SLIDE_EXT = {".ppt", ".pptx", ".pps", ".ppsx", ".pot", ".potx", ".odp", ".key", ".pptm", ".ppsm", ".potm",
+             ".otp", ".fodp"}
 MSDOC_EXT = {".doc", ".docx", ".dot", ".dotx", ".docm", ".rtf", ".odt", ".xls", ".xlsx", ".xlsm", ".xlt",
-             ".xltx", ".ods"}
-ZIP_EXT = {".zip", ".rar", ".7z", ".tar", ".gz", ".tgz"}
-VIDEO_FILE_EXT = {".mp4", ".m4v", ".mov", ".webm", ".avi", ".mkv", ".wmv", ".mpg", ".mpeg", ".ogv", ".3gp"}
-AUDIO_FILE_EXT = {".mp3", ".m4a", ".wav", ".ogg", ".oga", ".aac", ".flac", ".wma", ".opus"}
-IMAGE_FILE_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".tif", ".tiff", ".avif", ".ico",
-                  ".heic"}
+             ".xltx", ".ods", ".dotm", ".xlsb", ".xltm", ".ots", ".ott", ".fodt", ".fods", ".pages", ".numbers",
+             ".wpd", ".wps", ".one", ".onepkg", ".vsd", ".vsdx", ".mpp", ".pub", ".csv", ".tsv"}
+ZIP_EXT = {".zip", ".rar", ".7z", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".zst", ".tbz2", ".cab", ".lz", ".lzma"}
+VIDEO_FILE_EXT = VID_EXT | {".avi"}
+AUDIO_FILE_EXT = set(AUD_EXT)
+IMAGE_FILE_EXT = set(IMG_EXT)
 
 
 def file_type(kind, name):
@@ -1022,31 +1200,35 @@ class Status:
         except Exception:  # noqa: BLE001
             self.tty = False
         self.text = ""
+        self.lock = threading.RLock()        # several agents write to the same window
 
     def clear(self):
-        if self.tty and self.text:
-            sys.stdout.write("\r\x1b[2K" if LOOK.on else "\r" + " " * len(self.text) + "\r")
-            sys.stdout.flush()
+        with self.lock:
+            if self.tty and self.text:
+                sys.stdout.write("\r\x1b[2K" if LOOK.on else "\r" + " " * len(self.text) + "\r")
+                sys.stdout.flush()
 
     def show(self, text):
         if not self.tty:
             return
-        self.clear()
-        width = max(shutil.get_terminal_size((120, 20)).columns - 1, 40)
-        self.text = LOOK.fit(text, width) if LOOK.on else text[:width]
-        try:
-            sys.stdout.write(self.text)
-        except UnicodeEncodeError:
-            self.text = self.text.encode("ascii", "replace").decode()
-            sys.stdout.write(self.text)
-        sys.stdout.flush()
+        with self.lock:
+            self.clear()
+            width = max(shutil.get_terminal_size((120, 20)).columns - 1, 40)
+            self.text = LOOK.fit(text, width) if LOOK.on else text[:width]
+            try:
+                sys.stdout.write(self.text)
+            except UnicodeEncodeError:
+                self.text = self.text.encode("ascii", "replace").decode()
+                sys.stdout.write(self.text)
+            sys.stdout.flush()
 
     def note(self, msg):
         log(msg)
 
     def done(self):
-        self.clear()
-        self.text = ""
+        with self.lock:
+            self.clear()
+            self.text = ""
 
 
 STATUS = Status()
@@ -1068,6 +1250,7 @@ class Stopper:
 
     def __init__(self):
         self.pending, self.asked_at = False, 0.0
+        self.halt = threading.Event()       # set: every agent stops after what it is doing
 
     def install(self):
         try:
@@ -1085,7 +1268,12 @@ class Stopper:
                         "reports first" if LOOK.on else "STOPPING - saving everything and writing the reports first...")
 
     def check(self):
-        """Stop here if Ctrl+C was pressed while the browser was busy."""
+        """Stop here if Ctrl+C was pressed while the browser was busy. The other agents stop
+        here too once the run is stopping."""
+        if threading.current_thread() is not threading.main_thread():
+            if self.halt.is_set() and not _browser_busy():
+                raise KeyboardInterrupt
+            return
         if self.pending and not _browser_busy():
             self.pending = False
             raise KeyboardInterrupt
@@ -1096,6 +1284,7 @@ STOP = Stopper()
 
 class Grabber:
     def __init__(self, args):
+        self._w = _Agent()           # what each agent (browser) is busy with: its own copy
         self.a = args
         self.start = normalize(args.url)
         if not self.start:
@@ -1108,28 +1297,71 @@ class Grabber:
         self.out.mkdir(parents=True, exist_ok=True)
         self.offline = self.out / "offline"
         self.source_dir = self.out / "source"
-        self.state_dir = self.out / "_agent_state"     # private: login session + progress
+        self.state_dir = self.out / "_agent_state"     # progress and the log (no login in here)
         self.tmp_dir = self.state_dir / "tmp"
         self.tmp_dir.mkdir(parents=True, exist_ok=True)
         self.state_file = self.state_dir / "progress.json"
-        self.session_file = self.state_dir / "login_session.json"
+        # The login (the site's cookies) is kept in a private folder on this computer, never
+        # in the backup folder - that one is often shared, e.g. on Google Drive.
+        self.session_file = (private_dir() / "logins"
+                             / f"{safe_name(self.host, 60)}-{short_hash(str(self.out), 10)}.json")
+        self.move_old_login()
         self.ffmpeg = shutil.which("ffmpeg")
         self.started = time.monotonic()
         self.http = requests.Session()
+        pool = requests.adapters.HTTPAdapter(pool_connections=16, pool_maxsize=64)
+        self.http.mount("https://", pool)
+        self.http.mount("http://", pool)
         self.user_agent = "Mozilla/5.0"
         self.max_path = args.max_path or (245 if os.name == "nt" else 1000)
         self.asset_fail = set()
-        self.source_known = {}
-        self.responses = []
-        self.pending_dl = []
-        self.dialog_msgs = []
-        self.intercepted = []
-        self.guard_page = ""
-        self.drop, self.click_mark = [], 0
-        self.harvested, self.page_rows, self.page_seen, self.page_src_saved = 0, [], set(), False
-        self.lock = threading.Lock()
+        self.source_known = SafeDict()
+        self.lock = threading.Lock()        # the download allowance
+        self.qlock = threading.RLock()      # the list of pages to visit, and the list of files
+        self.io_lock = threading.Lock()     # saving progress
+        self.file_lock = threading.Lock()   # putting a finished file in its place
         self.limit_hit = None       # why downloads stopped in this run, if they did
+        self.working = {}            # pages the agents are on right now: url -> [url, parent, depth]
+        self.agent_count = max(1, args.agents or default_agents())
+        NET.probe = f"{urlparse(self.start).scheme}://{self.host}/"
         self.load_state()
+
+    def move_old_login(self):
+        """Older versions kept the login inside the backup folder: move it out (or remove it)."""
+        old = self.state_dir / "login_session.json"
+        if not old.exists():
+            return
+        try:
+            if not self.session_file.exists():
+                self.session_file.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(old), str(self.session_file))
+                self.lock_down(self.session_file)
+            else:
+                old.unlink()
+            log("Your login is no longer kept in the backup folder: it was moved to a private folder "
+                "on this computer.")
+        except OSError as e:
+            log(f"(couldn't move the old login file out of the backup folder: {e})")
+
+    @staticmethod
+    def lock_down(path):
+        """Only you can read it (on Windows the folder in AppData is already yours alone)."""
+        try:
+            os.chmod(path, 0o600)
+            os.chmod(path.parent, 0o700)
+        except OSError:
+            pass
+
+    def save_session(self, ctx):
+        """Keep the browser's login so the next run (and every other agent) is signed in."""
+        try:
+            self.session_file.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.session_file.with_name(self.session_file.name + f".{uuid.uuid4().hex[:6]}.tmp")
+            ctx.storage_state(path=str(tmp))
+            self.lock_down(tmp)
+            tmp.replace(self.session_file)
+        except Exception:  # noqa: BLE001
+            pass
 
     # ---------- progress (so a stopped run can resume) ----------
     def load_state(self):
@@ -1141,15 +1373,17 @@ class Grabber:
         self.queue = s.get("queue", [[self.start, None, 0]]) if not old_version else [[self.start, None, 0]]
         self.seen = set(s.get("seen", [self.start])) if not old_version else {self.start}
         self.pages = s.get("pages", []) if not old_version else []
-        self.items = s.get("items", {})          # everything found: id -> file record
-        self.hashes = s.get("hashes", {})        # content fingerprint -> saved file
-        self.assets = s.get("assets", {})        # design files for the offline copy
+        self.items = SafeDict(s.get("items", {}))     # everything found: id -> file record
+        self.hashes = SafeDict(s.get("hashes", {}))   # content fingerprint -> saved file
+        self.assets = SafeDict(s.get("assets", {}))   # design files for the offline copy
         self.skipped = s.get("skipped", []) if not old_version else []
         self.embeds = s.get("embeds", [])        # videos / files on other services
-        self.outside = s.get("outside", {})      # outside websites: domain -> links
+        self.outside = SafeDict(s.get("outside", {}))  # outside websites: domain -> links
         self.explored = set(s.get("explored", []))
-        self.decks_done = s.get("decks_done", {})
-        self.flags = s.get("flags", {})
+        self.decks_done = SafeDict(s.get("decks_done", {}))
+        self.flags = SafeDict(s.get("flags", {}))
+        self.prints = SafeDict(s.get("prints", {}))   # what a page shows -> the first page that showed it
+        self.page_tries = SafeDict(s.get("page_tries", {}))
         self.stats = {"buttons": 0, "clicks": 0, "cap_pages": [], "explore_cap_pages": []}
         self.stats.update(s.get("stats", {}) if not old_version else {})
         allowance = s.get("allowance", {})
@@ -1159,9 +1393,13 @@ class Grabber:
             self.migrate_old(s)
         elif s and s.get("mapper", 1) < MAPPER:
             self.remap()
-        self.page_index = {p["url"]: p for p in self.pages}
+        self.page_index = SafeDict()
+        for p in self.pages:
+            self.page_index[p["url"]] = p
+            if p.get("final"):
+                self.page_index.setdefault(p["final"], p)
         self.embed_keys = {(e["page"], e["embed"]) for e in self.embeds}
-        self.asset_keys = {}
+        self.asset_keys = SafeDict()
         for u, rel in self.assets.items():
             n = normalize(u)
             if n:
@@ -1169,10 +1407,27 @@ class Grabber:
         if any(it.get("status") == "saved" and (it.get("path") or "").replace("\\", "/").startswith("site/")
                for it in self.items.values()):
             self.relayout()
+        lost = [it for it in self.items.values() if it.get("status") == "not-a-file" and it.get("url")
+                and it["url"] not in self.seen and it["url"] not in self.page_index and not it.get("deck")]
+        for it in lost:                          # links that were pages, never visited by older versions
+            n = self.canon(it["url"])
+            if n not in self.seen and self.in_scope(n):
+                self.seen.add(n)
+                self.queue.append([n, it.get("page"), 1])
+        again = [x for x in self.skipped if x.get("type") == "page" and x["url"] not in self.page_index]
+        if again and not self.a.restart:         # pages that couldn't be opened last time: try them again
+            queued = {q[0] for q in self.queue}
+            for x in again:
+                if x["url"] not in queued:
+                    self.queue.append([x["url"], x.get("page") or None, x.get("depth", 1)])
+            self.skipped = [x for x in self.skipped if x not in again]
+            self.flags["retry_pages"] = len(again)
         if s and not old_version and s.get("mapper", 1) >= MAPPER:
             saved_n = sum(1 for it in self.items.values() if it["status"] == "saved")
             log(f"Resuming the {self.phase} step: {len(self.pages)} pages mapped, "
                 f"{len(self.queue)} waiting, {len(self.items)} files on the list.")
+            if self.flags.get("retry_pages"):
+                log(f"{self.flags.pop('retry_pages')} page(s) that couldn't be opened last time are tried again.")
             log(f"It remembers what's done: those {len(self.pages)} pages and {saved_n} saved file(s) "
                 "won't be done again.")
 
@@ -1312,13 +1567,21 @@ class Grabber:
             "The site is mapped again the new way; nothing already saved is downloaded again.")
 
     def save_state(self):
+        with self.io_lock:
+            self._save_state()
+
+    def _save_state(self):
         tmp = self.state_file.with_suffix(".tmp")
+        queue = [list(q) for q in list(self.queue)]
+        for u, job in list(self.working.items()):   # pages agents are on right now: done again next time
+            if u not in self.page_index and not any(q[0] == u for q in queue):
+                queue.insert(0, list(job))
         tmp.write_text(json.dumps({
-            "mapper": MAPPER, "phase": self.phase, "queue": self.queue, "seen": sorted(self.seen),
+            "mapper": MAPPER, "phase": self.phase, "queue": queue, "seen": sorted(self.seen),
             "pages": self.pages, "items": self.items, "hashes": self.hashes, "assets": self.assets,
             "skipped": self.skipped, "embeds": self.embeds, "outside": self.outside,
             "explored": sorted(self.explored)[-200000:], "decks_done": self.decks_done,
-            "flags": self.flags, "stats": self.stats,
+            "flags": self.flags, "stats": self.stats, "prints": self.prints, "page_tries": self.page_tries,
             "allowance": {"period": self.period, "used": self.dl_used},
         }), "utf-8")
         tmp.replace(self.state_file)
@@ -1354,10 +1617,11 @@ class Grabber:
 
     def add_embed(self, page_url, link, title=""):
         key = (page_url, link)
-        if not link or key in self.embed_keys:
-            return
-        self.embed_keys.add(key)
-        self.embeds.append({"page": page_url, "embed": link, "title": (title or "").strip()[:200]})
+        with self.qlock:
+            if not link or key in self.embed_keys:
+                return
+            self.embed_keys.add(key)
+            self.embeds.append({"page": page_url, "embed": link, "title": (title or "").strip()[:200]})
 
     def add_outside(self, link, page_url, text=""):
         """A link to another website: noted (domain and link), never followed."""
@@ -1367,11 +1631,30 @@ class Grabber:
             return
         if not host or host in self.allowed_hosts:
             return
-        d = self.outside.setdefault(host, {"links": [], "pages": []})
+        with self.qlock:
+            d = self.outside.setdefault(host, {"links": [], "pages": []})
         if link not in d["links"] and len(d["links"]) < 1000:
             d["links"].append(link)
         if page_url and page_url not in d["pages"] and len(d["pages"]) < 5:
             d["pages"].append(page_url)
+
+    def same_page(self, a, b):
+        """Two addresses of one page: a trailing slash, a fragment or www. doesn't make another
+        page (a WordPress site adds the slash to every address it sends you to)."""
+        na, nb = normalize(a or ""), normalize(b or "")
+        if not na or not nb:
+            return strip_frag(a or "") == strip_frag(b or "")
+        return self.canon(na) == self.canon(nb)
+
+    @staticmethod
+    def error_page(page):
+        """The browser's own 'This site can't be reached' page instead of the site's page."""
+        try:
+            if (page.url or "").startswith("chrome-error://"):
+                return True
+            return bool(page.evaluate("() => !!document.querySelector('#main-frame-error, body.neterror')"))
+        except Exception:  # noqa: BLE001
+            return False
 
     def canon(self, n):
         """One address per page: the start page's scheme and host for this site."""
@@ -1380,14 +1663,19 @@ class Grabber:
             return p._replace(scheme=urlparse(self.start).scheme, netloc=self.host).geturl()
         return n
 
-    def queue_page(self, n, parent, depth):
-        if self.phase != "map" or not n:
+    def queue_page(self, n, parent, depth, late=False):
+        """A page to visit. late: found after mapping (a 'file' link that was a page): the run
+        goes back to mapping for it."""
+        if not n or (self.phase != "map" and not late):
             return False
         n = self.canon(n)
-        if n in self.seen or not self.in_scope(n):
-            return False
-        self.seen.add(n)
-        self.queue.append([n, parent, depth])
+        with self.qlock:
+            if n in self.seen or n in self.page_index or not self.in_scope(n):
+                return False
+            self.seen.add(n)
+            self.queue.append([n, parent, depth])
+        if late and self.phase != "map":
+            self.flags["late_pages"] = True
         return True
 
     def note_page(self, new_url, from_url, depth):
@@ -1470,9 +1758,10 @@ class Grabber:
                     pass
                 if not self.looks_logged_out(page, check):
                     log("  Signed in again by itself.")
-                    page.context.storage_state(path=str(self.session_file))
+                    self.save_session(page.context)
                     return
-        if again and getattr(self, "hidden_by_choice", False):
+        if again and (getattr(self, "hidden_by_choice", False)
+                      or threading.current_thread() is not threading.main_thread()):
             raise SignInAgain("the site needs you to sign in again")
         STATUS.done()
         if LOOK.on:
@@ -1488,7 +1777,7 @@ class Grabber:
             print("(2-step code, captcha, 'choose account', ...), finish it there.")
             input("When you can see the logged-in site, press Enter here to start... ")
             print("=" * 70 + "\n")
-        page.context.storage_state(path=str(self.session_file))
+        self.save_session(page.context)
 
     def fill_login(self, page, user, pw):
         user_sel = ("input[type=email], input[autocomplete=username], input[name*=user i], "
@@ -1586,7 +1875,7 @@ class Grabber:
                             /(auto|scroll)/.test(getComputedStyle(el).overflowY))
                             el.scrollTop = el.scrollHeight;
                     });
-                    await sleep(400);
+                    await sleep(250);
                     const h = document.body.scrollHeight;
                     if (h === last) break;
                     last = h;
@@ -1623,7 +1912,7 @@ class Grabber:
                 self.click_mark = len(self.responses)
                 page.locator("[data-sg-more]").first.click(timeout=3000)
                 page.wait_for_timeout(1500)
-                if strip_frag(page.url) != strip_frag(url):
+                if not self.same_page(page.url, url):
                     self.note_page(page.url, url, depth)
                     self.back_to(page, url)
                     return
@@ -1672,7 +1961,7 @@ class Grabber:
                     self.click_mark = len(self.responses)
                     el.click(timeout=1500, no_wait_after=True)
                     page.wait_for_timeout(250)
-                    if strip_frag(page.url) != strip_frag(start):
+                    if not self.same_page(page.url, start):
                         self.note_page(page.url, start, depth)
                         self.back_to(page, start)
                         return
@@ -1730,7 +2019,7 @@ class Grabber:
                 self.click_mark = len(self.responses)
                 el.click(timeout=1500)
                 page.wait_for_timeout(450)
-                if strip_frag(page.url) != strip_frag(start):
+                if not self.same_page(page.url, start):
                     self.note_page(page.url, start, depth)
                     self.back_to(page, start)
                     return
@@ -1744,7 +2033,7 @@ class Grabber:
         self.scroll_everything(page)
         self.click_load_more(page, url, depth)
         self.open_hidden_sections(page, url, depth)
-        if strip_frag(page.url) != strip_frag(url):
+        if not self.same_page(page.url, url):
             self.note_page(page.url, url, depth)
             self.back_to(page, url)
         self.scroll_everything(page)
@@ -1753,7 +2042,7 @@ class Grabber:
         self.drop.append((self.click_mark, len(self.responses)))   # those belong to another page
         try:
             page.go_back(timeout=20000)
-            if strip_frag(page.url) != strip_frag(url):
+            if not self.same_page(page.url, url):
                 raise RuntimeError("not back yet")
         except Exception:  # noqa: BLE001
             try:
@@ -1928,13 +2217,15 @@ class Grabber:
         return found
 
     def screenshot(self, page, path):
+        """The whole page as a picture (JPEG: quick to make and a tenth of the size of a PNG)."""
         if self.a.no_screenshots:
             return
+        path = Path(path).with_suffix(".jpg")
         try:
-            page.screenshot(path=str(path), full_page=True, timeout=60000)
+            page.screenshot(path=str(path), full_page=True, timeout=60000, type="jpeg", quality=80)
         except Exception:  # noqa: BLE001
             try:
-                page.screenshot(path=str(path), timeout=30000)
+                page.screenshot(path=str(path), timeout=30000, type="jpeg", quality=80)
             except Exception:  # noqa: BLE001
                 pass
 
@@ -1962,6 +2253,10 @@ class Grabber:
 
     # ---------- the list: everything found, nothing downloaded yet ----------
     def add_item(self, url=None, kind=None, page=None, label="", how="link", iid=None, **extra):
+        with self.qlock:                         # several agents add to the list at once
+            return self._add_item(url, kind, page, label, how, iid, **extra)
+
+    def _add_item(self, url=None, kind=None, page=None, label="", how="link", iid=None, **extra):
         n = None
         if url:
             n = normalize(url)
@@ -2052,21 +2347,25 @@ class Grabber:
     PLAY_JS = r"""async () => {
       const sleep = ms => new Promise(r => setTimeout(r, ms));
       let n = 0;
-      for (const v of [...document.querySelectorAll('video')].slice(0, 20)) {
+      const vids = [...document.querySelectorAll('video')].slice(0, 20);
+      for (const v of vids) {              // all at once: each asks for its file within a moment
         try {
           v.muted = true;
           v.scrollIntoView({block: 'center'});
           const p = v.play(); if (p && p.catch) p.catch(() => {});
-          n++; await sleep(2500); v.pause();
+          n++; await sleep(150);
         } catch (e) {}
       }
+      if (vids.length) await sleep(2000);
+      vids.forEach(v => { try { v.pause(); } catch (e) {} });
       const RX = /(^|[-_\s])play([-_\s]|$)|^play( video)?$/i;
       const btns = [...document.querySelectorAll('.vjs-big-play-button, .plyr__control--overlaid, [class*=play i], [aria-label*=play i], [title*=play i]')]
         .filter(e => { const r = e.getBoundingClientRect(); if (r.width < 10 || r.height < 10) return false;
           if (e.closest('a[href], form')) return false;
           const lab = [typeof e.className === 'string' ? e.className : '', e.getAttribute('aria-label') || '', e.getAttribute('title') || ''].join(' ');
           return RX.test(lab) && !/playlist|display|replay|autoplay|player-?(wrap|container)/i.test(lab); }).slice(0, 5);
-      for (const b of btns) { try { b.click(); n++; await sleep(2500); } catch (e) {} }
+      for (const b of btns) { try { b.click(); n++; await sleep(300); } catch (e) {} }
+      if (btns.length) await sleep(2000);
       document.querySelectorAll('video').forEach(v => { try { v.pause(); } catch (e) {} });
       return n;
     }"""
@@ -2156,9 +2455,10 @@ class Grabber:
 
     # ---------- downloads (step 3 only) ----------
     def sync_cookies(self, context):
-        self.http.cookies.clear()
+        jar = requests.cookies.RequestsCookieJar()
         for c in context.cookies():
-            self.http.cookies.set(c["name"], c["value"], domain=c["domain"], path=c["path"])
+            jar.set(c["name"], c["value"], domain=c["domain"], path=c["path"])
+        self.http.cookies = jar               # one swap: downloads in flight keep the old jar
 
     def file_for(self, url):
         n = normalize(url) if url and url.startswith("http") else None
@@ -2203,63 +2503,129 @@ class Grabber:
         """Move a finished download into place - or drop it if this exact file is already saved."""
         sha = sha1_file(tmp)
         size = tmp.stat().st_size
-        old = self.hashes.get(sha)
-        if old and (self.out / old).exists():
-            tmp.unlink(missing_ok=True)
-            rel = old
-        else:
-            dest = self.unique_path(self.fit(self.type_dir(folder, kind, name) / name), sha)
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(tmp), str(dest))
-            rel = str(dest.relative_to(self.out))
-            self.hashes[sha] = rel
+        with self.file_lock:                  # two agents never pick the same name for two files
+            old = self.hashes.get(sha)
+            if old and (self.out / old).exists():
+                tmp.unlink(missing_ok=True)
+                rel = old
+            else:
+                dest = self.unique_path(self.fit(self.type_dir(folder, kind, name) / name), sha)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(tmp), str(dest))
+                rel = str(dest.relative_to(self.out))
+                self.hashes[sha] = rel
         return {"path": rel, "kind": kind, "bytes": size, "page": page_url}
 
+    def count_bytes(self, n):
+        with self.lock:
+            self.bytes_in = getattr(self, "bytes_in", 0) + n
+
+    def speed(self):
+        """Bytes a second over the last few seconds (all agents together)."""
+        now = time.monotonic()
+        marks = self.__dict__.setdefault("_speed_marks", [])
+        total = getattr(self, "bytes_in", 0)
+        marks.append((now, total))
+        while len(marks) > 2 and now - marks[0][0] > 6:
+            marks.pop(0)
+        t0, b0 = marks[0]
+        return (total - b0) / (now - t0) if now - t0 >= 1 else 0.0
+
     def download_file(self, url, kind, label, folder, page_url):
+        """One file over HTTP, at the connection's full speed. If the connection drops in the
+        middle, it waits for it to come back and carries on from where the file stopped; if the
+        site is busy (an error 5xx) or asks to slow down, it waits and tries again."""
         headers = {"Referer": page_url or self.start, "User-Agent": self.user_agent}
-        r = self.http.get(url, headers=headers, stream=True, timeout=(20, 300), allow_redirects=True)
-        if r.status_code == 429:                       # "slow down": wait once, then try again
-            ra = r.headers.get("retry-after", "")
-            wait = min(int(ra), 120) if ra.isdigit() else 30
-            r.close()
-            log(f"  the site asked to slow down - waiting {wait} s")
-            time.sleep(wait)
-            r = self.http.get(url, headers=headers, stream=True, timeout=(20, 300), allow_redirects=True)
-        with r:
-            if r.status_code == 429:
-                self.on_limit("the site keeps saying 'too many requests' (HTTP 429)")
-                raise LimitReached()
-            if r.status_code >= 400:
-                msg = self.limit_message(self.peek(r))
-                if msg:
-                    self.on_limit(f'the site says "{msg}"')
-                    raise LimitReached()
-                raise RuntimeError(f"HTTP {r.status_code}")
-            ct = r.headers.get("content-type", "")
-            if ct.startswith(("text/html", "application/xhtml")):
-                body = self.peek(r)
-                short = len(re.sub(r"<[^>]+>|\s+", "", body)) < 4000
-                msg = self.limit_message(body) if (kind_of(url) or short) else None
-                if msg:                               # a "limit reached" page instead of the file
-                    self.on_limit(f'the site says "{msg}"')
-                    raise LimitReached()
-                raise NotAFile("the site sent a web page instead of the file")
-            real = kind_of(r.url, ct) or kind_of(url, ct) or kind or "documents"
-            if real == "stream":
-                r.close()
-                return self.download_stream(url, folder, page_url)
-            size = int(r.headers.get("content-length") or 0)
-            name = self.pick_name(r.url, r, label, real)
-            tmp = self.tmp_path(name)
-            done = 0
-            with open(tmp, "wb") as f:
-                for chunk in r.iter_content(1024 * 512):
-                    f.write(chunk)
-                    done += len(chunk)
-            encoded = bool(r.headers.get("content-encoding"))
-        if size and not encoded and done < size:
-            tmp.unlink(missing_ok=True)
-            raise RuntimeError(f"download cut off ({done} of {size} bytes)")
+        tmp, done, size, encoded = None, 0, 0, False
+        name = real = None
+        tries = slow = 0
+        while True:
+            tries += 1
+            NET.ready()
+            h = dict(headers)
+            if tmp is not None and done:
+                h["Range"] = f"bytes={done}-"
+            try:
+                r = self.http.get(url, headers=h, stream=True, timeout=(20, 120), allow_redirects=True)
+            except requests.RequestException as e:
+                if tries >= 7:
+                    if tmp is not None:
+                        tmp.unlink(missing_ok=True)
+                    raise RuntimeError(plain_error(e)) from e
+                NET.wait()
+                time.sleep(min(30.0, 1.5 * tries * tries))
+                continue
+            with r:
+                if r.status_code == 429:                   # "slow down": every agent waits, then again
+                    slow += 1
+                    if slow > 4:
+                        self.on_limit("the site keeps saying 'too many requests' (HTTP 429)")
+                        raise LimitReached()
+                    ra = r.headers.get("retry-after", "")
+                    wait = min(int(ra), 120) if ra.isdigit() else 20 * slow
+                    log(f"  the site asked to slow down - waiting {wait} s")
+                    NET.slow_down(wait)
+                    tries -= 1
+                    continue
+                if (r.status_code >= 500 or r.status_code in (408, 425)) and tries < 6:
+                    time.sleep(min(30.0, 2.0 * tries * tries))   # the site is busy for a moment
+                    continue
+                if r.status_code == 416 and tmp is not None and done:
+                    break                                   # nothing left to send: it's all here
+                if r.status_code >= 400:
+                    if tmp is not None:
+                        tmp.unlink(missing_ok=True)
+                    msg = self.limit_message(self.peek(r))
+                    if msg:
+                        self.on_limit(f'the site says "{msg}"')
+                        raise LimitReached()
+                    raise RuntimeError(f"HTTP {r.status_code}")
+                if tmp is None:                             # the first answer: what is it?
+                    ct = r.headers.get("content-type", "")
+                    if ct.startswith(("text/html", "application/xhtml")):
+                        body = self.peek(r)
+                        short = len(re.sub(r"<[^>]+>|\s+", "", body)) < 4000
+                        msg = self.limit_message(body) if (kind_of(url) or short) else None
+                        if msg:                               # a "limit reached" page instead of the file
+                            self.on_limit(f'the site says "{msg}"')
+                            raise LimitReached()
+                        raise NotAFile("the site sent a web page instead of the file")
+                    real = kind_of(r.url, ct) or kind_of(url, ct) or kind or "documents"
+                    if real == "stream":
+                        r.close()
+                        return self.download_stream(url, folder, page_url)
+                    size = int(r.headers.get("content-length") or 0)
+                    encoded = bool(r.headers.get("content-encoding"))
+                    name = self.pick_name(r.url, r, label, real)
+                    tmp = self.tmp_path(name)
+                    mode = "wb"
+                elif r.status_code == 206:
+                    mode = "ab"                             # carrying on where it stopped
+                else:
+                    done, mode = 0, "wb"                    # the site sent all of it again
+                try:
+                    with open(tmp, mode) as f:
+                        for chunk in r.iter_content(1024 * 256):
+                            if chunk:
+                                f.write(chunk)
+                                done += len(chunk)
+                                self.count_bytes(len(chunk))
+                                if STOP.halt.is_set():
+                                    STOP.check()
+                except requests.RequestException as e:      # the connection dropped mid-file
+                    if tries >= 9:
+                        tmp.unlink(missing_ok=True)
+                        raise RuntimeError(f"download cut off ({plain_error(e)})") from e
+                    NET.wait()
+                    time.sleep(min(20.0, 1.0 * tries))
+                    continue
+            if size and not encoded and done < size:        # it ended early: get the rest
+                if tries >= 9:
+                    tmp.unlink(missing_ok=True)
+                    raise RuntimeError(f"download cut off ({done} of {size} bytes)")
+                NET.wait()
+                continue
+            break
         if real == "images" and done < self.a.min_image_bytes:
             tmp.unlink(missing_ok=True)
             raise SkipFile("tiny image")
@@ -2704,7 +3070,7 @@ class Grabber:
             except Exception:  # noqa: BLE001
                 continue
             self.record_target(url, depth, via, *got)
-            if strip_frag(page.url) != strip_frag(url):
+            if not self.same_page(page.url, url):
                 self.note_page(page.url, url, depth)
                 self.back_to(page, url)
                 continue
@@ -3710,7 +4076,7 @@ class Grabber:
                     page.keyboard.press("Escape")
                 except Exception:  # noqa: BLE001
                     pass
-                if strip_frag(page.url) != strip_frag(url):
+                if not self.same_page(page.url, url):
                     self.back_to(page, url)
         if not found:
             fr, det = self.find_slideshow(page)
@@ -3723,7 +4089,7 @@ class Grabber:
                         ident = ""
                 n = (det.get("counter") or [0, 0])[1] or det.get("total") or 0
                 self.add_deck_item(url, tab, {"kind": "page"}, ident, n)
-        if strip_frag(page.url) != strip_frag(url):
+        if not self.same_page(page.url, url):
             self.back_to(page, url)
 
     def capture_deck(self, page, ctx, it, folder):
@@ -4160,8 +4526,21 @@ class Grabber:
         if kind_of(url) in COUNTED:          # never a counted download while mapping
             return None
         try:
-            r = self.http.get(url, headers={"Referer": referer, "User-Agent": self.user_agent},
-                              timeout=(20, 180))
+            for attempt in range(1, 5):       # the connection or the site may fail for a moment
+                NET.ready()
+                try:
+                    r = self.http.get(url, headers={"Referer": referer, "User-Agent": self.user_agent},
+                                      timeout=(20, 180))
+                except requests.RequestException:
+                    if attempt == 4:
+                        raise
+                    NET.wait()
+                    time.sleep(attempt * 1.5)
+                    continue
+                if (r.status_code >= 500 or r.status_code in (408, 425, 429)) and attempt < 4:
+                    time.sleep(attempt * 2.0)
+                    continue
+                break
             if r.status_code >= 400:
                 raise RuntimeError(f"HTTP {r.status_code}")
             ct = r.headers.get("content-type", "").split(";")[0].strip().lower()
@@ -4188,13 +4567,16 @@ class Grabber:
                 dest.write_bytes(r.content)
             return dest
         except Exception as e:  # noqa: BLE001
-            self.asset_fail.add(url)
+            if not is_transient(e):           # a passing problem is tried again on the next page
+                self.asset_fail.add(url)
             self.assets.pop(url, None)
             if key:
                 self.asset_keys.pop(key, None)
             if record:
-                self.skipped.append({"url": url, "page": referer, "type": "design",
-                                     "why": "design file (style/font/image): " + str(e)[:200]})
+                with self.qlock:
+                    if not any(x.get("type") == "design" and x["url"] == url for x in self.skipped[-500:]):
+                        self.skipped.append({"url": url, "page": referer, "type": "design",
+                                             "why": "design file (style/font/image): " + str(e)[:200]})
             return None
 
     def process_css(self, text, base_url, from_dir, depth=0):
@@ -4363,10 +4745,27 @@ class Grabber:
         except Exception:  # noqa: BLE001
             return True
 
-    def page_progress(self, pct, what=""):
-        """One line in the window that keeps updating: all pages, and the page it is on."""
+    def page_progress(self, pct=0, what=""):
+        """One line in the window that keeps updating: all pages, and the page it is on (with
+        several agents: how many are busy, and the files saved meanwhile)."""
         STOP.check()
-        done = len(self.pages) - (1 if self.pages and self.pages[-1]["url"] == getattr(self, "current_page", None) else 0)
+        if self.agent_count > 1:
+            now = time.monotonic()
+            if now - getattr(self, "_progress_at", 0) < 0.25:
+                return
+            self._progress_at = now
+            done = len(self.pages)
+            known = max(done + len(self.queue) + len(self.working), 1)
+            got = self.early_note()
+            if LOOK.on:
+                STATUS.show(f"  {LOOK.bar(done, known, 24, STEP_COLOUR['MAP'])}  {done} of {known} pages"
+                            f"{LOOK.paint(f'   {len(self.working)} of {self.agent_count} agents busy', dim=True)}"
+                            f"{LOOK.paint(got, dim=True)}{LOOK.paint('   ' + took_so_far(self.started), dim=True)}")
+            else:
+                STATUS.show(f"ALL PAGES {progress_bar(done, known, 16)} {done}/{known}  |  "
+                            f"{len(self.working)} of {self.agent_count} agents busy{got}")
+            return
+        done = len(self.pages) - (1 if self.current_page in self.page_index else 0)
         known = max(done + len(self.queue) + 1, 1)
         if LOOK.on:
             STATUS.show(f"  {LOOK.bar(done, known, 24, STEP_COLOUR['MAP'])}  {done} of {known} pages"
@@ -4381,15 +4780,21 @@ class Grabber:
         and every file - each with a box that ticks itself when it is done."""
         if not final and time.monotonic() < getattr(self, "_checklist_next", 0):
             return
-        took = time.monotonic()
+        lock = self.__dict__.setdefault("_checklist_lock", threading.Lock())
+        if not lock.acquire(blocking=final):
+            return                                # another agent is writing it right now
         try:
-            tmp = self.out / "CHECKLIST.tmp"
-            tmp.write_text(self.checklist_html(final), "utf-8")
-            tmp.replace(self.out / "CHECKLIST.html")
-        except Exception as e:  # noqa: BLE001
-            log(f"(couldn't update CHECKLIST.html: {e})")
-        took = time.monotonic() - took
-        self._checklist_next = time.monotonic() + max(5.0, 20 * took)
+            took = time.monotonic()
+            try:
+                tmp = self.out / f"CHECKLIST.{uuid.uuid4().hex[:6]}.tmp"
+                tmp.write_text(self.checklist_html(final), "utf-8")
+                tmp.replace(self.out / "CHECKLIST.html")
+            except Exception as e:  # noqa: BLE001
+                log(f"(couldn't update CHECKLIST.html: {e})")
+            took = time.monotonic() - took
+            self._checklist_next = time.monotonic() + max(5.0, 20 * took)
+        finally:
+            lock.release()
 
     FILE_ICON = {"saved": '<i class="m ok"></i>', "listed": '<i class="m wait"></i>',
                  "failed": '<i class="m bad"></i>', "protected": '<i class="m bad"></i>',
@@ -4400,7 +4805,7 @@ class Grabber:
         done_pages = {p["url"]: p for p in self.pages}
         waiting = {q[0] for q in self.queue}
         bad_pages = {s["url"]: s.get("why", "") for s in self.skipped if s.get("type", "page") == "page"}
-        current = None if final else getattr(self, "current_page", None)
+        current = set() if final else set(self.working)
         files_by_page = {}
         for it in self.items.values():
             files_by_page.setdefault(it.get("page") or "", []).append(it)
@@ -4452,7 +4857,7 @@ class Grabber:
                 pd, pt, fs, ft = pd + s[0], pt + s[1], fs + s[2], ft + s[3]
             if u in done_pages:
                 icon = '<i class="m ok"></i>'
-            elif u and u == current:
+            elif u and u in current:
                 icon = '<i class="m now"></i>'
             elif u in bad_pages:
                 icon = '<i class="m bad"></i>'
@@ -4583,7 +4988,7 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
 </main><script>{TODO_JS}</script></body></html>""", "utf-8")
         return rows
 
-    def process_page(self, page, ctx, url, parent, depth):
+    def process_page(self, page, ctx, url, parent, depth, final=None, fp=None):
         raw = (page.title() or "").strip()
         if not re.search(r"\w", raw):
             try:
@@ -4596,8 +5001,15 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
         entry = {"url": url, "title": title, "parent": parent, "depth": depth,
                  "folder": str(folder.relative_to(self.out)), "has_test": False,
                  "slides": 0, "tabs": 0, "offline_files": [], "snaps": {}}
-        self.pages.append(entry)
-        self.page_index[url] = entry
+        if final and final != url:
+            entry["final"] = final               # the address it ended up on (a redirect)
+        if fp:
+            entry["print"] = fp
+        with self.qlock:
+            self.pages.append(entry)
+            self.page_index[url] = entry
+            if final and final != url:
+                self.page_index.setdefault(final, entry)
 
         self.page_progress(15, "reading the page")
         # 1. the page as it is shown
@@ -4711,15 +5123,36 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
         # 7. other clickable things (cards, 'Read more' buttons): where do they lead?
         if not self.a.no_explore:
             try:
-                page.goto(url, wait_until="domcontentloaded", timeout=90000)
-                self.settle(page)
-                self.scroll_everything(page)
-                self.harvested = len(self.responses)      # the reload brings nothing new
+                first_view = next(iter(views), None)
+                try:                                      # nothing changed it: no need to load it again
+                    same = (first_view is not None and self.same_page(page.url, url)
+                            and page.evaluate(self.STATE_JS) == first_view)
+                except Exception:  # noqa: BLE001
+                    same = False
+                if not same:
+                    page.goto(url, wait_until="domcontentloaded", timeout=90000)
+                    self.settle(page)
+                    self.scroll_everything(page)
+                    self.harvested = len(self.responses)  # the reload brings nothing new
                 page.evaluate(self.TABS_MARK_JS)          # sections were done already
                 self.explore_clicks(page, ctx, url, depth)
                 self.harvest(page, url, folder)
             except Exception as e:  # noqa: BLE001
-                log(f"  problem trying other clickable items: {e}")
+                if is_transient(e):
+                    NET.wait()                            # the connection: once more when it's back
+                    try:
+                        page.goto(url, wait_until="domcontentloaded", timeout=90000)
+                        self.settle(page)
+                        self.scroll_everything(page)
+                        self.harvested = len(self.responses)
+                        page.evaluate(self.TABS_MARK_JS)
+                        self.explore_clicks(page, ctx, url, depth)
+                        self.harvest(page, url, folder)
+                        e = None
+                    except Exception as e2:  # noqa: BLE001
+                        e = e2
+                if e is not None:
+                    log(f"  problem trying other clickable items: {plain_error(e) if is_transient(e) else e}")
         self.harvested = max(self.harvested, len(self.responses))   # the reload: already seen
         for d in self.pending_dl:
             try:
@@ -4738,46 +5171,234 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
             self.write_quiz(quiz, folder, title, url)
             entry["has_test"] = True
 
+    FINGERPRINT_JS = r"""() => {
+      const b = document.body;
+      if (!b) return '';
+      const text = ((document.title || '') + '\n' + (b.innerText || '')).replace(/\s+/g, ' ').trim();
+      const pics = [...document.images].slice(0, 300).map(i => (i.currentSrc || i.src || '').split('?')[0]);
+      return text.length < 40 && !pics.length ? '' : text + '\n' + pics.join('\n');
+    }"""
+
+    def fingerprint(self, page):
+        """What the page shows, in short: two addresses that show exactly the same are one page."""
+        try:
+            t = page.evaluate(self.FINGERPRINT_JS)
+        except Exception:  # noqa: BLE001
+            return None
+        return hashlib.sha1(t.encode("utf-8", "ignore")).hexdigest() if t else None
+
+    def saved_pages(self):
+        """Pages saved (an address that led to a page already saved isn't counted twice)."""
+        return sum(1 for p in self.pages if not p.get("same_as"))
+
+    def page_failed(self, url, parent, depth, why):
+        """It couldn't be opened, even after trying again: noted, and tried once more at the end."""
+        with self.qlock:
+            self.page_tries[url] = self.page_tries.get(url, 0) + 1
+            self.skipped[:] = [x for x in self.skipped if not (x.get("type") == "page" and x["url"] == url)]
+            self.skipped.append({"url": url, "page": parent or "", "why": str(why)[:300], "type": "page",
+                                 "depth": depth, "tries": self.page_tries[url]})
+        log(f"  could not open: {plain_error(why) if is_transient(why) else str(why).splitlines()[0][:200]}")
+
+    def page_missing(self, url, parent, status):
+        """The site says the page isn't there (404): nothing to save, and links to it stay online."""
+        with self.qlock:
+            if not any(x.get("type") == "missing" and x["url"] == url for x in self.skipped):
+                self.skipped.append({"url": url, "page": parent or "", "type": "missing",
+                                     "why": f"the site says this page doesn't exist (HTTP {status})"})
+        log(f"  this page doesn't exist on the site (HTTP {status}) - nothing to save")
+
+    def page_alias(self, url, parent, depth, other):
+        """The same page as one already saved (another address for it): kept once. The offline
+        copy's links to this address open that page."""
+        first = self.page_index.get(other) or {}
+        entry = {"url": url, "title": first.get("title", ""), "parent": parent, "depth": depth,
+                 "folder": first.get("folder", ""), "same_as": first.get("same_as") or first.get("url", other),
+                 "has_test": False, "slides": 0, "tabs": 0, "offline_files": [], "snaps": {}}
+        with self.qlock:
+            self.pages.append(entry)
+            self.page_index[url] = entry
+        log(f"  the same page as {entry['same_as']} - kept once")
+
+    def drop_page(self, url):
+        """A page that didn't get finished: forget what was started, so it is done again."""
+        with self.qlock:
+            e = self.page_index.get(url)
+            if e is None or e.get("url") != url:
+                return
+            self.page_index.pop(url, None)
+            if e.get("final") and self.page_index.get(e["final"]) is e:
+                self.page_index.pop(e["final"], None)
+            try:
+                self.pages.remove(e)
+            except ValueError:
+                pass
+            if e.get("print") and self.prints.get(e["print"]) == url:
+                self.prints.pop(e["print"], None)
+
+    def requeue(self, url, parent, depth):
+        with self.qlock:
+            if url not in self.page_index and not any(q[0] == url for q in self.queue):
+                self.queue.insert(0, [url, parent, depth])
+
     def visit(self, page, ctx, url, parent, depth):
         self.responses.clear()
         self.drop, self.click_mark = [], 0
         self.harvested, self.page_rows, self.page_seen, self.page_src_saved = 0, [], set(), False
-        try:
-            page.goto(url, wait_until="domcontentloaded", timeout=90000)
-        except Exception as e:  # noqa: BLE001
-            msg = str(e)
-            if "Download is starting" in msg or "ERR_ABORTED" in msg:     # the link was a file
-                self.wait_downloads(page, 0, 5000)
-                if self.pending_dl:
-                    self.link_was_file(url, parent)
-                    return
-            log(f"  could not open: {msg.splitlines()[0][:200] if msg else 'unknown error'}")
-            self.skipped.append({"url": url, "page": parent or "", "why": msg[:300], "type": "page"})
+        resp = None
+        for attempt in range(1, 5):
+            NET.ready()
+            try:
+                resp = page.goto(url, wait_until="domcontentloaded", timeout=90000)
+            except Exception as e:  # noqa: BLE001
+                msg = str(e)
+                if "Download is starting" in msg or "ERR_ABORTED" in msg:     # the link was a file
+                    self.wait_downloads(page, 0, 5000)
+                    if self.pending_dl:
+                        self.link_was_file(url, parent)
+                        return
+                if is_transient(e) and attempt < 4:
+                    NET.wait()                       # the connection: wait until it's back
+                    time.sleep(min(20.0, 2.0 * attempt * attempt))
+                    continue
+                self.page_failed(url, parent, depth, msg)
+                return
+            status = resp.status if resp is not None else 200
+            if status in (404, 410):
+                self.page_missing(url, parent, status)
+                return
+            if status >= 500 or status in (408, 425, 429):
+                if attempt < 4:                      # the site is busy: wait a moment, try again
+                    ra = (resp.headers.get("retry-after") or "") if resp is not None else ""
+                    wait = min(int(ra), 120) if ra.isdigit() else min(30.0, 3.0 * attempt * attempt)
+                    if status == 429:
+                        NET.slow_down(wait)
+                    time.sleep(wait)
+                    continue
+                self.page_failed(url, parent, depth, f"HTTP {status} (the site had a problem)")
+                return
+            break
+        ct = (resp.headers.get("content-type") or "") if resp is not None else ""
+        if ct and not ct.startswith(("text/html", "application/xhtml", "text/plain")) and kind_of(url, ct):
+            self.link_was_shown_file(resp, url, parent, ct)      # a PDF or picture the browser showed
             return
         self.settle(page)
         if self.looks_logged_out(page, url):
             log("  The site seems to have logged us out - signing in again.")
-            try:
-                self.login(page, again=True, back_to=url)
-            except SignInAgain:
-                self.queue.insert(0, [url, parent, depth])
-                raise
+            self.sign_in_again(page, ctx, url, parent, depth)
             try:
                 page.goto(url, wait_until="domcontentloaded", timeout=90000)
             except Exception:  # noqa: BLE001
                 pass
             self.settle(page)
+        final = self.canon(normalize(page.url) or url)
+        if strip_frag(final) != strip_frag(url) and self.in_scope(final):   # a redirect: the page is
+            with self.qlock:                                                # kept under its own address
+                other = self.page_index.get(final)
+                busy = final in self.working
+                self.seen.add(final)
+                if other is None and not busy:
+                    self.working[final] = [final, parent, depth]
+            if other is not None or busy:
+                self.page_alias(url, parent, depth, other["url"] if other else final)
+                return
+            try:
+                self.keep_page(page, ctx, final, parent, depth)
+            finally:
+                with self.qlock:
+                    self.working.pop(final, None)
+            if final in self.page_index:
+                self.page_alias(url, parent, depth, final)
+            return
+        self.keep_page(page, ctx, url, parent, depth)
+
+    def keep_page(self, page, ctx, url, parent, depth):
+        """The page is open (at its own address): everything on it, then its copy."""
         self.load_everything(page, url, depth)
-        page.wait_for_timeout(int(self.a.delay * 1000))
+        for attempt in range(1, 4):
+            if not self.error_page(page):
+                break                       # the connection went while it was open: once it's back,
+            NET.wait()                      # load the page again - the browser's error page is not it
+            time.sleep(2.0 * attempt)
+            try:
+                page.goto(url, wait_until="domcontentloaded", timeout=90000)
+                self.settle(page)
+                self.load_everything(page, url, depth)
+            except Exception as e:  # noqa: BLE001
+                if attempt == 3 or not is_transient(e):
+                    self.page_failed(url, parent, depth, str(e))
+                    return
+        if self.error_page(page):
+            self.page_failed(url, parent, depth, "the page didn't load (the connection dropped)")
+            return
+        if self.a.delay:
+            page.wait_for_timeout(int(self.a.delay * 1000))
+        fp = self.fingerprint(page)
+        if fp:
+            with self.qlock:
+                first = self.prints.setdefault(fp, url)
+            if first != url and (first in self.page_index or first in self.working):
+                self.page_alias(url, parent, depth, first)
+                return
         self.sync_cookies(ctx)
         try:
-            self.process_page(page, ctx, url, parent, depth)
+            self.process_page(page, ctx, url, parent, depth, fp=fp)
+        except KeyboardInterrupt:
+            raise
         except Exception as e:  # noqa: BLE001
+            self.drop_page(url)
+            if is_transient(e):
+                NET.wait()
+                self.page_failed(url, parent, depth, str(e))
+                return
             log(f"  problem saving this page: {e}")
-            self.skipped.append({"url": url, "page": parent or "", "why": str(e)[:300], "type": "page"})
-            if self.pages and self.pages[-1]["url"] == url:
-                self.pages.pop()
-                self.page_index.pop(url, None)
+            with self.qlock:
+                self.skipped.append({"url": url, "page": parent or "", "why": str(e)[:300], "type": "page"})
+
+    def sign_in_again(self, page, ctx, url, parent, depth):
+        """Logged out in the middle: one agent signs in again (the others wait), then all use
+        that login. If it needs you (a code, a captcha), the run pauses for it."""
+        lock = self.__dict__.setdefault("_login_lock", threading.Lock())
+        with lock:
+            try:                                     # another agent may have signed in already
+                if self.session_file.exists():
+                    state = json.loads(self.session_file.read_text("utf-8"))
+                    ctx.add_cookies(state.get("cookies", []))
+                    page.goto(url, wait_until="domcontentloaded", timeout=90000)
+                    self.settle(page)
+                    if not self.looks_logged_out(page, url):
+                        return
+            except Exception:  # noqa: BLE001
+                pass
+            if threading.current_thread() is not threading.main_thread() and not (
+                    self.a.auto_login and (CREDS.get("pw") or os.environ.get("SITE_PASS"))):
+                self.requeue(url, parent, depth)
+                raise SignInAgain("the site needs you to sign in again")
+            try:
+                self.login(page, again=True, back_to=url)
+            except SignInAgain:
+                self.requeue(url, parent, depth)
+                raise
+
+    def link_was_shown_file(self, resp, url, parent, ct):
+        """A link we opened as a page was a file the browser showed (a PDF, a picture): keep
+        that copy - the site already sent it."""
+        folder = self.folder_for(parent) if parent else self.out / "site" / "_downloads"
+        it = self.add_item(url, kind_of(url, ct) or "documents", parent, how="page-download")
+        if it is None or it["status"] == "saved":
+            return
+        try:
+            body = resp.body()
+            name = self.pick_name(url, resp, it.get("label", ""), it["kind"])
+            tmp = self.tmp_path(name)
+            tmp.write_bytes(body)
+            info = self.register_file(tmp, folder, it["kind"], name, parent)
+            if it["kind"] in COUNTED:
+                self.count_downloads(1)
+            it.update(status="saved", path=info["path"], size=info["bytes"])
+            log(f"  that link was a file: saved {Path(info['path']).name}")
+        except Exception as e:  # noqa: BLE001
+            it["why"] = str(e)[:200]
 
     def link_was_file(self, url, parent):
         """A link we opened as a page turned out to be a file. The site has already sent it,
@@ -4802,70 +5423,174 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
             except Exception as e:  # noqa: BLE001
                 it["why"] = str(e)[:200]
 
+    # ---------- step 1, with several agents side by side ----------
     def map_phase(self, page, ctx):
-        log("STEP 1 of 4 - MAP: visiting every page to find everything. Nothing is downloaded yet.")
+        early = self.early_downloads_allowed()
+        log("STEP 1 of 4 - MAP: visiting every page to find everything. " + (
+            "Files start downloading as soon as their page is done." if early else "Nothing is downloaded yet."))
         self.sync_cookies(ctx)
         if not self.a.no_sitemap and not self.flags.get("sitemaps"):
             self.read_sitemaps()
             self.flags["sitemaps"] = True
-        retried, count = set(), 0
-        while True:
-            if not self.queue:
-                again = [s for s in self.skipped if s.get("type") == "page"
-                         and s["url"] not in retried and s["url"] not in self.page_index]
-                if not again:
-                    break
-                log(f"Trying again {len(again)} page(s) that failed to open...")
-                self.skipped = [s for s in self.skipped if s not in again]
-                for s in again:
-                    retried.add(s["url"])
-                    self.queue.append([s["url"], s.get("page") or None, 0])
-            if self.a.max_pages and len(self.pages) >= self.a.max_pages:
-                log("Reached --max-pages limit.")
-                break
-            url, parent, depth = self.queue.pop(0)
-            if url in self.page_index or (self.a.max_depth is not None and depth > self.a.max_depth):
-                continue
-            known = len(self.pages) + len(self.queue) + 1
-            log(f"MAP {progress_bar(len(self.pages), known)}  page {len(self.pages) + 1} of {known} found so far"
-                f" · {len(self.items)} files found · {url}")
-            self.current_page = url
-            self.page_progress(5, "opening")
-            self.write_checklist()
-            before_files = len(self.items)
-            self.visit(page, ctx, url, parent, depth)
-            if self.browser_gone(page):            # it closed or crashed on this page: do it again
-                self.skipped = [x for x in self.skipped if x.get("url") != url]
-                if self.pages and self.pages[-1]["url"] == url:
-                    self.pages.pop()
-                    self.page_index.pop(url, None)
-                self.queue.insert(0, [url, parent, depth])
-                raise BrowserGone("the browser window closed or crashed")
-            if url in self.page_index:
-                self.page_progress(100, "done")
-                STATUS.note(f"  page done {progress_bar(100, 100, 16)} · "
-                            f"{len(self.items) - before_files} new file(s) found here")
-            self.current_page = None
-            self.write_checklist()
-            for p in list(ctx.pages):
-                if p is not page:
-                    try:
-                        p.close()
-                    except Exception:  # noqa: BLE001
-                        pass
-            try:
-                page.goto("about:blank", timeout=10000)
-            except Exception:  # noqa: BLE001
-                pass
-            count += 1
-            if count % 5 == 0:
-                try:
-                    ctx.storage_state(path=str(self.session_file))
-                except Exception:  # noqa: BLE001
-                    pass
-            self.save_state_soon()
+        STOP.halt.clear()
+        self.need_signin, self.retried, self.mapped_n = None, set(), 0
+        self.save_session(ctx)                       # every agent starts signed in
+        threads = []
+        if self.agent_count > 1:
+            log(f"{self.agent_count} agents work side by side, each in its own browser"
+                f" (change it with --agents).")
+            for k in range(1, self.agent_count):
+                t = threading.Thread(target=self.agent_thread, args=(k, "map"), daemon=True, name=f"agent-{k + 1}")
+                t.start()
+                threads.append(t)
+        if early:
+            self.start_early_downloads()
+        ok = False
+        try:
+            self.map_loop(page, ctx)
+            ok = True
+        finally:
+            STOP.halt.set()                         # every agent stops (they're done, or the run is)
+            if early and not ok:
+                self.stop_early_downloads()         # stopping: files on their way stop too
+            for t in threads:
+                t.join(timeout=None if ok else 30)
+            STOP.halt.clear()
+            if early and ok:
+                self.stop_early_downloads()
+        if self.need_signin:
+            raise self.need_signin
+        if self.queue and not (self.a.max_pages and len(self.pages) >= self.a.max_pages):
+            return                                   # something stopped it: carry on next time
         self.phase = "list"
         self.save_state()
+
+    def map_loop(self, page, ctx):
+        while True:
+            job = self.next_page()
+            if job is None:
+                return
+            if job == "wait":                        # the others may still find pages
+                self.page_progress()
+                time.sleep(0.3)
+                continue
+            url, parent, depth = job
+            try:
+                self.map_one(page, ctx, url, parent, depth)
+            finally:
+                with self.qlock:
+                    self.working.pop(url, None)
+
+    def next_page(self):
+        with self.qlock:
+            if STOP.halt.is_set() or self.need_signin:
+                return None
+            if self.a.max_pages and len(self.pages) >= self.a.max_pages:
+                if not self.working and not self.flags.get("max_pages_said"):
+                    self.flags["max_pages_said"] = True
+                    log("Reached --max-pages limit.")
+                return None if not self.working else "wait"
+            while self.queue:
+                url, parent, depth = self.queue.pop(0)
+                if url in self.page_index or url in self.working or (
+                        self.a.max_depth is not None and depth > self.a.max_depth):
+                    continue
+                self.working[url] = [url, parent, depth]
+                return url, parent, depth
+            if self.working:
+                return "wait"
+            # nothing left and nobody busy: one more go at the pages that couldn't be opened
+            again = [x for x in self.skipped if x.get("type") == "page" and x["url"] not in self.page_index
+                     and x["url"] not in self.retried]
+            if not again:
+                return None
+            self.skipped[:] = [x for x in self.skipped if x not in again]
+            for x in again:
+                self.retried.add(x["url"])
+                self.queue.append([x["url"], x.get("page") or None, x.get("depth", 0)])
+        log(f"Trying again {len(again)} page(s) that couldn't be opened before...")
+        NET.wait()
+        return "wait"
+
+    def map_one(self, page, ctx, url, parent, depth):
+        self.current_page = url
+        known = len(self.pages) + len(self.queue) + len(self.working)
+        log(f"MAP {progress_bar(len(self.pages), known)}  page {len(self.pages) + 1} of {known} found so far"
+            f" · {len(self.items)} files found · {url}")
+        self.page_progress(5, "opening")
+        self.write_checklist()
+        before_files = len(self.items)
+        try:
+            self.visit(page, ctx, url, parent, depth)
+        except BaseException:
+            self.drop_page(url)
+            self.requeue(url, parent, depth)
+            raise
+        if self.browser_gone(page):            # it closed or crashed on this page: do it again
+            with self.qlock:
+                self.skipped[:] = [x for x in self.skipped if x.get("url") != url]
+            self.drop_page(url)
+            self.requeue(url, parent, depth)
+            raise BrowserGone("the browser window closed or crashed")
+        entry = self.page_index.get(url)
+        if entry is not None and not entry.get("same_as") and entry["url"] == url:
+            self.page_progress(100, "done")
+            STATUS.note(f"  page done {progress_bar(100, 100, 16)} · "
+                        f"{max(0, len(self.items) - before_files)} new file(s) found here"
+                        + (f" · {urlparse(url).path or '/'}" if self.agent_count > 1 else ""))
+        self.current_page = None
+        self.write_checklist()
+        for p in list(ctx.pages):
+            if p is not page:
+                try:
+                    p.close()
+                except Exception:  # noqa: BLE001
+                    pass
+        try:
+            page.goto("about:blank", timeout=10000)
+        except Exception:  # noqa: BLE001
+            pass
+        self.mapped_n += 1
+        if self.mapped_n % 10 == 0:
+            self.save_session(ctx)
+        self.save_state_soon()
+
+    def agent_thread(self, k, job):
+        """One more agent: its own (hidden) browser, signed in with the same login, taking
+        pages (or files) from the same list as the others."""
+        restarts = 0
+        try:
+            with sync_playwright() as pw:
+                while not STOP.halt.is_set():
+                    browser = None
+                    try:
+                        browser, ctx, page = self.open_browser(pw, True, str(self.session_file), self.user_agent)
+                        if job == "map":
+                            self.map_loop(page, ctx)
+                        else:
+                            self.browser_download_loop(page, ctx)
+                        return
+                    except KeyboardInterrupt:
+                        return
+                    except SignInAgain as e:
+                        self.need_signin = e
+                        STOP.halt.set()
+                        return
+                    except Exception as e:  # noqa: BLE001  its browser crashed: a fresh one
+                        log_error(e)
+                        restarts += 1
+                        if restarts > 5:
+                            log(f"(agent {k + 1} stopped: {plain_error(e)})")
+                            return
+                        time.sleep(3)
+                    finally:
+                        if browser is not None:
+                            try:
+                                browser.close()
+                            except Exception:  # noqa: BLE001
+                                pass
+        except Exception as e:  # noqa: BLE001
+            log_error(e)
 
     # ---------- step 2: LIST ----------
     def summary(self):
@@ -4897,7 +5622,7 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
         unknown = sum(d["unknown"] for d in cats.values())
         counted = sum(d["listed"] - d["saved"] for c, d in cats.items() if c != "Images")
         return [
-            f"Pages:                  {len(self.pages):,}",
+            f"Pages:                  {self.saved_pages():,}",
             f"Documents:              {sum(docs.values()):,}"
             + (f"  ({', '.join(f'{c} {n:,}' for c, n in docs.items())})" if docs else ""),
             f"Presentations:          {len(decks):,}" + (f" (about {slides:,} slides)" if slides else ""),
@@ -4944,7 +5669,7 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
             return f'<tr{pad}><td>{esc(label)}</td><td class="n">{listed}</td>{sv}</tr>'
         dl = sum(cats[c]["listed"] for c in DOC_CATS)
         ds = sum(cats[c]["saved"] for c in DOC_CATS)
-        rows = [row("Pages", f"{len(self.pages):,}", f"{len(self.pages):,}"),
+        rows = [row("Pages", f"{self.saved_pages():,}", f"{self.saved_pages():,}"),
                 row("Documents", f"{dl:,}", f"{ds:,}")]
         rows += [row(c, f"{cats[c]['listed']:,}", f"{cats[c]['saved']:,}", True)
                  for c in DOC_CATS if cats[c]["listed"]]
@@ -4969,7 +5694,7 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
                 c["docs" if cat in DOC_CATS else "img" if cat == "Images" else
                   "slides" if cat == SLIDES_CAT else "vid"] += 1
         prows = []
-        for p in self.pages[:3000]:
+        for p in [x for x in self.pages if not x.get("same_as")][:3000]:
             c = per.get(p["url"], {"docs": 0, "img": 0, "vid": 0, "slides": 0})
             link = self.rel_url(self.offline_page_path(p["url"]), self.out)
             prows.append(f'<tr><td><a href="{link}">{esc(p["title"])}</a></td><td class="n">{c["docs"]}</td>'
@@ -4991,7 +5716,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
 <tr class=total><td>Size of the files</td><td class="n">about {size / 1e9:.2f} GB{f' + {unknown:,} files of unknown size' if unknown else ''}</td>{'<td></td>' if final else ''}</tr></table></section>
 <h2>Outside websites ({len(self.outside)})</h2>
 <section class=group><table class=tbl><tr><th>Website</th><th class="n">Links</th><th>Example</th></tr>{drows or none}</table></section>
-<h2>Pages ({len(self.pages)})</h2>
+<h2>Pages ({self.saved_pages()})</h2>
 <section class=group><table class=tbl><tr><th>Page (opens the offline copy)</th><th class="n">Documents</th><th class="n">Presentations</th><th class="n">Videos</th><th class="n">Images</th></tr>{''.join(prows) or none}</table></section>
 </main></body></html>"""
         (self.out / "LIST summary.html").write_text(html, "utf-8")
@@ -5078,8 +5803,8 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                     return
                 break
             if rnd == 0:
-                log(f"STEP 3 of 4 - DOWNLOAD: {len(todo)} file(s), one at a time, "
-                    f"{self.a.download_delay:g} s apart - ZIP packs first.")
+                log(f"STEP 3 of 4 - DOWNLOAD: {len(todo)} file(s), {self.a.downloads} at a time "
+                    "(as fast as the connection goes) - ZIP packs first.")
                 if self.a.max_downloads:
                     left = max(0, self.a.max_downloads - self.dl_used)
                     log(f"Download allowance: {left} of {self.a.max_downloads} left "
@@ -5088,34 +5813,19 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                 log(f"{len(todo)} more file(s) were shown inside presentations - getting them too.")
             self.sync_cookies(ctx)
             self.found_in_decks = 0
-            round_start = time.monotonic()
-            for i, it in enumerate(todo, 1):
-                if it["status"] == "saved":
-                    continue
-                if self.limit_hit and it["kind"] != "images":
-                    continue                         # allowance used up: the rest waits for next time
-                if LOOK.on:
-                    per = (time.monotonic() - round_start) / (i - 1) if i > 3 else 0
-                    eta = time_left(per * (len(todo) - i + 1)) if per else ""
-                    STATUS.show(f"  {LOOK.bar(i - 1, len(todo), 24, STEP_COLOUR['DOWNLOAD'])}  "
-                                f"{i - 1} of {len(todo)} files" + (LOOK.paint('   ' + eta, dim=True) if eta else "")
-                                + LOOK.paint("   now ", dim=True) + self.item_name(it)[:60])
-                else:
-                    STATUS.show(f"ALL FILES {progress_bar(i - 1, len(todo), 16)} {i - 1}/{len(todo)}  |  now: "
-                                f"{self.item_name(it)[:60]}")
-                self.download_item(it, page, ctx, i, len(todo))
-                if self.browser_gone(page):
-                    if it["status"] != "saved":      # not its fault: try it again after the restart
-                        it["status"], it["why"] = "listed", ""
-                        it["tries"] = max(0, it.get("tries", 1) - 1)
-                    raise BrowserGone("the browser window closed or crashed")
-                self.write_checklist()
-                if i % 10 == 0:
-                    self.save_state()
-                if i % 50 == 0:
-                    self.sync_cookies(ctx)
+            self.run_downloads(todo, page, ctx)
             if self.limit_hit or not self.found_in_decks:
                 break
+        # one more pass over everything that failed (after the connection is back)
+        again = [it for it in self.items.values() if it["status"] == "failed" and it.get("tries", 0) < 4
+                 and not it.get("last_pass")]
+        if again and not self.limit_hit:
+            NET.wait()
+            log(f"One more try for {len(again)} file(s) that failed before...")
+            for it in again:
+                it["last_pass"] = True
+            self.sync_cookies(ctx)
+            self.run_downloads(again, page, ctx)
         left = [it for it in self.items.values() if it["status"] in ("listed", "failed")
                 and it.get("tries", 0) < 3]
         if self.limit_hit:
@@ -5124,6 +5834,184 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         elif not left:
             self.phase = "done"
         self.save_state()
+
+    def http_ok(self, it):
+        """Can this file be fetched straight over the connection, without a browser?"""
+        if not it.get("url") or it["kind"] == "slides" or it["how"] == "button":
+            return False
+        if it["how"] == "button-link" and it.get("vias") and ext_of(it["url"]) not in STATIC_FILE_EXT:
+            return False                       # its button is pressed, like a person would
+        return True
+
+    def run_downloads(self, todo, page, ctx):
+        """Several files at once (--downloads), straight over the connection, while this
+        browser - and more agents when there are many - press the buttons and step through
+        the presentations. ZIP packs first, so files inside them aren't downloaded twice."""
+        self.dl_total, self.dl_done, self.dl_started = len(todo), 0, time.monotonic()
+        packs = [it for it in todo if self.download_order(it) == 0]
+        rest = [it for it in todo if self.download_order(it) != 0]
+        for batch in (packs, rest):
+            batch = [it for it in batch if it["status"] != "saved"]
+            if not batch or STOP.halt.is_set():
+                continue
+            self.browser_q = deque(it for it in batch if not self.http_ok(it))
+            http_items = [it for it in batch if self.http_ok(it)]
+            threads = []
+            extra = min(self.agent_count - 1, len(self.browser_q) // 3)
+            if extra > 0:
+                self.save_session(ctx)
+                for k in range(1, extra + 1):
+                    t = threading.Thread(target=self.agent_thread, args=(k, "download"), daemon=True,
+                                         name=f"agent-{k + 1}")
+                    t.start()
+                    threads.append(t)
+            pool = ThreadPoolExecutor(max_workers=max(1, self.a.downloads), thread_name_prefix="download")
+            futs = [pool.submit(self.http_job, it) for it in http_items]
+            ok = False
+            try:
+                self.browser_download_loop(page, ctx, until=lambda: all(f.done() for f in futs))
+                ok = True
+            finally:
+                if not ok:
+                    STOP.halt.set()                    # stopping: the downloads and agents stop too
+                pool.shutdown(wait=True, cancel_futures=not ok)
+                for t in threads:
+                    t.join(timeout=None if ok else 30)
+                if not ok:
+                    STOP.halt.clear()
+            if self.limit_hit:
+                break
+        STATUS.done()
+
+    def http_job(self, it):
+        """One file, in one of the download lanes."""
+        if STOP.halt.is_set() or it["status"] == "saved" or (self.limit_hit and it["kind"] != "images"):
+            return
+        try:
+            if self.download_item(it, None, None) == "browser":
+                self.browser_q.append(it)              # a browser has to get this one
+        except (KeyboardInterrupt, LimitReached, SignInAgain):
+            pass
+        except Exception as e:  # noqa: BLE001
+            log_error(e)
+        finally:
+            self.download_progress()
+            if self.a.download_delay:
+                time.sleep(self.a.download_delay)
+
+    def browser_download_loop(self, page, ctx, until=None):
+        """Files that need a browser: buttons to press, presentations to step through."""
+        while True:
+            STOP.check()
+            try:
+                it = self.browser_q.popleft()
+            except IndexError:
+                if until is None or until():
+                    if not self.browser_q:            # (lanes may still hand one over)
+                        return
+                    continue
+                self.download_progress()
+                time.sleep(0.2)
+                continue
+            if it["status"] == "saved" or (self.limit_hit and it["kind"] != "images"):
+                continue
+            self.download_item(it, page, ctx)
+            if self.browser_gone(page):
+                if it["status"] != "saved":      # not its fault: try it again after the restart
+                    it["status"], it["why"] = "listed", ""
+                    it["tries"] = max(0, it.get("tries", 1) - 1)
+                raise BrowserGone("the browser window closed or crashed")
+            self.write_checklist()
+            self.save_state_soon()
+            self.download_progress()
+
+    def done_count(self):
+        with self.lock:
+            self.dl_done = getattr(self, "dl_done", 0) + 1
+            return self.dl_done, max(getattr(self, "dl_total", 0), self.dl_done)
+
+    def download_progress(self):
+        """One line for all the downloads: files done, the speed, the time left."""
+        now = time.monotonic()
+        if now - getattr(self, "_dl_progress_at", 0) < 0.25:
+            return
+        self._dl_progress_at = now
+        done, total = getattr(self, "dl_done", 0), max(getattr(self, "dl_total", 0), 1)
+        rate = self.speed()
+        sp = f"{rate / 1e6:.1f} MB/s" if rate >= 1e5 else ""
+        per = (now - self.dl_started) / done if done > 3 else 0
+        eta = time_left(per * (total - done)) if per else ""
+        if LOOK.on:
+            STATUS.show(f"  {LOOK.bar(done, total, 24, STEP_COLOUR['DOWNLOAD'])}  {done} of {total} files"
+                        + (LOOK.paint("   " + sp, dim=True) if sp else "")
+                        + (LOOK.paint("   " + eta, dim=True) if eta else ""))
+        else:
+            STATUS.show(f"ALL FILES {progress_bar(done, total, 16)} {done}/{total}" + (f"  |  {sp}" if sp else "")
+                        + (f"  |  {eta}" if eta else ""))
+
+    # ---------- downloads while mapping (when nothing has to be checked first) ----------
+    def early_downloads_allowed(self):
+        """Files start downloading while the site is still being mapped - unless you want to
+        check the list first (--review), set a download limit, or only make the list."""
+        return (self.a.downloads > 0 and not self.a.max_downloads and not self.a.review
+                and not self.a.list_only and not getattr(self.a, "no_early", False))
+
+    def start_early_downloads(self):
+        self.early_pool = ThreadPoolExecutor(max_workers=self.a.downloads, thread_name_prefix="early")
+        self.early_busy, self.early_stop = {}, threading.Event()
+        self.dl_total, self.dl_done, self.dl_started = 0, 0, time.monotonic()
+        self.browser_q = deque()
+        self.early_thread = threading.Thread(target=self.early_feeder, daemon=True, name="early-downloads")
+        self.early_thread.start()
+
+    def early_feeder(self):
+        while not self.early_stop.wait(1.0):
+            try:
+                self.early_feed_once()
+            except Exception as e:  # noqa: BLE001
+                log_error(e)
+
+    def early_feed_once(self):
+        """Files of the pages that are done: ZIP packs first; a page's other files wait until
+        its packs are in, so a file that is inside a pack is taken from it, not downloaded."""
+        if self.limit_hit or STOP.halt.is_set():
+            return
+        busy = set(self.working)
+        pack_pages = set()
+        for iid, f in list(self.early_busy.items()):
+            it = self.items.get(iid)
+            if it is not None and not f.done() and self.download_order(it) == 0:
+                pack_pages |= set(it.get("pages") or []) | {it.get("page")}
+        cands = [it for it in self.items.values()
+                 if it["status"] == "listed" and it["id"] not in self.early_busy and self.http_ok(it)
+                 and it.get("page") in self.page_index and it.get("page") not in busy]
+        cands.sort(key=self.download_order)
+        for it in cands:
+            pages = set(it.get("pages") or []) | {it.get("page")}
+            if self.download_order(it) == 0:
+                pack_pages |= pages
+            elif pages & pack_pages:
+                continue
+            self.dl_total += 1
+            self.early_busy[it["id"]] = self.early_pool.submit(self.http_job, it)
+
+    def stop_early_downloads(self):
+        """Mapping is done: finish the files on their way (the rest go in step 3). When the
+        run is stopping, the files on their way stop at once (they carry on next time)."""
+        self.early_stop.set()
+        self.early_thread.join(timeout=5)
+        self.early_pool.shutdown(wait=True, cancel_futures=True)
+        for it in list(self.browser_q):                # a browser gets these in step 3
+            if it["status"] != "saved":
+                it["status"] = "listed"
+        self.browser_q = deque()
+        STATUS.done()
+
+    def early_note(self):
+        if not getattr(self, "early_busy", None):
+            return ""
+        rate = self.speed()
+        return f"   {getattr(self, 'dl_done', 0)} files saved" + (f" · {rate / 1e6:.1f} MB/s" if rate >= 1e5 else "")
 
     # ---------- files that are already inside a resource pack ----------
     PACK_STOP = {"the", "of", "and", "a", "an", "for", "to", "in", "on", "with", "see", "by", "at", "or",
@@ -5211,7 +6099,9 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         self.stats["from_pack"] = self.stats.get("from_pack", 0) + 1
         return info
 
-    def download_item(self, it, page, ctx, i, total):
+    def download_item(self, it, page, ctx, i=None, total=None):
+        """One file. With no browser (page None) only straight over the connection: returns
+        "browser" when one is needed after all (a button, an expired link, a login page)."""
         folder = self.folder_for(it["page"]) if it.get("page") else self.out / "site" / "_other"
         counted = it["kind"] in COUNTED          # (a presentation is counted when it is saved)
         reserved = False
@@ -5233,6 +6123,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                 info = self.take_from_pack(it, folder)       # already inside 'Download all resources'
                 if info is not None:
                     used_net = False
+                    i, total = self.done_count()
                     log(f"DOWNLOAD {progress_bar(i, total)}  {i}/{total} taken from {info['pack']}: "
                         f"{Path(info['path']).name} (no download needed)")
             if info is None:
@@ -5240,9 +6131,9 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                     if not self.reserve_download():
                         it["tries"] -= 1
                         used_net = False
-                        return
+                        return None
                     reserved = True
-                info = self.get_item(it, page, ctx, folder)
+                info = self.get_item_http(it, folder) if page is None else self.get_item(it, page, ctx, folder)
             it.update(status="saved", path=info["path"], size=info["bytes"],
                       why=f"taken from {info['pack']}" if info.get("pack") else "")
             if it["kind"] == "slides":
@@ -5251,8 +6142,14 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                 if pe:
                     pe["slides"] = pe.get("slides", 0) + info.get("slides", 0)
             if not info.get("pack"):
+                i, total = self.done_count()
                 log(f"DOWNLOAD {progress_bar(i, total)}  {i}/{total} saved {category(it)}: "
                     f"{Path(info['path']).name} ({info['bytes'] / 1e6:.1f} MB)")
+        except NeedBrowser:
+            if reserved:
+                self.release_download()
+            it["tries"] -= 1
+            return "browser"
         except LimitReached:
             if reserved:
                 self.release_download()
@@ -5264,6 +6161,11 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
             it["tries"] -= 1
             it["status"] = "listed"
             raise
+        except KeyboardInterrupt:
+            if reserved:
+                self.release_download()
+            it["tries"] -= 1
+            raise
         except (NotAFile, SkipFile) as e:
             if reserved:
                 self.release_download()
@@ -5271,14 +6173,37 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
             it["why"] = str(e)
             if it["status"] == "skipped" and isinstance(e, NotAFile):
                 it["status"] = "failed"
+            if it["status"] == "not-a-file" and it.get("url"):
+                self.queue_page(it["url"], it.get("page"), 1, late=True)    # it's a page: map it
         except Exception as e:  # noqa: BLE001
             msg = str(e) or e.__class__.__name__
             it["status"] = "protected" if "protected" in msg else "failed"
             it["why"] = msg[:300]
+            i, total = self.done_count()
             log(f"DOWNLOAD {progress_bar(i, total)}  {i}/{total} could not save {self.item_name(it)}: {msg[:140]}")
         finally:
-            if used_net and self.a.download_delay:
+            if used_net and self.a.download_delay and page is not None:
                 time.sleep(self.a.download_delay)
+        return None
+
+    def get_item_http(self, it, folder):
+        """Straight over the connection. A failure a browser could fix (an expired link, the site
+        sending its login page, a refusal) goes to a browser; a missing file doesn't."""
+        if it["kind"] == "stream":
+            return self.download_stream(it["url"], folder, it["page"])
+        try:
+            return self.download_file(it["url"], it["kind"], it.get("label", ""), folder, it["page"])
+        except (LimitReached, SkipFile, KeyboardInterrupt):
+            raise
+        except NotAFile:
+            if it.get("maybe_page"):
+                raise
+            raise NeedBrowser("the site sent a web page instead of the file")
+        except Exception as e:  # noqa: BLE001
+            msg = str(e)
+            if "protected" in msg or is_transient(e) or re.search(r"HTTP (404|410)\b", msg):
+                raise                           # tried again later / not there: no browser helps
+            raise NeedBrowser(msg)
 
     def get_item(self, it, page, ctx, folder):
         """One download, the way that matches how the file was found."""
@@ -5304,7 +6229,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                 raise
             return self.refresh_and_get(page, ctx, it, folder, "the site sent a web page instead of the file")
         except Exception as e:  # noqa: BLE001
-            if "protected" in str(e):
+            if "protected" in str(e) or is_transient(e):
                 raise
             return self.refresh_and_get(page, ctx, it, folder, str(e))
 
@@ -5499,7 +6424,8 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                     new_txt = self.put_block(new_txt, r"<script data-sg-btns>.*?</script>",
                                              BTN_SCRIPT.replace("__MAP__", json.dumps(mp)))
                 nav = entry.get("nav") or {}
-                emp = {idx: self.rel_url(self.offline_page_path(nav[sig]), odir)
+                emp = {idx: (self.rel_url(self.offline_page_path(nav[sig]), odir)
+                             if self.offline_page_path(nav[sig]).exists() else nav[sig])   # not saved: online
                        for idx, sig in ((entry.get("esnaps") or {}).get(name) or {}).items() if sig in nav}
                 if emp:
                     new_txt = self.put_block(new_txt, r"<script data-sg-nav>.*?</script>",
@@ -5511,6 +6437,197 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                     new_txt = self.insert_before_body(new_txt, video_box(left))
                 if new_txt != txt:
                     f.write_text(new_txt, "utf-8")
+
+    # Every place a page points somewhere: links, pictures, styles, videos, frames.
+    REF_ATTR = re.compile(r'(\s(?:href|src|poster|data|xlink:href|data-src|data-lazy-src|data-original|data-bg|'
+                          r'data-background|data-background-image|data-href|data-url|data-file|data-download|'
+                          r'data-full|data-large-file|data-medium-file)=")([^"]*)(")', re.I)
+    SRCSET_ATTR = re.compile(r'(\s(?:srcset|data-srcset|data-lazy-srcset)=")([^"]*)(")', re.I)
+    STYLE_ATTR = re.compile(r'(\sstyle=")([^"]*)(")', re.I)
+    STYLE_TAG = re.compile(r"(<style\b[^>]*>)(.*?)(</style>)", re.I | re.S)
+    LAZY_IMG = re.compile(r"<img\b[^>]*>", re.I)
+    EMBED_ATTRS = ("src", "poster", "data", "xlink:href", "data-src", "data-lazy-src", "data-original",
+                   "data-bg", "data-background", "data-background-image")
+
+    def link_index(self):
+        """Every address that has a saved copy: pages, files, and the pictures and styles of the look."""
+        idx = {}
+
+        def put(u, path, prefer):
+            n = normalize(u)
+            if not n:
+                return
+            for k in {file_key(n), file_key(self.canon(n))}:
+                if prefer or k not in idx:
+                    idx[k] = path
+        for u, rel in self.assets.items():
+            f = self.out / rel
+            if f.exists():
+                put(u, f, False)
+        for it in self.items.values():
+            if it["status"] == "saved" and it.get("path") and it.get("url"):
+                f = self.out / it["path"]
+                if f.exists():
+                    put(it["url"], f, True)
+        for e in self.pages:
+            f = self.offline_page_path(self.canon(e.get("same_as") or e["url"]))
+            if f.exists():
+                put(e["url"], f, True)
+                if e.get("final"):
+                    put(e["final"], f, True)
+        return idx
+
+    def page_addresses(self):
+        """Offline page file -> its address, for every address known (to repair a link that
+        points at a page that never got saved)."""
+        rev = {}
+        known = set(self.seen) | {e["url"] for e in self.pages} | {q[0] for q in self.queue}
+        known |= {x["url"] for x in self.skipped if x.get("url") and x.get("type") in ("page", "missing")}
+        for u in known:
+            try:
+                rev[os.path.normcase(str(self.offline_page_path(self.canon(u))))] = u
+            except Exception:  # noqa: BLE001
+                continue
+        return rev
+
+    def fix_ref(self, value, here, base, idx, rev, missing=None, embed=False):
+        """Where one link should point now: the saved copy if there is one, otherwise the live
+        site - never at nothing. None: leave it as it is."""
+        raw = htmllib.unescape(value).strip()
+        if not raw or raw[0] == "#" or re.match(r"^(data|javascript|mailto|tel|sms|blob|about):", raw, re.I):
+            return None
+        frag = ""
+        if "#" in raw:
+            raw, frag = raw.split("#", 1)
+            frag = "#" + frag
+        low = raw.lower()
+        if low.startswith("//"):
+            absu = urlparse(self.start).scheme + ":" + raw
+        elif low.startswith(("http://", "https://")):
+            absu = raw
+        elif re.match(r"^[a-z][a-z0-9+.-]*:", low):
+            return None                                  # some other kind of link
+        elif raw.startswith("/"):
+            absu = urljoin(base, raw)                    # the site's own '/wp-content/...' style
+        else:
+            local = os.path.normpath(os.path.join(here, unquote(raw.split("?")[0])))
+            if os.path.exists(local):
+                return None                              # a saved copy that is there: fine
+            absu = rev.get(os.path.normcase(local))
+            if absu is None:
+                absu = urljoin(base, re.sub(r"(^|/)index\.html$", r"\1", raw))
+        n = normalize(absu)
+        hit = idx.get(file_key(n)) if n else None
+        if hit is None and n:
+            hit = idx.get(file_key(self.canon(n)))
+        if hit is not None:
+            return self.rel_url(hit, here) + frag
+        if embed and missing is not None and n and absu.lower().startswith(("http://", "https://")) \
+                and not is_player(absu) and kind_of(absu) not in COUNTED:
+            missing.add(absu)                            # a picture or style to fetch again
+        return absu + frag if absu.lower().startswith(("http://", "https://")) else None
+
+    def fix_css(self, text, here, base, idx, rev, missing=None):
+        def sub(m):
+            if m.group(2) is not None:
+                v = self.fix_ref(m.group(2), here, base, idx, rev, missing, True)
+                return f'@import url("{v}")' if v else m.group(0)
+            v = self.fix_ref(m.group(4), here, base, idx, rev, missing, True)
+            return f'url("{v}")' if v else m.group(0)
+        return CSS_REF.sub(sub, text)
+
+    def fix_html(self, txt, here, base, idx, rev, missing=None):
+        esc = lambda v: v.replace("&", "&amp;").replace('"', "&quot;")    # noqa: E731
+
+        def lazy(m):                                     # a picture that loads only when scrolled to
+            tag = m.group(0)
+            real = re.search(r'\s(?:data-src|data-lazy-src|data-original)="([^"]+)"', tag, re.I)
+            src = re.search(r'\ssrc="([^"]*)"', tag, re.I)
+            if real and (not src or src.group(1).startswith("data:") or not src.group(1).strip()
+                         or re.search(r"placeholder|blank|lazy|spacer", src.group(1), re.I)):
+                tag = (tag[:src.start()] + f' src="{real.group(1)}"' + tag[src.end():] if src
+                       else tag[:4] + f' src="{real.group(1)}"' + tag[4:])
+            return tag
+
+        def attr(m):
+            name = m.group(1).strip().split("=")[0].lower()
+            v = self.fix_ref(m.group(2), here, base, idx, rev, missing, name in self.EMBED_ATTRS)
+            return m.group(1) + esc(v) + m.group(3) if v is not None else m.group(0)
+
+        def srcset(m):
+            parts = re.split(r",\s+|,(?=(?:https?:)?/)", htmllib.unescape(m.group(2)))
+            out = []
+            for part in parts:
+                bits = part.strip().split(None, 1)
+                if not bits:
+                    continue
+                v = self.fix_ref(bits[0], here, base, idx, rev, missing, True)
+                out.append(" ".join([v or bits[0]] + bits[1:]))
+            return m.group(1) + esc(", ".join(out)) + m.group(3)
+
+        def style_attr(m):
+            css = htmllib.unescape(m.group(2))
+            new = self.fix_css(css, here, base, idx, rev, missing)
+            return m.group(0) if new == css else m.group(1) + esc(new) + m.group(3)
+
+        def style_tag(m):
+            return m.group(1) + self.fix_css(m.group(2), here, base, idx, rev, missing) + m.group(3)
+        txt = self.LAZY_IMG.sub(lazy, txt)
+        txt = self.REF_ATTR.sub(attr, txt)
+        txt = self.SRCSET_ATTR.sub(srcset, txt)
+        txt = self.STYLE_ATTR.sub(style_attr, txt)
+        return self.STYLE_TAG.sub(style_tag, txt)
+
+    def relink_offline(self):
+        """The last look over the whole offline copy, so it works like the website: every link
+        to a saved page opens that page, every saved file and picture comes from the backup
+        (also the site's '/wp-content/...' style links), and anything not saved opens the live
+        site instead of nothing. Pictures and styles that failed before are fetched again."""
+        if not self.offline.exists():
+            return
+        idx, rev = self.link_index(), self.page_addresses()
+        bases = {}
+        for e in self.pages:
+            if not e.get("same_as"):
+                bases[os.path.normcase(str(self.offline_dir(self.canon(e["url"]))))] = e["url"]
+        css_base = {os.path.normcase(str(self.out / rel)): u for u, rel in self.assets.items()}
+        files = [f for f in self.offline.rglob("*") if f.suffix.lower() in (".html", ".css")]
+
+        def one(f, missing):
+            here = str(f.parent)
+            if f.suffix.lower() == ".css":
+                base = css_base.get(os.path.normcase(str(f)))
+            else:
+                base = bases.get(os.path.normcase(here)) or rev.get(os.path.normcase(str(f.parent / "index.html")))
+            if not base:
+                return False
+            try:
+                txt = f.read_text("utf-8")
+            except (OSError, UnicodeDecodeError):
+                return False
+            new = (self.fix_css(txt, here, base, idx, rev, missing) if f.suffix.lower() == ".css"
+                   else self.fix_html(txt, here, base, idx, rev, missing))
+            if new != txt:
+                f.write_text(new, "utf-8")
+            return True
+        missing, again = set(), []
+        for f in files:
+            m = set()
+            if one(f, m) and m:
+                missing |= m
+                again.append(f)
+        if missing:                                   # pictures and styles that failed before
+            got = 0
+            with ThreadPoolExecutor(max_workers=max(4, self.a.workers)) as ex:
+                for u, p in zip(missing, ex.map(lambda u: self.fetch_asset(u, self.start, record=False), missing)):
+                    got += bool(p)
+            if got:
+                log(f"  got {got} picture(s) and style file(s) that couldn't be fetched before")
+                idx = self.link_index()
+                for f in again:
+                    one(f, None)
+        log(f"  every link checked in {len(files)} offline file(s): a saved copy where there is one, "
+            "the live site where there isn't")
 
     def zip_contents(self):
         rows, seen = [], set()
@@ -5546,7 +6663,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         broken = sorted({it["path"] for it in saved
                          if not (self.out / it["path"]).exists() or (self.out / it["path"]).stat().st_size == 0})
         no_offline = [] if self.a.no_offline else \
-            [p["url"] for p in self.pages if not self.offline_page_path(p["url"]).exists()]
+            [p["url"] for p in self.pages if not p.get("same_as") and not self.offline_page_path(p["url"]).exists()]
         cats = self.summary()
         players = {e["embed"] for e in self.embeds if is_player(e["embed"])}
         others = {e["embed"] for e in self.embeds if not is_player(e["embed"])}
@@ -5564,6 +6681,9 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         L = ["# Completeness check", "", result, "",
              "| What | On the list | Saved |", "|---|---:|---:|",
              f"| Pages | {len(self.pages) + len(waiting) + len(bad_pages)} | {len(self.pages)} |"]
+        if any(p.get("same_as") for p in self.pages):
+            L.append(f"| (of those, other addresses of a page already saved: kept once) | "
+                     f"{sum(1 for p in self.pages if p.get('same_as'))} | |")
         for c in CATEGORY_ORDER:
             d = cats.get(c)
             if d and d["listed"]:
@@ -5618,6 +6738,8 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                 c[category(it)] = c.get(category(it), 0) + 1
         kids, roots = {}, []
         for p in self.pages:
+            if p.get("same_as"):
+                continue
             if p["parent"] and p["parent"] in self.page_index:
                 kids.setdefault(p["parent"], []).append(p)
             else:
@@ -5625,7 +6747,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         lines = ["# Site index", "", f"Website: {self.start}", f"Saved: {time.strftime('%Y-%m-%d %H:%M')}", "",
                  "Open `OPEN WEBSITE OFFLINE.html` to browse the offline copy; `LIST summary.html` "
                  "has all the counts.", "", "## Site structure (by address)", ""]
-        for p in sorted(self.pages, key=lambda x: x["folder"].lower()):
+        for p in sorted((x for x in self.pages if not x.get("same_as")), key=lambda x: x["folder"].lower()):
             depth = max(p["folder"].count(os.sep) - 1, 0)
             rel = quote(p["folder"].replace(os.sep, "/"))
             extra = [f"{n} {k}" for k, n in sorted(counts.get(p["url"], {}).items()) if k != SLIDES_CAT]
@@ -5672,47 +6794,103 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
             w.writerow(["website", "number_of_links", "example_links", "found_on_pages"])
             for d, v in sorted(self.outside.items(), key=lambda kv: -len(kv[1]["links"])):
                 w.writerow([d, len(v["links"]), " ".join(v["links"][:3]), " ".join(v["pages"][:3])])
-        rep = ["# Things that were NOT downloaded", ""]
-        groups = [("Files that could not be saved", [it for it in self.items.values() if it["status"] == "failed"]),
-                  ("Files waiting for the next run" + (" (download allowance)" if self.limit_hit else ""),
-                   [it for it in self.items.values() if it["status"] == "listed"]),
-                  ("Files you left out", [it for it in self.items.values() if it["status"] == "skipped"]),
-                  ("Protected videos", [it for it in self.items.values() if it["status"] == "protected"])]
-        for title, its in groups:
-            if its:
-                rep += [f"## {title}", ""]
-                rep += [f"- {self.item_name(it)} ({it.get('url') or 'button'})\n  - on page: {it.get('page')}"
-                        + (f"\n  - reason: {it['why']}" if it.get("why") else "") for it in its]
-                rep.append("")
-        pages_bad = [s for s in self.skipped if s.get("type") == "page" and s["url"] not in self.page_index]
-        if pages_bad:
-            rep += ["## Pages that could not be opened", ""]
-            rep += [f"- {s['url']}\n  - reason: {s['why']}" for s in pages_bad] + [""]
-        design = [s for s in self.skipped if s.get("type") == "design"]
-        if design:
-            rep += ["## Design files for the offline look (only affects how a page looks)", ""]
-            rep += [f"- {s['url']} - {s['why']}" for s in design] + [""]
+        self.write_not_saved()
+
+    def problems(self):
+        """Everything that didn't get saved, by what went wrong."""
+        pages_bad = [x for x in self.skipped if x.get("type") == "page" and x["url"] not in self.page_index]
+        missing = [x for x in self.skipped if x.get("type") == "missing" and x["url"] not in self.page_index]
+        failed = [it for it in self.items.values() if it["status"] == "failed"]
+        waiting = [it for it in self.items.values() if it["status"] == "listed"]
+        protected = [it for it in self.items.values() if it["status"] == "protected"]
+        design = [x for x in self.skipped if x.get("type") == "design" and x["url"] not in self.assets]
+        return pages_bad, missing, failed, waiting, protected, design
+
+    def write_not_saved(self):
+        """NOT_SAVED.md: one short summary first - what was saved, what wasn't and why - then
+        the lists, kept short; every single address is in NOT_SAVED.csv."""
+        pages_bad, missing, failed, waiting, protected, design = self.problems()
+        same = [p for p in self.pages if p.get("same_as")]
+        real_pages = len(self.pages) - len(same)
+        saved_files = sum(1 for it in self.items.values() if it["status"] == "saved")
         vids = [e for e in self.embeds if is_player(e["embed"])]
         other = [e for e in self.embeds if not is_player(e["embed"])]
+        n = lambda x: f"{x:,}"           # noqa: E731
+        rep = ["# What was saved, and what wasn't", "",
+               "| | Saved | Not saved |", "|---|---:|---:|",
+               f"| Pages | {n(real_pages)} | {n(len(pages_bad))} |",
+               f"| Files | {n(saved_files)} | {n(len(failed) + len(waiting) + len(protected))} |", ""]
+        notes = []
+        if same:
+            notes.append(f"- {n(len(same))} address(es) led to a page that was already saved (a redirect, or "
+                         "the same page under another address - like one 'Page not found' page behind many "
+                         "links): kept once, and links to them open that copy.")
+        if missing:
+            notes.append(f"- {n(len(missing))} link(s) point at pages the site doesn't have (it answers "
+                         "'not found'): nothing to save; offline, those links go to the live site.")
+        if NET.drops:
+            notes.append(f"- The internet connection dropped {NET.drops} time(s) during the run. Every agent "
+                         "waited for it to come back and carried on - nothing was skipped because of it.")
+        if design:
+            notes.append(f"- {n(len(design))} picture(s) or style file(s) for the look couldn't be fetched; "
+                         "offline, those come from the live site when you're online.")
         if vids:
-            rep += ["## Videos streamed from Vimeo / YouTube etc. (play online only)", "",
-                    "Also listed in streamed_videos.csv.", ""]
-            rep += [f"- {e['title'] or 'video'}: {e['embed']}\n  - on page: {e['page']}" for e in vids] + [""]
+            notes.append(f"- {n(len(vids))} video(s) play from Vimeo / YouTube etc. (online only) - see "
+                         "streamed_videos.csv.")
         if other:
-            rep += ["## Files and pages on other services (links kept)", ""]
-            rep += [f"- {e['title'] or 'link'}: {e['embed']}\n  - on page: {e['page']}" for e in other] + [""]
+            notes.append(f"- {n(len(other))} link(s) to files and pages on other services are kept as links.")
         if self.outside:
-            rep += ["## Outside websites (links kept, not visited)", "", "See outside_websites.csv.", ""]
-        if len(rep) == 2:
-            rep.append("Nothing - everything found was saved.")
+            notes.append(f"- {n(len(self.outside))} outside website(s) are linked, not copied - see "
+                         "outside_websites.csv.")
+        if not (pages_bad or failed or waiting or protected):
+            rep += ["**Every page and every file found was saved.**", ""]
+        else:
+            rep += ["Run the same command again to try what wasn't saved once more - it only does "
+                    "what's missing.", ""]
+        rep += notes + ([""] if notes else [])
+
+        def section(title, rows, total):
+            if not rows:
+                return
+            rep.extend([f"## {title} ({n(total)})", ""] + [f"- {r}" for r in rows[:100]])
+            if total > 100:
+                rep.append(f"- ... and {n(total - 100)} more in NOT_SAVED.csv")
+            rep.append("")
+        section("Pages that couldn't be opened", [f"{x['url']} - {plain_error(x.get('why', ''))}"
+                                                  + (f" (tried {x['tries'] * 4} times)" if x.get("tries") else "")
+                                                  for x in pages_bad], len(pages_bad))
+        section("Files that couldn't be saved", [f"{self.item_name(it)} - {(it.get('why') or '')[:160]}"
+                                                 f"  \n  {it.get('url') or 'button on ' + str(it.get('page'))}"
+                                                 for it in failed], len(failed))
+        section("Files waiting for the next run" + (" (download allowance)" if self.limit_hit else ""),
+                [f"{self.item_name(it)} ({it.get('url') or 'button'})" for it in waiting], len(waiting))
+        section("Protected videos (only the site's owner can provide these)",
+                [f"{it.get('url')} (on {it.get('page')})" for it in protected], len(protected))
         (self.out / "NOT_SAVED.md").write_text("\n".join(rep), "utf-8")
+        with open(self.out / "NOT_SAVED.csv", "w", newline="", encoding="utf-8-sig") as f:
+            w = csv.writer(f)
+            w.writerow(["what", "address", "found_on_page", "reason", "tries"])
+            for x in pages_bad:
+                w.writerow(["page", x["url"], x.get("page", ""), x.get("why", ""), (x.get("tries") or 1) * 4])
+            for x in missing:
+                w.writerow(["page not on the site", x["url"], x.get("page", ""), x.get("why", ""), 1])
+            for it in failed + protected:
+                w.writerow(["file", it.get("url") or "", it.get("page") or "", it.get("why", ""), it.get("tries", 0)])
+            for it in waiting:
+                w.writerow(["file (waiting)", it.get("url") or "", it.get("page") or "", it.get("why", ""),
+                            it.get("tries", 0)])
+            for x in design:
+                w.writerow(["design file", x["url"], x.get("page", ""), x.get("why", ""), 1])
+            for p_ in same:
+                w.writerow(["same page as another", p_["url"], p_.get("parent") or "", "kept once: " + p_["same_as"], 0])
 
     # ---------- main ----------
     def open_browser(self, pw, headless, state=None, ua=None):
         """A browser with everything the agent listens to. Returns (browser, context, page)."""
+        own = {"executable_path": os.environ["CEREBRO_BROWSER"]} if os.environ.get("CEREBRO_BROWSER") else {}
         browser = pw.chromium.launch(
             headless=headless, args=["--mute-audio", "--autoplay-policy=no-user-gesture-required"],
-            handle_sigint=False)          # Ctrl+C: the program finishes its reports, then closes the browser
+            handle_sigint=False, **own)   # Ctrl+C: the program finishes its reports, then closes the browser
         ctx_args = {"viewport": {"width": 1400, "height": 900}, "accept_downloads": True}
         if state:
             ctx_args["storage_state"] = state
@@ -5809,7 +6987,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
             if need_login:
                 self.login(page)
                 if hide:                            # signed in: from now on, hidden
-                    ctx.storage_state(path=str(self.session_file))
+                    self.save_session(ctx)
                     ua = self.user_agent
                     try:
                         browser.close()
@@ -5826,16 +7004,21 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                                             for it in self.items.values()):
                 self.phase = "download"
             try:
-                if self.phase == "map":
-                    self.map_phase(page, ctx)
-                if self.phase == "list":
-                    self.list_phase()
-                if self.phase == "download" and not self.a.list_only:
-                    self.download_phase(page, ctx)
-                    while getattr(self.a, "keep_going", False) and self.limit_hit and self.phase != "done":
-                        if not self.wait_for_allowance():
-                            break
+                for _ in range(4):
+                    if self.phase == "map":
+                        self.map_phase(page, ctx)
+                    if self.phase == "list":
+                        self.list_phase()
+                    if self.phase == "download" and not self.a.list_only:
                         self.download_phase(page, ctx)
+                        while getattr(self.a, "keep_going", False) and self.limit_hit and self.phase != "done":
+                            if not self.wait_for_allowance():
+                                break
+                            self.download_phase(page, ctx)
+                    if not (self.flags.pop("late_pages", False) and self.queue) or self.a.list_only:
+                        break
+                    log(f"{len(self.queue)} link(s) that looked like files were pages - mapping those too.")
+                    self.phase = "map"
             except KeyboardInterrupt:
                 self.stopped = True
                 log("Stopped. Run the same command again to continue where it left off.")
@@ -5843,12 +7026,13 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                 try:
                     self.save_state()
                     try:
-                        ctx.storage_state(path=str(self.session_file))
+                        self.save_session(ctx)
                     except Exception:  # noqa: BLE001
                         pass
                     if not self.a.no_offline:
                         log("STEP 4 of 4 - CHECK: linking the offline copy to the saved files.")
                         self.link_up()
+                        self.relink_offline()
                         self.write_launchers()
                     self.write_reports()
                     self.completeness_check()
@@ -5867,9 +7051,11 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         wanted = [it for it in self.items.values() if it["status"] not in ("skipped", "not-a-file")]
         done_n = sum(1 for it in wanted if it["status"] == "saved")
         left = sum(1 for it in wanted if it["status"] in ("listed", "failed"))
+        pages_bad = self.problems()[0]
         lines = [f"ALL OF IT {progress_bar(done_n, len(wanted))}  {done_n} of {len(wanted)} files saved"
-                 + (f" · {left} still to get (run again)" if left else ""),
-                 f"Pages: {len(self.pages)} · files saved: {len(saved)} ({total:.2f} GB) · "
+                 + (f" · {left} still to get (run again)" if left else "")
+                 + (f" · {len(pages_bad)} page(s) not saved (see NOT_SAVED.md)" if pages_bad else ""),
+                 f"Pages: {self.saved_pages()} · files saved: {len(saved)} ({total:.2f} GB) · "
                  f"everything is in: {self.out}",
                  f"Checklist of every page and file: {self.out / 'CHECKLIST.html'}"]
         todo = getattr(self, "todo", None) or []
@@ -5885,7 +7071,8 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         if LOOK.on:
             self.show_card(done_n, len(wanted), left, total, todo)
         if not getattr(self, "stopped", False):
-            DONE["out"] = self.out
+            DONE.update(out=self.out, session=self.session_file, state_dir=self.state_dir,
+                        complete=not left and not self.queue)
         self.upload()
 
     def show_card(self, done_n, wanted, left, gb, todo):
@@ -5895,12 +7082,15 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                       else ("Finished", GOOD))
         size = ("" if not done_n else "under 1 MB" if gb < 0.001 else f"{gb * 1000:.0f} MB" if gb < 1
                 else f"{gb:.2f} GB")
-        rows = [("Pages", f"{len(self.pages):,}"),
+        rows = [("Pages", f"{self.saved_pages():,}"),
                 ("Files saved", f"{done_n:,} of {wanted:,}" + (LOOK.paint(f"   {size}", dim=True) if size else ""))]
         if left:
             rows.append(("Still to get", f"{left:,}" + LOOK.paint("   run it again to carry on", dim=True)))
         if todo:
             rows.append(("To do by hand", f"{len(todo):,}" + LOOK.paint("   see TO DO BY HAND.html", dim=True)))
+        pages_bad = self.problems()[0]
+        if pages_bad:
+            rows.append(("Pages not saved", f"{len(pages_bad):,}" + LOOK.paint("   see NOT_SAVED.md", dim=True)))
         rows += [("", ""), ("Saved in", str(self.out))]
         if (self.out / "OPEN WEBSITE OFFLINE.html").exists():
             rows.append(("Open it", "OPEN WEBSITE OFFLINE.html"))
@@ -5921,6 +7111,15 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
             subprocess.run([rc, "copy", str(self.out), self.a.rclone, "--progress",
                             "--exclude", "_agent_state/**"])
             log("Upload finished.")
+
+
+def _per_agent(name):
+    return property(lambda self: getattr(self._w, name), lambda self, v: setattr(self._w, name, v))
+
+
+for _name in ("responses", "harvested", "page_rows", "page_seen", "page_src_saved", "drop", "click_mark",
+              "pending_dl", "dialog_msgs", "intercepted", "guard_page", "guard_strict", "current_page"):
+    setattr(Grabber, _name, _per_agent(_name))
 
 
 ANSWERS_FILE = "my_answers.json"
@@ -6021,6 +7220,15 @@ def ask_number(prompt, default=0):
         print(_say("Please type just a number, like 20 - or press Enter if there is no limit."))
 
 
+def ask_agents(prompt, default):
+    """1 to 12; Enter keeps the default."""
+    while True:
+        n = ask_number(prompt, default)
+        if 1 <= n <= 12:
+            return n
+        print(_say("Please type a number from 1 to 12."))
+
+
 def ask_yes_no(prompt, default=False):
     while True:
         q = (LOOK.ask(prompt, f"Type y or n - press Enter for {'yes' if default else 'no'}") if LOOK.on
@@ -6042,7 +7250,8 @@ def show_answers(a, title=""):
             ("Download limit", str(a["max_downloads"]) + " files a day" if a.get("max_downloads") else "no limit"),
             ("Stop after the list", "yes" if a.get("review") else "no"),
             ("Hidden browser", "yes, after you log in" if a.get("hide_browser", True) else "no"),
-            ("Wait for the limit", "yes, and carry on by itself" if a.get("keep_going", True) else "no")]
+            ("Wait for the limit", "yes, and carry on by itself" if a.get("keep_going", True) else "no"),
+            ("Agents at once", str(a.get("agents") or default_agents()))]
     if LOOK.on:
         for t in LOOK.card(title or "Your answers", TRACTS[2], rows)[:-1]:
             print(t)
@@ -6099,6 +7308,9 @@ def ask_questions(args):
         ans["keep_going"] = ask_yes_no("7. When the download limit is used up, wait for it to reset and carry on "
                                        "by itself? (the computer must stay on) Type y or n",
                                        bool(old_defaults.get("keep_going", True)))
+        ans["agents"] = ask_agents("8. How many agents should work at the same time? Each one is a hidden "
+                                   "browser: more is faster, but needs a stronger computer. Type a number "
+                                   "from 1 to 12", old_defaults.get("agents") or default_agents())
         try:
             memo.write_text(json.dumps(ans, indent=1), "utf-8")
         except OSError:
@@ -6129,6 +7341,7 @@ def ask_questions(args):
     args.review = bool(ans.get("review"))
     args.hide_browser = bool(ans.get("hide_browser", True))
     args.keep_going = bool(ans.get("keep_going", True))
+    args.agents = args.agents or int(ans.get("agents") or 0)
     args.auto_login = True
 
 
@@ -6146,6 +7359,31 @@ def offer_to_open(out):
         pass
 
 
+def offer_to_forget(args):
+    """At the end of a finished run: delete the login (the site's cookies) from this computer,
+    and CEREBRO's working files for this copy, if you want - your choice each time."""
+    sess = DONE.get("session")
+    talk = sys.stdin.isatty() and not args.keep_login
+    if sess and Path(sess).exists() and not args.keep_login:
+        if args.forget_login or (talk and ask_yes_no(
+                "Delete your login from this computer now (the cookies that keep CEREBRO signed in)? "
+                "You'd sign in again next time. Type y or n", default=bool(DONE.get("complete")))):
+            try:
+                Path(sess).unlink()
+                print(_say("Your login is deleted from this computer."))
+            except OSError as e:
+                print(_say(f"Couldn't delete the login ({e.strerror or e})."))
+    state = DONE.get("state_dir")
+    if talk and state and Path(state).exists() and DONE.get("complete") and ask_yes_no(
+            "Also delete CEREBRO's working files for this copy (its progress notes and log)? The copy "
+            "itself stays. Keep them if you'll update the copy later: then only new things are fetched. "
+            "Type y or n", default=False):
+        global LOG_FILE
+        LOG_FILE = None
+        shutil.rmtree(state, ignore_errors=True)
+        print(_say("Done: only the copy itself is left in the folder."))
+
+
 def wait_to_close(asked):
     """Started by double-clicking the program itself: keep the window open to read it."""
     if asked and not os.environ.get("CEREBRO_STARTER"):
@@ -6158,8 +7396,8 @@ def wait_to_close(asked):
 
 def main():
     ap = argparse.ArgumentParser(
-        description="Make a complete offline copy of a website you can log into: "
-                    "map it, list everything, then download slowly within your allowance.")
+        description="Make a complete offline copy of a website you can log into: several agents "
+                    "map it side by side, list everything, and download it at your connection's full speed.")
     ap.add_argument("url", nargs="?", help="Start page, e.g. https://example.com/dashboard "
                     "(leave it out and it asks its questions)")
     ap.add_argument("--out", default="SiteBackup",
@@ -6182,8 +7420,18 @@ def main():
                          "(0 = the site has no limit). The rest wait for the next run.")
     ap.add_argument("--limit-period", choices=["day", "week", "month", "run"], default="day",
                     help="How often your allowance resets (default: day)")
-    ap.add_argument("--download-delay", type=float, default=3.0,
-                    help="Seconds to wait between file downloads (default 3 - slow and steady)")
+    ap.add_argument("--agents", type=int, default=0,
+                    help="How many agents (browsers) work side by side. More is faster but needs a "
+                         "stronger computer. Default: about one for every two processor cores (2-6)")
+    ap.add_argument("--downloads", type=int, default=6,
+                    help="How many files download at the same time (default 6: fills most connections)")
+    ap.add_argument("--download-delay", type=float, default=0.0,
+                    help="Seconds each download lane waits after a file (default 0 - full speed)")
+    ap.add_argument("--forget-login", action="store_true",
+                    help="At the end, delete the saved login from this computer without asking")
+    ap.add_argument("--keep-login", action="store_true",
+                    help="At the end, keep the saved login without asking (for the next run)")
+    ap.add_argument("--no-early", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--rclone", help="After finishing, upload with rclone, e.g. gdrive:SiteBackup")
     ap.add_argument("--only-under", help="Only pages whose address starts with this, e.g. /courses/")
     ap.add_argument("--also-host", action="append",
@@ -6191,8 +7439,10 @@ def main():
     ap.add_argument("--skip", help="Regex of addresses to leave out")
     ap.add_argument("--max-pages", type=int, default=0, help="0 = no limit (default)")
     ap.add_argument("--max-depth", type=int, default=None)
-    ap.add_argument("--delay", type=float, default=1.0, help="Seconds to wait on each page while mapping")
-    ap.add_argument("--workers", type=int, default=3, help="Design files fetched at the same time")
+    ap.add_argument("--delay", type=float, default=0.0,
+                    help="Extra seconds to wait on each page while mapping (default 0: it waits until "
+                         "the page has loaded)")
+    ap.add_argument("--workers", type=int, default=8, help="Design files fetched at the same time, per agent")
     ap.add_argument("--max-expand", type=int, default=150,
                     help="Max accordions / 'show more' sections opened per page")
     ap.add_argument("--max-load-more", type=int, default=100,
@@ -6248,6 +7498,8 @@ def main():
         run_with_retries(args)
         if asked and DONE.get("out") and LOOK.on and sys.stdin.isatty():
             offer_to_open(DONE["out"])
+        if DONE.get("out"):
+            offer_to_forget(args)
     finally:
         STATUS.done()
         wait_to_close(asked)
