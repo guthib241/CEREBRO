@@ -2116,6 +2116,31 @@ class Grabber:
             except Exception:  # noqa: BLE001
                 time.sleep(0.8)
 
+    @staticmethod
+    def ask_credentials():
+        """Carrying on from last time, still signed in: your username and password now, while
+        you're here - so if the site signs it out on the way (in the night), it signs in again
+        by itself instead of waiting for you. Kept in memory only. Enter skips it."""
+        STATUS.done()
+        try:
+            if LOOK.on:
+                print("\n    " + LOOK.paint("Signed in from last time. Your username and password let it sign in "
+                                            "again by itself if the site signs it out on the way", dim=True))
+                print("    " + LOOK.paint("(kept in memory only, never saved). Press Enter to skip.", dim=True) + "\n")
+                user = input(LOOK.ask("Username or email")).strip()
+            else:
+                print("\nSigned in from last time. Your username and password let it sign in again by itself if")
+                print("the site signs it out on the way (kept in memory only, never saved). Press Enter to skip.")
+                user = input("Username / email: ").strip()
+            if not user:
+                return
+            pw = getpass.getpass("      Password (hidden): " if LOOK.on else "Password (hidden): ")
+            if pw:
+                CREDS.update(user=user, pw=pw)
+            print()
+        except (EOFError, KeyboardInterrupt):
+            print()
+
     def has_site_cookies(self, ctx):
         try:
             return bool(ctx.cookies([self.start]))
@@ -8275,6 +8300,9 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
             need_login = not resuming or self.a.relogin
             hide = bool(getattr(self.a, "hide_browser", False)) and not self.a.headless
             self.hidden_by_choice = hide
+            if (not need_login and self.a.auto_login and not (os.environ.get("SITE_PASS") or CREDS.get("pw"))
+                    and sys.stdin and sys.stdin.isatty()):
+                self.ask_credentials()
             browser, ctx, page = self.open_browser(
                 pw, self.a.headless or (hide and not need_login), str(self.session_file) if resuming else None)
             if need_login:

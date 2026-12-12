@@ -165,7 +165,8 @@ answer and asks again, with an explanation, if something can't work.
 9. **Username** and **password**: you type these into the program on your own computer. The
    password stays hidden while you type and is never written to a file. It's kept only in
    memory while the program runs, so it can sign in again by itself if the site logs it
-   out in the night.
+   out in the night. When you carry on from an earlier run (still signed in), it asks for
+   them once at the start for the same reason; Enter skips it.
 
 **Next time** it shows your answers and asks *"Use them again?"*: just press Enter.
 (Your answers are saved in `my_answers.json`, never the password.)

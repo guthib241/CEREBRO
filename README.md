@@ -110,7 +110,7 @@ Type the answers any way you like. Quotes and spaces are fine, and `https://` is
 6. **Hide the browser after you log in?** `y` is best for Remote Desktop and for running overnight.
 7. **When the download limit is used up, wait and carry on by itself?** `y` keeps it going day after day without you.
 8. **How many agents at the same time?** Each agent is a hidden browser working on its own pages. More is faster but needs a stronger computer. Press Enter for the suggestion it shows (about one for every two processor cores).
-9. **Username** and **password**: you type these into the program on your own computer. The password stays hidden while you type and is never written to a file. It is kept in memory only while the program runs, so it can sign in again by itself if the site logs it out in the night.
+9. **Username** and **password**: you type these into the program on your own computer. The password stays hidden while you type and is never written to a file. It is kept in memory only while the program runs, so it can sign in again by itself if the site logs it out in the night. When you carry on from an earlier run (still signed in), it asks for them once at the start for the same reason; Enter skips it.
 
 Yes/no questions also accept `ha`, `haan` and `nahi`.
 
