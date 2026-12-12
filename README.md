@@ -201,6 +201,8 @@ CEREBRO saves these too: in step 3 it downloads every video that plays from Vime
 
 **The site's own video player too.** Many course sites play their videos in their own player, streamed in small pieces (HLS `.m3u8` or DASH `.mpd`). Like a stream-catching browser extension, CEREBRO watches every page for these while it works, also when the playlist has no telling name. Each video is saved once (not once per quality), named after its lesson. Stream links often stop working after a few minutes, so when one has run out CEREBRO opens the page again, presses play and takes the fresh link. Offline, the saved video plays inside the page's own player, with its captions.
 
+**Videos come last, all together.** Pages, documents and every other file are saved first. Then all streamed videos are saved in one go: the site's own first, then Vimeo, YouTube and Wistia, three at a time. Each stream link is taken fresh right before its download, so none has run out.
+
 **Quality:** up to 1080p by default (smaller files, faster). `--video-quality 720`, `1440`, `2160`, or `best` for the highest the owner made available (up to 4K / 8K).
 
 Captions show when you open the copy with **Open website offline** (the browser blocks them on a double-clicked page).

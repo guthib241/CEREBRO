@@ -6677,7 +6677,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         for rnd in range(4):
             todo = [it for it in self.items.values()
                     if it["status"] in ("listed", "failed") and it.get("tries", 0) < (3 if rnd == 0 else 1)
-                    and it.get("how") != "player"]           # (those go through the video downloader)
+                    and not self.video_last(it)]             # (streamed videos: all together, at the end)
             todo.sort(key=self.download_order)
             if not todo:
                 if rnd == 0:
@@ -6700,7 +6700,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                 break
         # one more pass over everything that failed (after the connection is back)
         again = [it for it in self.items.values() if it["status"] == "failed" and it.get("tries", 0) < 4
-                 and it.get("how") != "player"
+                 and not self.video_last(it)
                  and not it.get("last_pass")]
         if again and not self.limit_hit:
             NET.wait()
@@ -6710,7 +6710,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
             self.sync_cookies(ctx)
             self.run_downloads(again, page, ctx)
         left = [it for it in self.items.values() if it["status"] in ("listed", "failed")
-                and it.get("tries", 0) < 3]
+                and it.get("tries", 0) < 3 and not self.video_last(it)]
         if self.limit_hit:
             log(f"{len(left)} file(s) wait for your next download allowance. Run again after it "
                 "resets - it carries on from here.")
@@ -6718,9 +6718,66 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
             self.phase = "done"
         self.save_state()
 
+    @staticmethod
+    def video_last(it):
+        """Streamed videos (the site's own player, Vimeo, YouTube, Wistia ...) are saved in one
+        go at the very end, after every page and every other file."""
+        return it.get("how") == "player" or it.get("kind") == "stream"
+
+    def download_streams(self, page, ctx):
+        """All the videos the site streams in its own player, together, at the end: a few
+        download at once while this browser fetches a fresh link for the next one (stream
+        links run out within minutes, so each is taken right before its download)."""
+        if self.a.no_videos:
+            return
+        todo = [it for it in self.items.values() if it.get("kind") == "stream"
+                and it["status"] in ("listed", "failed") and it.get("tries", 0) < 3]
+        if not todo:
+            return
+        log(f"Streamed videos from the site's own player: {len(todo)} to save, all together now, 3 at a time.")
+        self.sync_cookies(ctx)
+        with self.lock:
+            self.dl_total = getattr(self, "dl_done", 0) + len(todo)
+        self.dl_started = time.monotonic()
+
+        def get(it):
+            try:
+                return self.download_item(it, None, None)
+            except (KeyboardInterrupt, LimitReached, SignInAgain):
+                return None
+            except Exception as e:  # noqa: BLE001
+                log_error(e)
+                return None
+        with ThreadPoolExecutor(max_workers=3, thread_name_prefix="stream") as ex:
+            futs = []
+            for it in todo:
+                STOP.check()
+                if self.limit_hit:
+                    break
+                if it.get("page"):                  # its link from mapping is old by now: a fresh one
+                    try:
+                        new = self.fresh_stream(page, it)
+                        if new:
+                            it["url"] = new
+                    except Exception as e:  # noqa: BLE001
+                        if self.browser_gone(page):
+                            raise BrowserGone("the browser window closed or crashed") from e
+                futs.append(ex.submit(get, it))
+                self.download_progress()
+            for f, it in zip(futs, todo):
+                while not f.done():
+                    self.download_progress()
+                    time.sleep(0.3)
+                if f.result() == "browser" and it["status"] != "saved":
+                    it["status"] = "failed"
+                    it["tries"] = it.get("tries", 0) + 1
+                    it["why"] = "the stream's link ran out before the video could be saved"
+        STATUS.done()
+        self.save_state()
+
     def http_ok(self, it):
         """Can this file be fetched straight over the connection, without a browser?"""
-        if it.get("how") == "player":
+        if self.video_last(it):
             return False
         if not it.get("url") or it["kind"] == "slides" or it["how"] == "button":
             return False
@@ -8338,7 +8395,12 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                             self.download_phase(page, ctx)
                     if not (self.flags.pop("late_pages", False) and self.queue) or self.a.list_only:
                         if self.phase in ("download", "done") and not self.a.list_only and not self.limit_hit:
+                            self.download_streams(page, ctx)    # all streamed videos together, at the end
                             self.download_players()     # Vimeo, YouTube, Wistia: also on a later run
+                            if self.phase == "download" and not self.limit_hit and not any(
+                                    it["status"] in ("listed", "failed") and it.get("tries", 0) < 3
+                                    for it in self.items.values()):
+                                self.phase = "done"
                         break
                     log(f"{len(self.queue)} link(s) that looked like files were pages - mapping those too.")
                     self.phase = "map"
