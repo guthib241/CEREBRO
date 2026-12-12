@@ -41,6 +41,8 @@ ap.add_argument("--fail", type=int, default=0)
 ap.add_argument("--cut", type=int, default=0)
 ap.add_argument("--log", default="/tmp/kapow-requests.log")
 ap.add_argument("--session-pages", type=int, default=0, help="a login lasts this many page views (0: forever)")
+ap.add_argument("--noisy-buttons", action="store_true",
+                help="section headers and video buttons that send progress/analytics requests when pressed (no file)")
 ap.add_argument("--walls", action="store_true", help="lessons link to 'premium' pages that always ask to sign in")
 ap.add_argument("--hls", action="store_true", help="lessons play an HLS stream with hls.js (links expire)")
 ap.add_argument("--token-ttl", type=float, default=30, help="seconds a stream link works")
@@ -159,6 +161,23 @@ def hls_player(si, u, n):
 <script>var h=new Hls();h.loadSource("{src}");h.attachMedia(document.getElementById("hv"));</script>"""
 
 
+def noisy(si, u, n):
+    """Like many lesson sites: opening a section or a video player saves progress / sends analytics -
+    to addresses that look a bit like downloads (?resource_id=, /media/) - and gives no file."""
+    rid = f"{si}{u}{n}"
+    sec = lambda k, title: (f'<div class="acc"><button type="button" aria-expanded="false" onclick="fetch(\'/wp-admin/admin-ajax.php'
+                            f'?action=lesson_progress&resource_id={rid}{k}\',{{method:\'POST\',body:\'x=1\'}});'
+                            f'this.setAttribute(\'aria-expanded\',this.nextElementSibling.hidden);'
+                            f'this.nextElementSibling.hidden=!this.nextElementSibling.hidden">{title}</button>'
+                            f'<div hidden><p>{title} for this lesson.</p></div></div>')
+    vid = lambda k, title: (f'<button type="button" class="resource-download video" data-download="video" onclick="'
+                            f'fetch(\'/wp-json/kapow/v1/media/{rid}{k}?resource_id={rid}{k}\',{{method:\'POST\'}});'
+                            f'fetch(\'/wp-json/kapow/v1/media/{rid}{k}/meta?attachment_id={rid}{k}\')">'
+                            f'<i class="icon-download"></i> {title}</button>')
+    return (sec(1, "Have ready") + sec(2, "Teacher knowledge") + sec(3, "Cautions") + sec(4, "1: Recap and recall")
+            + vid(5, f"Teacher video: Tone {n}:11") + vid(6, f"Learner video: Shading {n}:45"))
+
+
 def lesson_page(si, s, u, n):
     links = "".join(
         f'<li><a class="btn" href="/file-download.php?id={si}{u:02d}{n:02d}{ri}">'
@@ -175,6 +194,7 @@ def lesson_page(si, s, u, n):
 <script src="https://fast.wistia.com/embed/medias/wst{si}{u}{n}abcd.jsonp" async></script>
 <div class="wistia_responsive_padding"><div class="wistia_embed wistia_async_wst{si}{u}{n}abcd videoFoam=true" style="height:200px"><div class="wistia_swatch">loading</div></div></div>
 {hls_player(si, u, n) if A.hls else ""}
+{noisy(si, u, n) if A.noisy_buttons else ""}
 <section id="p2" hidden><ul class="res">{links}</ul></section>
 <ul class="res-visible">{links}</ul>
 <p><a href="{nxt}">Next <img src="/wp-content/uploads/icons/arrow-right.svg" alt=""></a>

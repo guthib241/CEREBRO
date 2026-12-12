@@ -172,6 +172,32 @@ PLAYER_HOSTS = re.compile(
     r"dailymotion\.com|dmcdn\.net)(:\d+)?$|vod-progressive\.akamaized\.net|vod-adaptive", re.I)
 
 # Links that may be a file even though they don't end in .pdf etc.
+# What a button that gives a file says on it. Pressing anything else (a section that opens, a video
+# player, 'Have ready') can still make the page send a request - progress, analytics - but no file.
+FILE_BUTTON_WORDS = re.compile(
+    r"download|export|\bsave\b|\bpdf\b|\bprint|\bzip\b|resources?\s+pack|all\s+resources|\bpack\b|"
+    r"\bget\b.{0,20}\b(files?|cop(y|ies)|packs?|resources?)\b|worksheet|\bslides?\b|powerpoint|\bpptx?\b|\bdocx?\b|"
+    r"\bxlsx?\b|spreadsheet|certificate|\bebook\b|\bepub\b|handout|template", re.I)
+TRACKING_REQUEST = re.compile(
+    r"track|progress|analytic|\bevents?\b|beacon|collect|xapi|statement|telemetry|metric|heartbeat|"
+    r"\blog\b|logging|bookmark|favou?rite|\blike\b|rating|view(ed|s)?\b|watch|played|completion", re.I)
+# An address that clearly names a download (DOWNLOADISH below also takes '/media/', '/files/',
+# '?resource_id=' - which progress and analytics requests often use too).
+STRONG_DOWNLOAD = re.compile(
+    r"download|export|getfile|get-file|get_file|fetchfile|"
+    r"\.(pdf|docx?|pptx?|xlsx?|csv|zip|rar|7z|epub|mp4|mov|m4v|webm|mp3|m4a|wav)(\?|$)", re.I)
+
+
+def button_gives_file(label, url):
+    """A request a pressed button made: is it the file? Only if the button or the address says so,
+    and the address isn't progress / analytics."""
+    pq = urlparse(url or "")
+    addr = pq.path + ("?" + pq.query if pq.query else "")
+    if TRACKING_REQUEST.search(addr) and not STRONG_DOWNLOAD.search(pq.path):
+        return False
+    return bool(FILE_BUTTON_WORDS.search(label or "") or STRONG_DOWNLOAD.search(addr))
+
+
 DOWNLOADISH = re.compile(
     r"/downloads?(/|$|\?)|[?&](download|dl|format|export)=|/export(/|$)|/attachments?(/|$)|"
     r"/files?/|/uploads?/|/storage/|/media/|/documents?/|/wp-content/uploads/|/pack(/|$)|"
@@ -1005,6 +1031,10 @@ def video_box(rels):
             'font-family:system-ui,sans-serif;border-top:2px solid #ddd"><h2 style="font-size:18px;'
             'margin:0 0 12px">Videos on this page (saved copy)</h2>' + vids + '</section>')
 
+class NoFileButton(Exception):
+    """A button that gives no file: it opens a section or plays a video."""
+
+
 class SignInAgain(Exception):
     """The site logged us out and needs a person to sign in (a code, a captcha ...)."""
 
@@ -1774,6 +1804,30 @@ class Grabber:
                     kept += 1
         log(f"Found progress from the earlier version: keeping the {kept} file(s) it already saved. "
             "The site is mapped again the new way; nothing already saved is downloaded again.")
+
+    def drop_false_buttons(self):
+        """Buttons on the list that give no file: a section that opens ('Have ready', 'Teacher
+        knowledge'), a video player ('Teacher video: Tone 3:11'). Listed by the earlier version because
+        the page sent a request when pressed; pressing each one in step 3 took seconds for nothing.
+        A button that really gave a download, or says it gives a file, stays on the list."""
+        n = 0
+        for it in self.items.values():
+            if it["status"] not in ("listed", "failed"):
+                continue
+            label = it.get("label") or ""
+            if it.get("how") == "button" and not it.get("name") and not button_gives_file(label, it.get("post") or ""):
+                pass                                   # pressed, the page sent a request, no file
+            elif it.get("how") == "button-link" and it.get("url") and kind_of(it["url"]) is None \
+                    and not button_gives_file(label, it["url"]):
+                pass                                   # pressed, the page read its own data
+            else:
+                continue
+            it.update(status="not-a-file", why="pressing it opens a section or plays a video - it gives no file")
+            n += 1
+        if n:
+            log(f"{n:,} button(s) on the list give no file (sections that open, video players) - left out, "
+                "so step 3 doesn't spend time pressing them.")
+        return n
 
     def save_state(self):
         with self.io_lock:
@@ -3553,8 +3607,12 @@ class Grabber:
             if not n:
                 continue
             if method != "GET":
+                # a request the page sent when pressed: a file only if the button or the address says
+                # so - opening a section or playing a video also sends some (progress, analytics)
+                if not button_gives_file(via.get("label"), n):
+                    continue
                 it = self.add_item(None, "documents", page_url, via["label"], how="button",
-                                   iid=f"button:{page_url}|{via['key']}")
+                                   iid=f"button:{page_url}|{via['key']}", post=n)
             elif (nav and urlparse(n).netloc.lower() in self.allowed_hosts and kind_of(n) is None
                   and not DOWNLOADISH.search(n)):
                 self.queue_page(n, page_url, depth + 1)          # the button just opens a page
@@ -3568,6 +3626,8 @@ class Grabber:
                     self.add_outside(n, page_url, via["label"])
                 continue
             else:
+                if kind_of(n) is None and not button_gives_file(via.get("label"), n):
+                    continue                  # the page reading its own data when pressed: no file
                 it = self.add_item(n, kind_of(n) or "documents", page_url, via["label"], how="button-link")
             if it:
                 self.add_via(it, via)
@@ -6673,6 +6733,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
 
     def download_phase(self, page, ctx):
         self.apply_list_edits()
+        self.drop_false_buttons()
         self.found_in_decks = 0
         for rnd in range(4):
             todo = [it for it in self.items.values()
@@ -7115,6 +7176,10 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                 self.release_download()
             it["tries"] -= 1
             raise
+        except NoFileButton as e:
+            if reserved:
+                self.release_download()
+            it.update(status="not-a-file", why=str(e))
         except (NotAFile, SkipFile) as e:
             if reserved:
                 self.release_download()
@@ -7316,6 +7381,8 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         if msg:
             self.on_limit(f'the site says "{msg}"')
             raise LimitReached()
+        if not FILE_BUTTON_WORDS.search(it.get("label") or ""):
+            raise NoFileButton("pressing it gives no file (it opens a section or plays a video)")
         raise RuntimeError("the button didn't give a file this time")
 
     # ---------- step 4: CHECK ----------
