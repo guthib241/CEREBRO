@@ -169,7 +169,7 @@ SiteBackup/                          (inside your Google Drive folder)
 | <img src="assets/icons/pages.svg" width="20" height="20" alt="">&nbsp; Pages, tabs, section buttons, accordions, ⌄ buttons, "Load more" lists, "Read more" buttons, cards | The full text of every page, tab and section, screenshots, and a working offline copy |
 | <img src="assets/icons/media.svg" width="20" height="20" alt="">&nbsp; Images, and the site's own audio and video files | Saved |
 | <img src="assets/icons/documents.svg" width="20" height="20" alt="">&nbsp; **Every other kind of file**: Excel and other office files, e-books, data and calendar files, archives and installers, design, 3D and CAD files, code, Scratch, GeoGebra and H5P files, and anything else a link or a button gives | Saved under its real name, sorted into the type folders |
-| <img src="assets/icons/streamed.svg" width="20" height="20" alt="">&nbsp; Videos played through **Vimeo / YouTube** and similar players | **Saved** (up to 1080p, with English subtitles when there are any), in `Files/Videos`; in the offline copy the page plays the saved file. Videos with copy protection (DRM) can't be saved and are listed in `streamed_videos.csv` |
+| <img src="assets/icons/streamed.svg" width="20" height="20" alt="">&nbsp; Videos played through **Vimeo / YouTube / Wistia** and similar players | **Saved** (up to 1080p, with English subtitles when there are any), in `Files/Videos`; in the offline copy the page plays the saved file. Videos with copy protection (DRM) can't be saved and are listed in `streamed_videos.csv` |
 | <img src="assets/icons/outside.svg" width="20" height="20" alt="">&nbsp; Links to other websites | Listed in `outside_websites.csv` (not visited) |
 | <img src="assets/icons/quizzes.svg" width="20" height="20" alt="">&nbsp; Tests and quizzes | Questions and answer options. It never submits anything |
 | <img src="assets/icons/source.svg" width="20" height="20" alt="">&nbsp; What **Inspect** and **View page source** show | The original page source, the page as shown, the data the site loads, and the site's CSS, JavaScript and fonts |
@@ -195,9 +195,9 @@ Many teacher platforms allow only a certain number of downloads per day or month
 - With a limit set, it maps the whole site before it downloads anything, so the packs of the whole site come first. Files still download several at a time; the limit counts files, not speed.
 - Run it again after your limit resets, with the same answers. It downloads exactly the files still waiting, never the same file twice, until the check says **COMPLETE**. If your allowance resets monthly, add `--limit-period month`.
 
-## Videos from Vimeo, YouTube and the like
+## Videos from Vimeo, YouTube, Wistia and the like
 
-CEREBRO saves these too: in step 3 it downloads every video that plays from Vimeo, YouTube or a similar player, up to 1080p (with English subtitles when there are any), a few at a time, into `Files/Videos`. In the offline copy each page then plays the saved file instead of the online player, with no internet. It uses [yt-dlp](https://github.com/yt-dlp/yt-dlp), which installs itself the first time. `--no-player-videos` leaves them as links.
+CEREBRO saves these too: in step 3 it downloads every video that plays from Vimeo, YouTube, Wistia or a similar player (also Wistia players built by its script, with no iframe), up to 1080p (with English subtitles when there are any), a few at a time, into `Files/Videos`. In the offline copy each page then plays the saved file instead of the online player, with no internet. It uses [yt-dlp](https://github.com/yt-dlp/yt-dlp), which installs itself the first time. `--no-player-videos` leaves them as links.
 
 Videos with copy protection (DRM) can't be saved; `streamed_videos.csv` lists them, and its last column says which videos are in the offline site. Save only videos you're allowed to keep: your account's terms with the site, and the video owner's rights, still apply.
 

@@ -846,7 +846,7 @@ def video_id(url):
         m = re.search(r"/(\d{5,})", path)
         return m.group(1) if m else ""
     m = re.findall(r"/(?:medias|iframe|embed|share|video|videos|v)/([\w-]{5,})", path)
-    m = [x for x in m if x not in ("iframe", "embed", "video", "videos")]
+    m = [x for x in m if x not in ("iframe", "embed", "video", "videos", "medias", "share")]
     if m:
         return m[-1]
     bits = [b for b in path.split("/") if b]
@@ -5496,8 +5496,35 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
             return
         self.keep_page(page, ctx, url, parent, depth)
 
+    WISTIA_JS = r"""() => {
+      const ids = new Map();
+      const add = (id, t) => { if (id && !ids.has(id)) ids.set(id, t || ''); };
+      document.querySelectorAll('[class*="wistia_async_"]').forEach(e => {
+        const m = String(e.className).match(/wistia_async_([a-z0-9]+)/i);
+        if (m) add(m[1], e.getAttribute('aria-label') || e.getAttribute('title'));
+      });
+      document.querySelectorAll('wistia-player[media-id]').forEach(e => add(e.getAttribute('media-id'), e.getAttribute('aria-label')));
+      document.querySelectorAll('script[src*="wistia"]').forEach(s => {
+        const m = s.src.match(/medias\/([a-z0-9]+)/i); if (m) add(m[1], '');
+      });
+      document.querySelectorAll('a[href*="wvideo="], a[href*="wmediaid="]').forEach(a => {
+        const m = a.href.match(/(?:wvideo|wmediaid)=([a-z0-9]+)/i); if (m) add(m[1], a.innerText.trim());
+      });
+      return [...ids.entries()];
+    }"""
+
+    def note_wistia(self, page, url):
+        """Wistia videos built by its script (no iframe or link on the page): noted as videos."""
+        try:
+            found = page.evaluate(self.WISTIA_JS)
+        except Exception:  # noqa: BLE001
+            return
+        for vid, title in found or []:
+            self.add_embed(url, f"https://fast.wistia.net/embed/iframe/{vid}", title or "")
+
     def keep_page(self, page, ctx, url, parent, depth):
         """The page is open (at its own address): everything on it, then its copy."""
+        self.note_wistia(page, url)
         fp0 = self.fingerprint(page)
         if fp0:                                  # the same as a page already saved? then that's all
             first = self.prints.get("0" + fp0)
@@ -7098,6 +7125,8 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
 
     IFRAME_RX = re.compile(r'<iframe\b[^>]*?\s(?:data-)?src="([^"]+)"[^>]*>(?:.*?</iframe>)?', re.I | re.S)
     HREF_RX = re.compile(r'(<a\b[^>]*?\shref=")([^"]+)(")', re.I)
+    WISTIA_RX = re.compile(r'(?P<open><(?:div|span|wistia-player)\b)(?P<attrs>[^>]*?(?:wistia_async_(?P<a>[a-z0-9]+)|'
+                           r'media-id="(?P<b>[a-z0-9]+)")[^>]*>)', re.I)
     MINE_RX = re.compile(r'(<(?:video|audio) controls preload="metadata" playsinline src=")[^"]*(" data-cerebro-video="[^"]*" '
                          r'data-online=")([^"]*)(")', re.I)
 
@@ -7156,7 +7185,18 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
             def again(m):                        # a video put in before: the newest copy wins
                 f = local(htmllib.unescape(m.group(3)))
                 return m.group(1) + self.rel_url(f, html.parent) + m.group(2) + m.group(3) + m.group(4) if f else m.group(0)
+            def wistia(m):                       # a player Wistia's script builds: the video goes in front
+                vid = m.group("a") or m.group("b")
+                f = by_id.get(vid)
+                if not f or "data-cerebro-hidden" in m.group(0):
+                    return m.group(0)
+                rel = self.rel_url(f, html.parent)
+                return (f'<video controls preload="metadata" playsinline src="{rel}" data-cerebro-video="{vid}" '
+                        f'data-online="https://fast.wistia.net/embed/iframe/{vid}" style="display:block;width:100%;'
+                        'max-width:100%;aspect-ratio:16/9;background:#000;border-radius:8px"></video>'
+                        + m.group("open") + ' hidden data-cerebro-hidden="1"' + m.group("attrs"))
             new = self.HREF_RX.sub(link, self.IFRAME_RX.sub(frame, txt))
+            new = self.WISTIA_RX.sub(wistia, new)
             new = self.MINE_RX.sub(again, new)
             if new != txt:
                 html.write_text(new, "utf-8")

@@ -64,7 +64,7 @@ This program opens a browser window, logs in to your site, and works in **four s
 | Pages, tabs, section buttons, accordions, ⌄ buttons, "Load more" lists, "Read more" buttons, cards | The full text of every page, tab and section, screenshots, and a working offline copy |
 | Images, the site's own audio and video files | Saved |
 | **Every other kind of file**: Excel and other office files, e-books, data and calendar files, archives and installers, design, 3D and CAD files, code, Scratch, GeoGebra and H5P files, and anything else a link or a button gives | Saved under its real name, sorted into the type folders |
-| Videos played through **Vimeo / YouTube** and similar players | **Saved** (up to 1080p, with English subtitles), in `Files/Videos`; the offline page plays the saved file. Videos with copy protection (DRM) are listed in `streamed_videos.csv` |
+| Videos played through **Vimeo / YouTube / Wistia** and similar players | **Saved** (up to 1080p, with English subtitles), in `Files/Videos`; the offline page plays the saved file. Videos with copy protection (DRM) are listed in `streamed_videos.csv` |
 | Links to other websites | The website and the links, in `outside_websites.csv` (not visited) |
 | Tests and quizzes | Questions and answer options (it never submits anything) |
 | What **Inspect / View page source** shows | The original page source, the page as shown, the data the site loads, and the site's CSS, JavaScript and fonts |
@@ -439,9 +439,9 @@ logs.
 Only use this on a site whose content you're allowed to keep. Teacher resource platforms
 usually license their materials for your own school's use, so keep the copy for that.
 
-## Videos from Vimeo, YouTube and the like
+## Videos from Vimeo, YouTube, Wistia and the like
 
-CEREBRO saves these too: in step 3 it downloads every video that plays from Vimeo, YouTube or a similar player, up to 1080p (with English subtitles when there are any), a few at a time, into `Files/Videos`. In the offline copy each page then plays the saved file instead of the online player, with no internet. It uses [yt-dlp](https://github.com/yt-dlp/yt-dlp), which installs itself the first time. `--no-player-videos` leaves them as links.
+CEREBRO saves these too: in step 3 it downloads every video that plays from Vimeo, YouTube, Wistia or a similar player (also Wistia players built by its script, with no iframe), up to 1080p (with English subtitles when there are any), a few at a time, into `Files/Videos`. In the offline copy each page then plays the saved file instead of the online player, with no internet. It uses [yt-dlp](https://github.com/yt-dlp/yt-dlp), which installs itself the first time. `--no-player-videos` leaves them as links.
 
 Videos with copy protection (DRM) can't be saved; `streamed_videos.csv` lists them, and its last column says which videos are in the offline site. Save only videos you're allowed to keep: your account's terms with the site, and the video owner's rights, still apply.
 
