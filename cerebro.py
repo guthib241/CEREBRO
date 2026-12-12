@@ -849,8 +849,11 @@ def video_id(url):
     m = [x for x in m if x not in ("iframe", "embed", "video", "videos", "medias", "share")]
     if m:
         return m[-1]
+    m = re.search(r"/medias/([\w-]{5,})", path)       # Wistia's own script: /embed/medias/<id>.jsonp
+    if m:
+        return m.group(1)
     bits = [b for b in path.split("/") if b]
-    return bits[-1] if bits else ""
+    return re.sub(r"\.(jsonp?|js|html?)$", "", bits[-1]) if bits else ""
 
 
 def _plain(text):
