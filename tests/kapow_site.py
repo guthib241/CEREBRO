@@ -149,19 +149,19 @@ button img{{width:32px;height:32px;position:relative;z-index:9}}
 .strip{{position:absolute;top:360px;left:120px;font-size:20px}}
 .sr{{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}}
 [role=dialog]{{position:fixed;inset:8%;background:#111;color:#fff;z-index:20;display:flex;align-items:center;justify-content:center;font-size:60px}}
-</style></head><body>
+</style><link rel="stylesheet" href="/genially/static/player.css"></head><body data-n="{n}">
 <script>if (window.top === window) document.write('<p id="nope" style="color:#fff">This creation is not available here</p><plaintext>');</script>
 <nav><button aria-label="Show interactive elements">&#9757;</button></nav>
 <h1 class="sr" id="h">Page 1 of {total}, Ancient art {n}</h1><p class="sr" id="h2">Page 1 of {total}</p>
 <main>
-<div class="pg on" data-n="1"><h2>Ancient art {n}</h2><p>Interactive presentation</p>
+<div class="pg on" data-n="1"><h2>Ancient art {n}</h2><p>Interactive presentation</p><span class="spin">&#10022;</span><p id="data"></p>
  <button class="next start" aria-label="Get started, Go to the next page"><img src="/g/arrow.png" alt=""> Get started</button></div>
 <div class="pg" data-n="2"><h2>1 Ancient art</h2><p>Click to enlarge the image.</p>{pics}
  <div class="strip" style="transform:translateX(0px)">gallery picture 1</div>
  <div role="button" aria-label="Bullet 1 Bullet 2 Bullet 3" style="position:absolute;top:420px;left:400px">{bullets}</div>{prv}{nxt}</div>
 <div class="pg" data-n="3"><h2>2 Tombs</h2><ul><li>We have learnt a lot from their paintings.</li></ul>
  <button class="pic" style="left:500px" aria-label="Open window that expands the element, Play an audio clip with title click.mp3" data-big="A tomb, big"><img src="/g/p4.png" alt=""></button>{first}{prv}{nxt}</div>
-<div class="pg" data-n="4"><h2>4 Sideways</h2><p>Ancient Egyptians always painted figures sideways.</p>{first}{prv}</div>
+<div class="pg" data-n="4"><h2>4 Sideways</h2><p>Ancient Egyptians always painted figures sideways.</p><img id="late" alt="" width="60">{first}{prv}</div>
 </main>
 <div class="veil"></div>
 <script>
@@ -175,13 +175,14 @@ document.addEventListener('click', function (e) {{
   var L = b.getAttribute('aria-label') || '';
   if (/go to the next page/i.test(L)) show(Math.min(T, n + 1));
   else if (/go to the previous page/i.test(L)) show(Math.max(1, n - 1));
-  else if (/first page/i.test(L)) show(1);
+  else if (/first page|go to page 1\b/i.test(L)) show(1);
   else if (/^Bullet (\\d)$/.test(L)) {{ var k = +L.slice(7); var s = document.querySelector('.pg.on .strip');
     s.style.transform = 'translateX(' + (-10 * (k - 1)) + 'px)'; s.textContent = 'gallery picture ' + k; }}
   else if (b.dataset.big) {{ var x = document.createElement('div'); x.setAttribute('role', 'dialog');
     x.innerHTML = '<button aria-label="Close">x</button><span>' + b.dataset.big + '</span>'; document.body.appendChild(x); }}
 }});
-</script></body></html>"""
+</script>
+<script src="/genially/static/player.js"></script></body></html>"""
 
 
 def pm_page(n):
@@ -272,6 +273,30 @@ class H(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def player(self, p):
+        """The presentation player's own files, the way Genially's player loads them: a script and a
+        style sheet, a font, and the presentation's data (fetched with a changing address)."""
+        if p == "/genially/static/player.css":
+            return self.send(200, "@font-face{font-family:cbf;src:url(/genially/static/font.woff2)} h2{font-family:cbf,sans-serif}"
+                             " .spin.go{display:inline-block;animation:cbspin 1s linear infinite}"
+                             " @keyframes cbspin{to{transform:rotate(360deg)}}", "text/css")
+        if p == "/genially/static/font.woff2":
+            return self.send(200, b"wOF2" + b"\0" * 64, "font/woff2")
+        if p == "/genially/static/player.js":
+            return self.send(200, """window.__player = 1;
+document.querySelector('.spin').classList.add('go');
+fetch('/genially/api/deck' + document.body.dataset.n + '.json?t=' + Date.now()).then(function (r) { return r.json(); })
+  .then(function (j) { window.__deck = j; document.getElementById('data').textContent = j.title; });
+var _show = show;
+show = function (k) { _show(k); if (k === 4 && window.__deck) document.getElementById('late').src = window.__deck.late; };
+""", "text/javascript")
+        m = re.match(r"/genially/api/deck(\d+)\.json$", p)
+        if m:
+            n = m.group(1)
+            return self.send(200, json.dumps({"title": f"Ancient art {n} data", "late": f"{DECK}/g/deck{n}-late.png",
+                                              "sound": f"{DECK}/g/deck{n}-sound.mp3"}), "application/json")
+        return self.send(404, "no", "text/plain")
+
     def wistia(self, p, q):
         """Wistia, as its downloaders see it: the video's file list (only for the site it is embedded
         on - and lrn2wst02's only for its own player in a browser), the files, the captions."""
@@ -326,6 +351,8 @@ class H(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         p, q = u.path, parse_qs(u.query)
         host = (self.headers.get("Host") or "").split(":")[0]
+        if p.startswith("/genially/static/") or p.startswith("/genially/api/"):
+            return self.player(p)
         if p.startswith("/genially/"):
             if self.headers.get("Sec-Fetch-Dest") == "document":
                 self.count("deck_alone")          # opened as a page of its own, not in the lesson
@@ -333,6 +360,8 @@ class H(BaseHTTPRequestHandler):
         if p.startswith("/wistia/"):
             return self.wistia(p, q)
         if p.startswith("/g/"):
+            if p.endswith(".mp3"):
+                return self.send(200, b"ID3" + p.encode() * 20, "audio/mpeg")
             return self.send(200, PNG + p.encode(), "image/png")
         if p == "/login":
             return self.send(200, """<!DOCTYPE html><html><head><title>Log in | Kapow Test</title></head><body>

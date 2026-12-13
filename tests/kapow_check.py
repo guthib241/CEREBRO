@@ -110,6 +110,22 @@ for i in pm:
 check(len(pm) == 2 and all(i.get("slides") == 4 for i in pm), f"presentation mode stepped through ({[i.get('slides') for i in pm]})")
 views = list(out.rglob("view.html"))
 check(len(views) == 2, f"each deck has its in-place offline viewer ({len(views)})")
+check((out / "cb-replay-sw.js").exists(), "the offline copy has its presentation player helper")
+for v in views:
+    lj = v.parent / "live.json"
+    if not lj.exists():
+        check(False, f"  {v.parent.name}: its own files kept")
+        continue
+    m = json.loads(lj.read_text())
+    fs = m["files"]
+    n = v.parent.name.split()[-1]
+    have = lambda end: any(u.split("?")[0].endswith(end) for u in fs)
+    check(have(f"/genially/deck{n}") and have("/genially/static/player.js") and have("/genially/static/player.css")
+          and have("/genially/static/font.woff2") and have(f"/genially/api/deck{n}.json"),
+          f"  {v.parent.name}: its page, script, style sheet, font and data kept ({len(fs)} files)")
+    check(have(f"/g/deck{n}-late.png"), f"  {v.parent.name}: the picture it loads on its last page kept")
+    check(have(f"/g/deck{n}-sound.mp3"), f"  {v.parent.name}: the sound named only in its data fetched and kept")
+    check(all((out / f[0].lstrip("/")).exists() for f in fs.values()), f"  {v.parent.name}: every kept file is there")
 if views:
     v = views[0].read_text()
     data = json.loads(re.search(r"var P = (\[.*?\]), i = 0", v, re.S).group(1))

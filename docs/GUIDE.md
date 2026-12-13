@@ -380,6 +380,12 @@ folder; they're safe to delete.
 
 ## Kapow: what its own agent does
 
+> **Presentations offline.** Open the copy with **Open website offline (Windows).bat** or
+> **Open website offline (Mac-Linux).command**: Kapow's presentations then run as themselves, with
+> their animations, from the files kept while CEREBRO went through them (a small helper,
+> `cb-replay-sw.js`, answers their requests). Opened by double-clicking the pages instead, each
+> presentation shows a picture of every page.
+
 Give CEREBRO the Kapow start page (for example `https://www.kapowinternational.com/dashboard/`) and
 sign in as usual. It recognises the site and switches on what it knows about it:
 

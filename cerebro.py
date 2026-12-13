@@ -1481,6 +1481,86 @@ def wistia_pick(assets, max_h=None):
     return max(fit, key=lambda a: (a.get("height") or 0, a.get("size") or 0))
 
 
+# The offline copy's service worker: answers a saved presentation's requests (its page, scripts,
+# styles, fonts, data, pictures, sounds) from the files saved while CEREBRO went through it, so the
+# real presentation runs - animations and all - with no internet. Only when the copy is served
+# (the 'Open website offline' launchers); opened as plain files, the picture viewer is shown.
+CB_REPLAY_SW_JS = r"""/* CEREBRO: plays saved presentations offline */
+const LIST = '/__cb_replay_list', M = new Map(), DECK = new Set();
+let loaded = null;
+async function listGet() { const c = await caches.open('cb-replay'); const r = await c.match(LIST); return r ? r.json() : []; }
+async function listPut(l) { const c = await caches.open('cb-replay'); await c.put(LIST, new Response(JSON.stringify(l))); }
+async function add(u) {
+  if (M.has(u)) return;
+  try { const r = await fetch(u, {cache: 'no-store'}); if (r.ok) M.set(u, await r.json()); } catch (e) {}
+}
+function ready() { if (!loaded) loaded = listGet().then(l => Promise.all(l.map(add))); return loaded; }
+self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
+self.addEventListener('message', e => {
+  const u = e.data && e.data.cbManifest;
+  if (!u) return;
+  e.waitUntil((async () => {
+    await ready(); await add(u);
+    const l = await listGet(); if (!l.includes(u)) { l.push(u); await listPut(l); }
+    if (e.source) e.source.postMessage({cbReady: u});
+  })());
+});
+const bare = u => u.split('#')[0], noq = u => bare(u).split('?')[0];
+function find(url, alias) {
+  const u = bare(url);
+  for (const d of M.values()) if (d.files[u]) return [d, d.files[u]];
+  for (const d of M.values()) if (d.noq[noq(u)]) return [d, d.noq[noq(u)]];
+  const me = self.location.origin;
+  if (alias && u.startsWith(me + '/')) {             /* the presentation's own address, served here */
+    const rest = u.slice(me.length);
+    for (const d of M.values()) {
+      const a = d.origin + rest;
+      if (d.files[a]) return [d, d.files[a]];
+      if (d.noq[noq(a)]) return [d, d.noq[noq(a)]];
+    }
+  }
+  return null;
+}
+function isStart(url) {
+  const u = bare(url), me = self.location.origin;
+  for (const d of M.values()) if (u === me + d.path || noq(u) === me + noq(d.path)) return true;
+  return false;
+}
+self.addEventListener('fetch', e => {
+  const req = e.request, url = req.url, me = self.location.origin;
+  if (url.startsWith(me + '/__cb_replay')) return;
+  e.respondWith((async () => {
+    await ready();
+    const nav = req.mode === 'navigate';
+    const alias = DECK.has(e.clientId) || (nav && isStart(url));
+    const hit = (req.method === 'GET' || req.method === 'HEAD') ? find(url, alias) : null;
+    if (hit) {
+      const [d, f] = hit;
+      const r = await fetch(f[0]);
+      let body = await r.arrayBuffer();
+      const ct = f[1] || 'application/octet-stream';
+      if (nav && /html/.test(ct)) {                      /* the presentation's page: it shows here */
+        if (e.resultingClientId) DECK.add(e.resultingClientId);
+        let t = new TextDecoder().decode(body);
+        const watch = '<script>setTimeout(function(){if(!/Page \\d+ of \\d+/i.test((document.body&&document.body.textContent)||""))' +
+          'location.replace(' + JSON.stringify(d.view + '?pictures') + ');},15000);<\/script>';
+        const at = t.search(/<head[^>]*>/i);
+        t = at >= 0 ? t.replace(/<head[^>]*>/i, m => m + watch) : watch + t;
+        body = new TextEncoder().encode(t);
+      }
+      return new Response(body, {status: 200, headers: {'Content-Type': ct, 'Access-Control-Allow-Origin': '*'}});
+    }
+    if (url.startsWith(me + '/')) return fetch(req);
+    if (DECK.has(e.clientId)) {                           /* something it never asked for while saved */
+      try { return await fetch(req); } catch (x) { return new Response('', {status: 504}); }
+    }
+    return fetch(req);
+  })());
+});
+"""
+
+
 class FrameView:
     """A presentation shown inside the lesson page, worked like a window of its own: what it shows
     and its buttons come from its frame; the mouse, the keyboard and the pictures from the page."""
@@ -1716,6 +1796,22 @@ addEventListener('keydown', function (e) {
   if (e.key === 'Home') go(0);
 });
 go(0);
+</script>
+<script>
+(function () {                     /* the real presentation, from its saved files - when served over http */
+  var L = __LIVE__;
+  if (!L || !/^https?:$/.test(location.protocol) || !('serviceWorker' in navigator) || /[?&]pictures\\b/.test(location.search)) return;
+  var sw = new URL(L.sw, location.href), man = new URL(L.manifest, location.href).href, gone = false;
+  setTimeout(function () { gone = true; }, 8000);           /* too slow: the pictures stay */
+  navigator.serviceWorker.register(sw.href, {scope: new URL('./', sw).href}).then(function () {
+    return navigator.serviceWorker.ready;
+  }).then(function (reg) {
+    navigator.serviceWorker.addEventListener('message', function (e) {
+      if (e.data && e.data.cbReady === man && !gone) { gone = true; location.replace(new URL(L.path, location.origin).href); }
+    });
+    (navigator.serviceWorker.controller || reg.active).postMessage({cbManifest: man});
+  }).catch(function () {});
+})();
 </script></body></html>"""
 
 # What makes the offline copy's tabs, slide-down sections, sliders, video buttons and numbered
@@ -6028,6 +6124,111 @@ class Grabber:
                 self.g_press(pg, i, lambda: self.g_state(pg).get("sig") == base_sig)
         return ex, out
 
+    @staticmethod
+    def live_bodies(responses, frame):
+        """Everything a presentation's frame loaded (its page, scripts, styles, fonts, data,
+        pictures, sounds): (address, content type, bytes), plus the addresses that only came in part."""
+        def mine(r):
+            try:
+                f = r.frame
+            except Exception:  # noqa: BLE001
+                return False
+            while f is not None:
+                if f == frame:
+                    return True
+                f = f.parent_frame
+            return False
+        out, partial, seen = [], set(), set()
+        for r in list(responses):
+            try:
+                if r.request.method != "GET" or not r.url.startswith("http") or not mine(r):
+                    continue
+                if r.status == 206:
+                    partial.add(r.url.split("#")[0])
+                    continue
+                if r.status != 200 or r.url in seen:
+                    continue
+                seen.add(r.url)
+                body = r.body()
+                ct = (r.headers.get("content-type") or "").split(";")[0].strip() or mimetypes.guess_type(r.url.split("?")[0])[0] or ""
+                names = [r.url]
+                q = r.request.redirected_from
+                while q is not None:                      # the addresses that led here
+                    names.append(q.url)
+                    q = q.redirected_from
+                for u in names:
+                    out.append((u.split("#")[0], ct, body))
+            except Exception:  # noqa: BLE001
+                continue
+        doc = (frame.url or "").split("#")[0]
+        return {"doc": doc, "files": out, "partial": sorted(partial)}
+
+    LIVE_MEDIA = re.compile(r"\.(png|jpe?g|gif|webp|avif|svg|ico|bmp|mp3|m4a|aac|ogg|oga|wav|mp4|m4v|webm|"
+                            r"woff2?|ttf|otf|eot|json|vtt|srt|lottie)$", re.I)
+
+    def save_live(self, live, d, fsrc, page_url):
+        """Keep a presentation's own files (shared between presentations, saved once) and a list of
+        them next to its viewer; fetch the pictures and sounds its data names that it didn't load
+        while it was gone through. Returns what the viewer needs to start it offline."""
+        store = self.out / "Files" / "Slides" / "_live"
+        files, noq = {}, {}
+        texts = []
+
+        def keep(u, ct, body):
+            if not body:
+                return
+            h = hashlib.sha1(body).hexdigest()
+            f = store / h[:2] / h
+            if not f.exists():
+                f.parent.mkdir(parents=True, exist_ok=True)
+                f.write_bytes(body)
+            rel = "/" + str(f.relative_to(self.out)).replace(os.sep, "/")
+            files.setdefault(u, [rel, ct])
+            noq.setdefault(u.split("?")[0], [rel, ct])
+            if re.search(r"json|javascript|html|css|xml|text", ct or "") and len(body) < 20_000_000:
+                texts.append((ct, body))
+        for u, ct, body in live["files"]:
+            keep(u, ct, body)
+        doc = live["doc"] or fsrc
+        if doc not in files and fsrc in files:
+            files[doc] = files[fsrc]
+        if doc not in files:
+            raise RuntimeError("its own page wasn't loaded")
+        fam = {".".join((urlparse(u).hostname or "").split(".")[-2:]) for u in files}
+        want = list(live.get("partial") or [])
+        for ct, body in texts:                          # what its data names but it didn't load
+            t = body.decode("utf-8", "replace").replace("\\/", "/").replace("\\u002F", "/").replace("\\u002f", "/")
+            data = not re.search(r"javascript|css", ct or "")
+            for m in re.finditer(r"https?://[^\s\"'<>()\\`{}|^]+", t):
+                u = m.group(0).rstrip(".,;")
+                base = u.split("?")[0]
+                if u in files or base in noq or not self.LIVE_MEDIA.search(base):
+                    continue
+                host = urlparse(u).hostname or ""
+                if not (data or ".".join(host.split(".")[-2:]) in fam):
+                    continue
+                want.append(u)
+        got = 0
+        for u in dict.fromkeys(want):
+            if got >= 400 or STOP.halt.is_set():
+                break
+            try:
+                r = self.http.get(u, headers={"Referer": doc, "User-Agent": self.user_agent}, timeout=40)
+                if r.status_code == 200 and len(r.content) < 80_000_000:
+                    keep(u, (r.headers.get("content-type") or "").split(";")[0].strip(), r.content)
+                    got += 1
+            except Exception:  # noqa: BLE001
+                continue
+        pu = urlparse(doc)
+        view_rel = "/" + str((d / "view.html").relative_to(self.out)).replace(os.sep, "/")
+        man = {"origin": f"{pu.scheme}://{pu.netloc}", "start": doc,
+               "path": (pu.path or "/") + ("?" + pu.query if pu.query else ""),
+               "view": quote(view_rel), "files": files, "noq": noq}
+        (d / "live.json").write_text(json.dumps(man, ensure_ascii=False), "utf-8")
+        (self.out / "cb-replay-sw.js").write_text(CB_REPLAY_SW_JS, "utf-8")
+        log(f"  kept the presentation's own files ({len(files)}, {got} named in its data) - it runs offline as itself")
+        return {"sw": self.rel_url(self.out / "cb-replay-sw.js", d), "manifest": "live.json", "path": man["path"]}
+
     DECK_FILL_JS = r"""(src) => {
       const base = s => (s || '').split('#')[0];
       const fr = [...document.querySelectorAll('iframe')];
@@ -6093,6 +6294,16 @@ class Grabber:
             return {"path": known["path"], "kind": "slides", "bytes": (self.out / known["path"]).stat().st_size,
                     "page": url, "slides": known.get("slides", 0), "same_as": known.get("page")}
         pg, own, old_vp = None, None, None
+        seen_resp = []
+
+        def on_resp(r):                              # everything the presentation loads
+            seen_resp.append(r)
+        try:
+            ctx.on("response", on_resp)
+        except Exception as e:  # noqa: BLE001
+            log(f"  (couldn't watch what the presentation loads: {str(e)[:100]})")
+            on_resp = None
+        live = None
         try:
             try:                                     # in its place, the way the site shows it
                 pg, old_vp = self.deck_in_place(page, url, fsrc)
@@ -6148,7 +6359,16 @@ class Grabber:
                 if not self.g_press(pg, nxt["i"], lambda: (self.g_state(pg).get("n") or 0) > p):
                     log(f"  couldn't get past page {p} of {total}")
                     break
+            try:                                     # what it loaded: to run it offline
+                live = self.live_bodies(seen_resp, pg.frame if isinstance(pg, FrameView) else pg.main_frame)
+            except Exception as e:  # noqa: BLE001
+                log(f"  (couldn't keep the presentation's own files: {str(e)[:120]})")
         finally:
+            if on_resp is not None:
+                try:
+                    ctx.remove_listener("response", on_resp)
+                except Exception:  # noqa: BLE001
+                    pass
             if own is not None:
                 self.close_page(own)
             if old_vp:
@@ -6173,8 +6393,15 @@ class Grabber:
                     s["img"] = f"slide {p:03d} - interactive {s['img'] + 1}.jpg"
                 spots.append(s)
             view.append({"img": f"slide {p:03d}.jpg", "spots": spots})
+        boot = "null"
+        if live:
+            try:
+                boot = json.dumps(self.save_live(live, d, fsrc, url), ensure_ascii=False).replace("</", "<\\/")
+            except Exception as e:  # noqa: BLE001
+                log(f"  (couldn't keep the presentation's own files: {str(e)[:120]})")
         html = (GENIALLY_VIEWER_HTML.replace("__TITLE__", htmllib.escape(title)).replace("__AR__", "16/9")
-                .replace("__PAGES__", json.dumps(view, ensure_ascii=False).replace("</", "<\\/")))
+                .replace("__PAGES__", json.dumps(view, ensure_ascii=False).replace("</", "<\\/"))
+                .replace("__LIVE__", boot))
         (d / "view.html").write_text(html, "utf-8")
         rel = str((d / "view.html").relative_to(self.out))
         self.flags.setdefault("frame_map", {})[key] = rel

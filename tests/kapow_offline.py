@@ -125,5 +125,73 @@ with sync_playwright() as p:
           and any("display-s4" in x for x in n2), f"Resources: numbered pages work offline ({len(n1)}, {len(n2)}, {len(n3)} results)")
     check(all(not h.startswith("http") for h in links), "Resources: results open the saved pages")
     b.close()
+
+# The way the launchers open it: a small web server on this computer. The presentation must run as
+# itself - its own scripts, data, animation, pictures - with every other address cut off.
+import socket
+import subprocess
+import time
+sock = socket.socket()
+sock.bind(("127.0.0.1", 0))
+port = sock.getsockname()[1]
+sock.close()
+srv = subprocess.Popen([sys.executable, "-m", "http.server", str(port), "--bind", "127.0.0.1"], cwd=str(out),
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+time.sleep(1.0)
+try:
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        ctx = b.new_context(viewport={"width": 1280, "height": 900})
+        mine = f"http://localhost:{port}/"
+        blocked = []
+
+        def gate(route):
+            u = route.request.url
+            if u.startswith(mine):
+                return route.continue_()
+            blocked.append(u)
+            return route.abort()
+        ctx.route("**/*", gate)
+        pg = ctx.new_page()
+        lesson = find("unit/lesson-1")
+        pg.goto(mine + lesson.relative_to(out).as_posix())
+        fr = None
+        for _ in range(80):
+            fr = next((f for f in pg.frames if f.url.rstrip("/").endswith("/genially/deck1")), None)
+            if fr is not None:
+                break
+            pg.wait_for_timeout(250)
+        check(fr is not None, "served like the launchers do: the presentation runs as itself in its place")
+        if fr is not None:
+            try:
+                fr.wait_for_function("() => document.getElementById('data') && document.getElementById('data').textContent", timeout=8000)
+            except Exception:  # noqa: BLE001
+                pass
+            body = fr.evaluate("() => document.body.textContent")
+            check("Page 1 of 4" in body, "  it shows its first page")
+            check(fr.evaluate("() => window.__player") == 1, "  its own script runs")
+            check(fr.evaluate("() => document.getElementById('data').textContent") == "Ancient art 1 data",
+                  "  its data loads (asked for with a changing address)")
+            check(fr.evaluate("() => getComputedStyle(document.querySelector('.spin')).animationName") == "cbspin",
+                  "  its animation runs")
+            for k in range(3):
+                fr.locator(".pg.on .next img").first.click()
+                pg.wait_for_timeout(300)
+            check("Page 4 of 4" in fr.evaluate("() => document.body.textContent"), "  its own arrows turn the pages")
+            try:
+                fr.wait_for_function("() => document.getElementById('late').naturalWidth > 0", timeout=5000)
+                late = True
+            except Exception:  # noqa: BLE001
+                late = False
+            check(late, "  a picture it loads only on page 4 shows")
+            snd = fr.evaluate("""() => fetch(window.__deck.sound).then(r => r.status + ' ' + r.headers.get('content-type')).catch(e => 'error')""")
+            check(snd.startswith("200"), f"  a sound named only in its data is there ({snd})")
+        check(not any("127.0.0.1" in u for u in blocked), f"nothing went to the internet for it ({blocked[:3]})")
+        p2 = ctx.new_page()
+        p2.goto(mine + lesson.relative_to(out).as_posix())
+        pg.wait_for_timeout(500)
+        b.close()
+finally:
+    srv.terminate()
 print("RESULT:", "ALL GOOD" if not fails else f"{len(fails)} problem(s)")
 sys.exit(1 if fails else 0)
