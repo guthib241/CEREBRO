@@ -43,6 +43,11 @@ ap.add_argument("--log", default="/tmp/kapow-requests.log")
 ap.add_argument("--session-pages", type=int, default=0, help="a login lasts this many page views (0: forever)")
 ap.add_argument("--noisy-buttons", action="store_true",
                 help="section headers and video buttons that send progress/analytics requests when pressed (no file)")
+ap.add_argument("--decks", action="store_true",
+                help="lessons have a real presentation: one slide at a time, '3 / 10' counter, next/previous; "
+                     "unit 1's lessons all show the same unit deck")
+ap.add_argument("--slider", action="store_true",
+                help="every lesson shows the same pupils' artwork slider (Previous / Next, 3 of 8 photos at a time)")
 ap.add_argument("--walls", action="store_true", help="lessons link to 'premium' pages that always ask to sign in")
 ap.add_argument("--hls", action="store_true", help="lessons play an HLS stream with hls.js (links expire)")
 ap.add_argument("--token-ttl", type=float, default=30, help="seconds a stream link works")
@@ -161,6 +166,37 @@ def hls_player(si, u, n):
 <script>var h=new Hls();h.loadSource("{src}");h.attachMedia(document.getElementById("hv"));</script>"""
 
 
+def deck(si, u, n):
+    """A lesson presentation: one slide at a time. Every slide repeats the lesson title and footer."""
+    shared = u == 1
+    name = f"Unit {u} introduction" if shared else f"Lesson {n} slides"
+    total = 10 if shared else 7
+    slides = "".join(
+        f'<div class="pslide" style="{"" if k == 0 else "display:none"};width:640px;height:360px;background:#eef;padding:20px">'
+        f'<p class="ptitle">Art and design - {name}</p><h2>{name}: slide {k + 1}</h2>'
+        f'<p>{["Warm up", "Look closely", "Talk about it", "Try it", "Shading", "Tone", "Texture", "Share", "Review", "Next time"][k]}'
+        f' - part {k + 1} of this presentation.</p><p class="pfoot">Kapow-like Primary - presentation</p></div>' for k in range(total))
+    return f"""<section class="presentation" aria-label="Presentation">{slides}
+<div class="pctrl"><button type="button" class="pprev" aria-label="Previous slide">&lsaquo;</button>
+<span class="pcount">1 / {total}</span><button type="button" class="pnext" aria-label="Next slide">&rsaquo;</button></div>
+<script>(function(){{var s=document.currentScript.parentElement,f=[...s.querySelectorAll('.pslide')],i=0;
+function show(){{f.forEach(function(e,k){{e.style.display=k===i?'':'none'}});s.querySelector('.pcount').textContent=(i+1)+' / '+f.length;}}
+s.querySelector('.pnext').onclick=function(){{if(i<f.length-1){{i++;show()}}}};s.querySelector('.pprev').onclick=function(){{if(i>0){{i--;show()}}}};}})();</script></section>"""
+
+
+SCHOOLS = ["Gledhow Primary School", "Sayes Court Primary School", "Oakfield Primary", "Hillside Academy"]
+SLIDER = ("""<section class="gallery-slider slick-slider"><h3>Pupils' work</h3><button type="button" class="slick-prev" aria-label="Previous">Previous</button>
+<div class="slick-track" style="display:flex;gap:16px">""" + "".join(
+    f'<figure class="slide" data-i="{k}" style="margin:0;width:180px;{"" if k < 3 else "display:none"}">'
+    f'<img src="/wp-content/uploads/gallery/work-{k}.png" width="180" height="200" alt="Pupil artwork {k}">'
+    f'<figcaption>{SCHOOLS[k % 4]}</figcaption></figure>' for k in range(8))
+    + """</div><button type="button" class="slick-next" aria-label="Next">Next</button>
+<script>(function(){var s=document.currentScript.parentElement,f=[...s.querySelectorAll('figure')],o=0;
+function show(){f.forEach(function(e,k){e.style.display=((k-o+8)%8)<3?'':'none';});
+var t=s.querySelector('.slick-track');f.slice().sort(function(a,b){return ((a.dataset.i-o+8)%8)-((b.dataset.i-o+8)%8)}).forEach(function(e){t.appendChild(e)});}
+s.querySelector('.slick-next').onclick=function(){o=(o+1)%8;show()};s.querySelector('.slick-prev').onclick=function(){o=(o+7)%8;show()};})();</script></section>""")
+
+
 def noisy(si, u, n):
     """Like many lesson sites: opening a section or a video player saves progress / sends analytics -
     to addresses that look a bit like downloads (?resource_id=, /media/) - and gives no file."""
@@ -195,6 +231,8 @@ def lesson_page(si, s, u, n):
 <div class="wistia_responsive_padding"><div class="wistia_embed wistia_async_wst{si}{u}{n}abcd videoFoam=true" style="height:200px"><div class="wistia_swatch">loading</div></div></div>
 {hls_player(si, u, n) if A.hls else ""}
 {noisy(si, u, n) if A.noisy_buttons else ""}
+{SLIDER if A.slider else ""}
+{deck(si, u, n) if A.decks else ""}
 <section id="p2" hidden><ul class="res">{links}</ul></section>
 <ul class="res-visible">{links}</ul>
 <p><a href="{nxt}">Next <img src="/wp-content/uploads/icons/arrow-right.svg" alt=""></a>

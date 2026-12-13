@@ -4232,7 +4232,20 @@ class Grabber:
                    '.carousel', '.keen-slider', '.embla', '[aria-roledescription=carousel]', '.reveal', '.impress',
                    '#impress', '[class*=slideshow i]', '[class*=presentation i]', '[class*=slide-deck i]',
                    '[class*=slidedeck i]', '[class*=whiteboard i]', '[id*=slideshow i]', '[id*=presentation i]'];
-      if (!root) for (const s of sel) { const e = [...document.querySelectorAll(s)].find(visible); if (e) { root = e; out.kind = s; break; } }
+      // a picture slider (pupils' work, logos, testimonials: several items side by side) is not a presentation
+      const gallery = (r0) => {
+        const rb = r0.getBoundingClientRect();
+        const items = [...r0.querySelectorAll('.slick-slide:not(.slick-cloned), .swiper-slide:not(.swiper-slide-duplicate), '
+          + '.splide__slide:not(.splide__slide--clone), .carousel-item, .glide__slide:not(.glide__slide--clone), .flickity-cell, '
+          + '.owl-item:not(.cloned), .keen-slider__slide, .embla__slide, figure, li')].filter((e) => {
+            const r = e.getBoundingClientRect();
+            return visible(e) && r.left >= rb.left - 2 && r.right <= rb.right + 2 && r.width < rb.width * 0.6; });
+        return items.length >= 2 && new Set(items.map((e) => Math.round(e.getBoundingClientRect().top / 20))).size === 1;
+      };
+      if (!root) for (const s of sel) {
+        const e = [...document.querySelectorAll(s)].find((x) => visible(x) && !gallery(x));
+        if (e) { root = e; out.kind = s; break; }
+      }
       const body = (document.body && document.body.innerText) || '';
       const m = body.match(/\bslide\s*(\d{1,3})\s*(?:\/|of)\s*(\d{1,3})\b/i) || body.match(/(?:^|\n)\s*(\d{1,3})\s*\/\s*(\d{1,3})\s*(?:\n|$)/);
       if (m && +m[2] >= 2 && +m[1] >= 1 && +m[1] <= +m[2]) { out.counter = [+m[1], +m[2]]; out.total = out.total || +m[2]; }
@@ -4250,6 +4263,40 @@ class Grabber:
       try { if (window.Flickity) { const el = document.querySelector('.flickity-enabled'); const f = el && Flickity.data(el); if (f) { f.next(); return 'flickity'; } } } catch (e) {}
       try { if (window.impress) { impress().next(); return 'impress'; } } catch (e) {}
       return null;
+    }"""
+
+    # What the slider's own library says: how many slides, and how many it shows at once. Several side by
+    # side (pupils' work, testimonials, logos) is a picture slider, not a presentation.
+    SLIDE_INFO_JS = r"""() => {
+      const out = {total: null, perView: null, lib: null};
+      const vis = (e) => { const r = e.getBoundingClientRect(); const st = getComputedStyle(e);
+        return r.width > 20 && r.height > 20 && st.visibility !== 'hidden' && st.display !== 'none' && +st.opacity > 0.05; };
+      try { if (window.Reveal && Reveal.getTotalSlides) { out.total = Reveal.getTotalSlides(); out.perView = 1; out.lib = 'reveal'; return out; } } catch (e) {}
+      for (const el of document.querySelectorAll('.swiper, .swiper-container')) if (el.swiper) {
+        const sw = el.swiper; out.lib = 'swiper';
+        out.total = [...sw.slides].filter((x) => !x.classList.contains('swiper-slide-duplicate')).length;
+        out.perView = sw.params && +sw.params.slidesPerView || null; return out; }
+      try { const $ = window.jQuery; if ($ && $.fn && $.fn.slick) { const s = $('.slick-initialized').first();
+        if (s.length) { const k = s.slick('getSlick'); out.lib = 'slick'; out.total = k.slideCount; out.perView = k.options.slidesToShow; return out; } } } catch (e) {}
+      for (const el of document.querySelectorAll('.splide')) if (el.splide) {
+        out.lib = 'splide'; out.total = el.splide.length; out.perView = +el.splide.options.perPage || 1; return out; }
+      try { if (window.Flickity) { const el = document.querySelector('.flickity-enabled'); const f = el && Flickity.data(el);
+        if (f) { out.lib = 'flickity'; out.total = f.cells.length; return out; } } } catch (e) {}
+      try { const $ = window.jQuery; const o = $ && $('.owl-carousel').first().data('owl.carousel');
+        if (o) { out.lib = 'owl'; out.total = o._items.length; out.perView = o.settings.items; return out; } } catch (e) {}
+      // no library to ask: count the slider's items that are side by side right now
+      const root = document.querySelector('[data-sg-slides]') || document.querySelector('[data-sg-deckbox]');
+      if (root) {
+        const items = [...root.querySelectorAll('.slick-slide:not(.slick-cloned), .swiper-slide:not(.swiper-slide-duplicate), '
+          + '.splide__slide:not(.splide__slide--clone), .carousel-item, .glide__slide:not(.glide__slide--clone), .flickity-cell, '
+          + '.owl-item:not(.cloned), .keen-slider__slide, .embla__slide, figure, li')].filter(vis);
+        const rb = root.getBoundingClientRect();
+        const inside = items.filter((e) => { const r = e.getBoundingClientRect();
+          return r.left >= rb.left - 2 && r.right <= rb.right + 2 && r.width < rb.width * 0.6; });
+        const rows = new Set(inside.map((e) => Math.round(e.getBoundingClientRect().top / 20)));
+        if (inside.length >= 2 && rows.size === 1) out.perView = inside.length;
+      }
+      return out;
     }"""
 
     FOCUS_JS = r"""() => {
@@ -4396,7 +4443,17 @@ class Grabber:
             on_slide(pg, fr)
         method = None
         start_path = urlparse(pg.url).path
-        while len(slides) < self.a.max_slides:
+        try:
+            info = fr.evaluate(self.SLIDE_INFO_JS) or {}
+        except Exception:  # noqa: BLE001
+            info = {}
+        limit = self.a.max_slides
+        if info.get("total") and int(info["total"]) >= 1:
+            limit = min(limit, int(info["total"]))         # the library knows how many: exactly those
+        seen_keys = {self.state_key(cur)}
+        words_seen, media_seen = set(self.state_key(cur)[0]), {self.state_key(cur)[1]}
+        stale = 0                                # slides in a row that showed nothing new
+        while len(slides) < limit:
             again = self.slide_state(pg, fr)         # moving pictures on this slide: go by its text only
             animated = bool(again) and img_diff(again[2], slides[-1][2]) > 0.01
             moved = None
@@ -4422,6 +4479,19 @@ class Grabber:
             if self.same_slide(moved, slides[0]):
                 methods.pop()
                 break                                    # back at the start: all done
+            k = self.state_key(moved)
+            if (k[0] or k[1]) and k in seen_keys:        # a slide it had already: it goes round
+                methods.pop()
+                break
+            if not (k[0] or k[1]) and any(img_diff(moved[2], x[2]) < 0.02 for x in slides[-40:]):
+                methods.pop()
+                break
+            new_words = set(k[0]) - words_seen
+            stale = 0 if (new_words or k[1] not in media_seen) else stale + 1
+            if stale >= 8:                               # the same pictures and captions, only moved
+                methods.pop()                            # round: a picture slider - it's all seen
+                break
+            seen_keys.add(k); words_seen |= set(k[0]); media_seen.add(k[1])
             slides.append(moved)
             if on_slide:
                 on_slide(pg, fr)
@@ -4825,6 +4895,25 @@ class Grabber:
         """Step 3: step through a presentation and save it (counts as one download)."""
         url = it["page"]
         pg, fr, det, popup = self.open_deck(page, ctx, it)
+        try:
+            info = fr.evaluate(self.SLIDE_INFO_JS) or {}
+        except Exception:  # noqa: BLE001
+            info = {}
+        if (info.get("perView") or 1) >= 2:              # several side by side: pupils' work, logos ...
+            self.close_page(popup)
+            raise NoFileButton("a picture slider, not a presentation - its pictures are saved with the page")
+        try:                                             # the same one, already saved from another page?
+            self.to_first_slide(pg, fr, det)
+            first = self.slide_state(pg, fr)
+            fp = self.deck_print(first)
+            known = (self.flags.get("deck_prints") or {}).get(fp) if fp else None
+            if known and (self.out / known["path"]).exists():
+                self.close_page(popup)
+                log("  the same presentation / slider as on another page - saved once, linked here")
+                return {"path": known["path"], "kind": "slides", "bytes": (self.out / known["path"]).stat().st_size,
+                        "page": url, "slides": known.get("slides", 0), "same_as": known.get("page")}
+        except Exception:  # noqa: BLE001
+            fp = None
 
         def on_slide(p, f):
             try:
@@ -4851,6 +4940,16 @@ class Grabber:
             if pdfs:
                 return {"path": str(pdfs[0].relative_to(self.out)), "kind": "slides",
                         "bytes": pdfs[0].stat().st_size, "page": url, "slides": len(slides)}
+        known = (self.flags.get("deck_prints") or {}).get(fp) if fp else None
+        if known and (self.out / known["path"]).exists():  # another browser saved it a moment ago
+            return {"path": known["path"], "kind": "slides", "bytes": (self.out / known["path"]).stat().st_size,
+                    "page": url, "slides": known.get("slides", 0), "same_as": known.get("page")}
+        if fp:                                           # this browser is on it: the others wait for it
+            with self.lock:
+                busy = self.flags.setdefault("deck_busy", {})
+                if fp in busy and busy[fp] != url:
+                    raise RuntimeError("the same presentation is being saved from another page - next round")
+                busy[fp] = url
         if not self.reserve_download():                  # a saved presentation counts as one download
             raise LimitReached()
         extras = [[] for _ in slides]
@@ -4864,11 +4963,32 @@ class Grabber:
             done.append(ident)
         deck = done.index(ident) + 1
         title = self.page_index.get(url, {}).get("title", "slides")
+        if title and sum(1 for e in self.page_index.values() if e.get("title") == title) > 3:
+            slug = [x for x in urlparse(url).path.split("/") if x][-2:]      # many pages share it
+            if slug:
+                title = f"{title} - {' '.join(slug).replace('-', ' ')}"
         name = re.sub(r"^presentation:\s*", "", it.get("name") or "", flags=re.I)
         name = re.sub(r"\s*\(\d+ slides\)$", "", name).strip()
-        if name and name.lower() != "presentation":
+        if name and name.lower() != "presentation" and not re.fullmatch(
+                r"(previous|prev|next|back|forward|slide|slides|carousel|gallery|start|play|[<>«»‹›]+)( slide)?", name, re.I):
             title = name
-        return self.write_slides(slides, folder, url, title, deck, extras, it)
+        try:
+            res = self.write_slides(slides, folder, url, title, deck, extras, it)
+        finally:
+            if fp:
+                (self.flags.get("deck_busy") or {}).pop(fp, None)
+        if fp and res and res.get("path"):
+            self.flags.setdefault("deck_prints", {})[fp] = {"path": res["path"], "page": url, "slides": len(slides)}
+        return res
+
+    def deck_print(self, st):
+        """A presentation's fingerprint: its first slide's words and pictures."""
+        if not st:
+            return None
+        words, media = self.state_key(st)
+        if not words and not media:
+            return None
+        return short_hash("\n".join(words) + "\n" + media, 16)
 
     def deck_dir(self, folder, url, deck, title):
         """Files/Slides/<the page's place>/<presentation title>/ - one folder per presentation."""
