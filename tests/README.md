@@ -21,7 +21,11 @@ These are the three runs in the README's speed table. Add `--old path/to/an/olde
 
 `kapow_site.py` is a small copy of how Kapow's pages are built (from going through the real site signed in): lessons with Watch / Have ready / Print / Teacher knowledge tabs, a Watch box whose Teacher / Learner buttons swap one player, Print links through `file-download.php?file=...`, "Download all resources" as a script link to `/`, slide-down sections, a sidebar whose parts open on their own, a pupils' work slider, a Genially-style presentation from another host ("Page N of M", a see-through layer over its buttons, a gallery, pictures and a window that open big), presentation-mode pages with a slide chooser that must never be pressed, a Resources page whose numbered pages are filled in by its script, the site's list of pages at `/wp-json/wp/v2/...`, a cookie banner, a connection check and a live chat. The Watch box and the lesson plan show Wistia players (`fast.wistia.net/embed/iframe/<id>`), presentation mode has the LI / SC / A-Z overlay buttons, and a Computer Science-style lesson shows a one-slide page of the site in a frame. `/_stats` counts what must never be visited or pressed.
 
-The test machine can't reach Wistia, so `kapow_check.py` puts `fake_ytdlp/` first on the Python path: a stand-in for yt-dlp that writes a small video and English captions for any player address, named the way yt-dlp names them. Everything after that (which videos are found, saving each once, putting it in every place the page shows it, also inside the Teacher / Learner button states) is CEREBRO's own code.
+Wistia is stood in for at `http://127.0.0.1:PORT/wistia` (`CEREBRO_WISTIA_HOST`): the video's file list, given only to requests from the lesson (and for one video only to its player in the browser), the .mp4 files and the captions. `fake_ytdlp/` is put first on the Python path and always refuses, so every video must be saved the Wistia way. The presentations refuse to open outside their lesson, so they must be captured in place.
+
+```bash
+python tests/kapow_units.py      # the video rules, with the exact titles a real run showed (seconds)
+```
 
 ```bash
 python tests/kapow_check.py      # runs CEREBRO with --site-agent kapow and checks every part (about 2 minutes)

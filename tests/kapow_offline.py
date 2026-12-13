@@ -39,7 +39,7 @@ with sync_playwright() as p:
                                     " return getComputedStyle(e).display !== 'none' && e.getBoundingClientRect().height > 0; }", sel)
     pg.goto(lesson.as_uri())
     check(shown('.panel[data-p="0"]') and not shown('.panel[data-p="2"]'), "opens on the Watch tab")
-    pg.get_by_role("button", name="Print").click()
+    pg.get_by_role("button", name="Print", exact=True).click()
     check(shown('.panel[data-p="2"]') and not shown('.panel[data-p="0"]'), "Print tab opens (Watch closes)")
     hrefs = pg.eval_on_selector_all('.panel[data-p="2"] a[href]', "els => els.map(e => e.getAttribute('href'))")
     check(any(h.endswith("activity1.pdf") and not h.startswith("http") for h in hrefs), "Print links open the saved PDF")
@@ -49,11 +49,11 @@ with sync_playwright() as p:
     vsrc = lambda: pg.get_attribute(".player video", "src") or ""
     src0 = vsrc()
     check(src0.endswith(".mp4") and not src0.startswith("http"), f"Watch box plays the saved Teacher video ({src0[-40:]})")
-    pg.get_by_role("button", name="Learner video: Art 1 2:49").click()
+    pg.get_by_role("button", name="Learner video: Print power! 1 3:20").click()
     src1 = vsrc()
     check(src1.endswith(".mp4") and src1 != src0 and "lrn1wst02" in pg.get_attribute(".player video", "data-cerebro-video"),
           f"Learner video button swaps in the saved Learner video ({src1[-40:]})")
-    pg.get_by_role("button", name="Teacher video: Art 1 2:48").click()
+    pg.get_by_role("button", name="Teacher video: Print power! 1 3:24").click()
     check(vsrc() == src0, "Teacher video button swaps it back")
     from urllib.parse import unquote
     check(all(Path(lesson.parent, unquote(x)).resolve().stat().st_size > 0 for x in (src0, src1)),

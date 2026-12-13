@@ -7,6 +7,7 @@ http://127.0.0.1:PORT/genially/... (another host, like view.genially.com). What 
 pressed or visited is counted at http://localhost:PORT/_stats.
 """
 import json
+import re
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -15,7 +16,8 @@ from urllib.parse import parse_qs, quote, urlparse
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8765
 SITE = f"http://localhost:{PORT}"
 DECK = f"http://127.0.0.1:{PORT}"
-STATS = {"wrapper": 0, "account": 0, "cct": 0, "feedback": 0, "toggle_slide": 0, "signup": 0}
+STATS = {"wrapper": 0, "account": 0, "cct": 0, "feedback": 0, "toggle_slide": 0, "signup": 0, "views": 0,
+         "wistia_refused": 0, "deck_alone": 0}
 LOCK = threading.Lock()
 
 PNG = bytes.fromhex("89504e470d0a1a0a0000000d4948445200000001000000010806000000"
@@ -62,6 +64,7 @@ document.getElementById('dl').onclick = function () { var a = document.createEle
 
 
 WISTIA = "https://fast.wistia.net/embed/iframe/"
+WHOST = f"{DECK}/wistia"          # stands in for Wistia's servers (CEREBRO_WISTIA_HOST in the test)
 
 
 def lesson(n):
@@ -73,7 +76,7 @@ def lesson(n):
 <h2>Before the lesson</h2>
 <div class="tabs"><button class="on" data-t="0">Watch</button><button data-t="1">Have ready</button><button data-t="2">Print</button><button data-t="3">Teacher knowledge</button></div>
 <div class="panels">
- <div class="panel" data-p="0"><div class="vids"><span>Watch</span><button class="on" data-v="tch{n}wst01">Teacher video: Art {n} 2:48</button><button data-v="lrn{n}wst02">Learner video: Art {n} 2:49</button></div>
+ <div class="panel" data-p="0"><div class="vids"><span>Watch</span><button class="on" data-v="tch{n}wst01">Teacher video: Print power! {n} 3:24 <img alt="CPD badge" src="/g/cpd.png" width="16"></button><button data-v="lrn{n}wst02">Learner video: Print power! {n} 3:20</button></div>
   <div class="player"><iframe src="{WISTIA}tch{n}wst01" title="Art Y3 L{n} Teacher Video" width="320" height="180"></iframe></div></div>
  <div class="panel hide" data-p="1"><ul><li>Aprons.</li><li><em>Presentation: Ancient art.</em></li></ul></div>
  <div class="panel hide" data-p="2"><p><strong>Activity: Ancient art and patterns.</strong> <a href="{wrap(f'activity{n}.pdf')}">icon download</a></p>
@@ -106,8 +109,10 @@ document.querySelectorAll('.tabs button').forEach(function (b) {{ b.onclick = fu
   document.querySelectorAll('.tabs button').forEach(function (x) {{ x.classList.toggle('on', x === b); }});
   document.querySelectorAll('.panel[data-p]').forEach(function (p) {{ p.classList.toggle('hide', p.dataset.p !== b.dataset.t); }}); }}; }});
 document.querySelectorAll('.vids button').forEach(function (b) {{ b.onclick = function () {{
+  fetch('/wp-admin/admin-ajax.php', {{method: 'POST', body: 'action=kapow_video_view&video=' + b.dataset.v}});
   document.querySelectorAll('.vids button').forEach(function (x) {{ x.classList.toggle('on', x === b); }});
   document.querySelector('.player').innerHTML = '<iframe src="{WISTIA}' + b.dataset.v + '" title="' + b.textContent + '" width="320" height="180"></iframe><p class="views">' + (b.dataset.v.indexOf('tch') === 0 ? 7181 : 22143) + ' views</p>'; }}; }});
+if ({n} === 2) fetch('{WHOST}/embed/medias/lrn2wst02.json').then(function (r) {{ return r.text(); }});
 document.querySelectorAll('.acc h2').forEach(function (h) {{ h.onclick = function () {{ h.parentElement.classList.toggle('open'); }}; }});
 document.querySelectorAll('.step h2').forEach(function (h) {{ h.onclick = function () {{ h.parentElement.classList.toggle('closed'); }}; }});
 document.querySelectorAll('.side p').forEach(function (p) {{ p.onclick = function () {{ p.classList.toggle('open'); }}; }});
@@ -144,6 +149,7 @@ button img{{width:32px;height:32px;position:relative;z-index:9}}
 .sr{{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}}
 [role=dialog]{{position:fixed;inset:8%;background:#111;color:#fff;z-index:20;display:flex;align-items:center;justify-content:center;font-size:60px}}
 </style></head><body>
+<script>if (window.top === window) document.write('<p id="nope" style="color:#fff">This creation is not available here</p><plaintext>');</script>
 <nav><button aria-label="Show interactive elements">&#9757;</button></nav>
 <h1 class="sr" id="h">Page 1 of {total}, Ancient art {n}</h1><p class="sr" id="h2">Page 1 of {total}</p>
 <main>
@@ -265,6 +271,38 @@ class H(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def wistia(self, p, q):
+        """Wistia, as its downloaders see it: the video's file list (only for the site it is embedded
+        on - and lrn2wst02's only for its own player in a browser), the files, the captions."""
+        cors = {"Access-Control-Allow-Origin": "*"}
+        m = re.match(r"/wistia/embed/medias/(\w+)\.json$", p)
+        if m:
+            vid = m.group(1)
+            ok = (self.headers.get("Referer") or "").startswith(SITE)
+            if vid == "lrn2wst02" and not self.headers.get("Sec-Fetch-Mode"):
+                ok = False
+            if not ok:
+                self.count("wistia_refused")
+                return self.send(403, '{"error":"not allowed on this domain"}', "application/json", cors)
+            d = f"{DECK}/wistia/deliveries/"
+            media = {"media": {"hashedId": vid, "name": f"Art Cambridge Stage 4 {vid} - MASTER", "assets": [
+                {"type": "original", "url": d + vid + "-orig.bin", "container": "mov", "width": 3840, "height": 2160, "size": 9e8},
+                {"type": "hd_mp4_video", "url": d + vid + "-1080.bin", "container": "mp4", "width": 1920, "height": 1080, "size": 5e7},
+                {"type": "md_mp4_video", "url": d + vid + "-720.bin", "container": "mp4", "width": 1280, "height": 720, "size": 2e7},
+                {"type": "still_image", "url": d + vid + ".jpg", "width": 1920, "height": 1080}]}}
+            return self.send(200, json.dumps(media), "application/json", cors)
+        m = re.match(r"/wistia/deliveries/([\w-]+)\.bin$", p)
+        if m:
+            return self.send(200, b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom" + m.group(1).encode() * 50,
+                             "application/octet-stream", cors)
+        m = re.match(r"/wistia/embed/captions/(\w+)\.(json|vtt)$", p)
+        if m and m.group(2) == "json":
+            return self.send(200, '{"captions":[{"language":"eng"}]}', "application/json", cors)
+        if m:
+            return self.send(200, f"WEBVTT\n\n00:00.000 --> 00:02.000\n{m.group(1)} {q.get('language', [''])[0]}\n",
+                             "text/vtt", cors)
+        return self.send(404, "no", "text/plain", cors)
+
     def count(self, k):
         with LOCK:
             STATS[k] += 1
@@ -279,6 +317,8 @@ class H(BaseHTTPRequestHandler):
             self.count("feedback")
         elif p == "/toggle-slide":
             self.count("toggle_slide")
+        elif p == "/wp-admin/admin-ajax.php":
+            self.count("views")
         self.send(200, "{}", "application/json")
 
     def do_GET(self):
@@ -286,7 +326,11 @@ class H(BaseHTTPRequestHandler):
         p, q = u.path, parse_qs(u.query)
         host = (self.headers.get("Host") or "").split(":")[0]
         if p.startswith("/genially/"):
+            if self.headers.get("Sec-Fetch-Dest") == "document":
+                self.count("deck_alone")          # opened as a page of its own, not in the lesson
             return self.send(200, deck(p.rsplit("deck", 1)[-1] or "1"))
+        if p.startswith("/wistia/"):
+            return self.wistia(p, q)
         if p.startswith("/g/"):
             return self.send(200, PNG + p.encode(), "image/png")
         if p == "/login":

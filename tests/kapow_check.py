@@ -33,7 +33,8 @@ runpy.run_path(s, run_name="__main__")
 if out.exists():
     subprocess.run(["rm", "-rf", str(out), str(out) + "-private"])
 env = dict(os.environ, PYTHONPATH=str(here / "fake_ytdlp") + os.pathsep + os.environ.get("PYTHONPATH", ""), SITE_USER="teacher@example.com", SITE_PASS="secret", NO_COLOR="1", NO_PROXY="127.0.0.1,localhost", no_proxy="127.0.0.1,localhost",
-           PYTHONUNBUFFERED="1", CEREBRO_PRIVATE_DIR=str(out) + "-private")
+           PYTHONUNBUFFERED="1", CEREBRO_PRIVATE_DIR=str(out) + "-private",
+           CEREBRO_WISTIA_HOST=f"http://127.0.0.1:{port}/wistia")
 site = subprocess.Popen([sys.executable, str(here / "kapow_site.py"), port], env=env)
 time.sleep(1.0)
 try:
@@ -74,6 +75,12 @@ check(stats["account"] == 0 and stats["cct"] == 0 and stats["signup"] == 0,
       f"account / connection test / sign-up never visited ({stats['account']}, {stats['cct']}, {stats['signup']})")
 check(stats["feedback"] == 0, f"'Send us feedback' never pressed ({stats['feedback']})")
 check(stats["toggle_slide"] == 0, f"presentation-mode slide chooser never touched ({stats['toggle_slide']})")
+vb = [i for i in items if i.get("how") in ("button", "button-link") and re.search(r"video", i.get("label") or "", re.I)
+      and i["status"] in ("listed", "failed", "saved")]
+check(not vb, f"no video button taken for a file ({[i.get('label') for i in vb][:3]})")
+check("didn't give a file" not in log, "no 'the button didn't give a file' in the log")
+check(stats["deck_alone"] == 0, f"presentations captured inside their lesson, never opened on their own ({stats['deck_alone']})")
+check(stats["wistia_refused"] >= 1, f"Wistia refused its list to anyone but the player at least once ({stats['wistia_refused']})")
 names = [Path(i.get("path") or "").name for i in saved]
 for f in ("activity1.pdf", "activity2.pdf", "vocab.pdf", "work1.png", "work3.png"):
     check(any(n == f for n in names), f"file saved under its real name: {f}")
@@ -83,6 +90,9 @@ vids = [i for i in saved if i.get("kind") == "videos" and "wistia" in (i.get("ur
 for v in ("tch1wst01", "lrn1wst02", "tch2wst01", "lrn2wst02"):
     got = [i for i in vids if (i.get("url") or "").rstrip("/").endswith(v)]
     check(len(got) == 1 and (out / got[0]["path"]).exists(), f"Wistia video {v} saved once ({len(got)})")
+    if got and (out / got[0]["path"]).exists():
+        body = (out / got[0]["path"]).read_bytes()
+        check(f"{v}-1080".encode() in body, f"  ...the 1080p .mp4 from Wistia's list (not the original .mov, not 720p)")
     if got:
         check(any(f.suffix == ".vtt" for f in (out / got[0]["path"]).parent.glob(Path(got[0]["path"]).stem + "*")),
               f"  ...with its captions")

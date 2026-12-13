@@ -193,9 +193,22 @@ STRONG_DOWNLOAD = re.compile(
     r"\.(pdf|docx?|pptx?|xlsx?|csv|zip|rar|7z|epub|mp4|mov|m4v|webm|mp3|m4a|wav)(\?|$)", re.I)
 
 
+# A button that plays or switches a video: 'Teacher video: Print power! 3:24', 'Play video', 'Watch'.
+# It gives no file whatever words its title has ('Print power!' is a video about printing); the
+# video itself is saved from its player.
+VIDEO_BUTTON = re.compile(r"\bvideos?\b|\bclip\b|\bplay\b|\bwatch\b|(^|\s)\d{1,2}:\d{2}(\s|$)", re.I)
+SAYS_FILE = re.compile(r"download|export|\bsave\b|\.(pdf|docx?|pptx?|xlsx?|zip|mp4|mov)\b", re.I)
+
+
+def video_button(label):
+    return bool(label and VIDEO_BUTTON.search(label) and not SAYS_FILE.search(label))
+
+
 def button_gives_file(label, url):
     """A request a pressed button made: is it the file? Only if the button or the address says so,
     and the address isn't progress / analytics."""
+    if video_button(label):
+        return False
     pq = urlparse(url or "")
     addr = pq.path + ("?" + pq.query if pq.query else "")
     if TRACKING_REQUEST.search(addr) and not STRONG_DOWNLOAD.search(pq.path):
@@ -1390,6 +1403,110 @@ def took_so_far(start):
 
 class BrowserGone(Exception):
     """The browser window closed or crashed: start it again and carry on from there."""
+
+
+# Tests only: a stand-in for Wistia's servers (e.g. http://127.0.0.1:8765/wistia).
+WISTIA_HOST = os.environ.get("CEREBRO_WISTIA_HOST", "").rstrip("/")
+
+
+def is_wistia(url):
+    try:
+        host = (urlparse(url or "").netloc or "").lower()
+    except ValueError:
+        return False
+    return bool(re.search(r"(^|\.)(wistia\.(com|net)|wi\.st)$", host)) or bool(WISTIA_HOST and (url or "").startswith(WISTIA_HOST))
+
+
+def wistia_media_in(text):
+    """Wistia's description of its videos wherever the player put it: the JSON it fetches
+    (/embed/medias/<id>.json, or .jsonp) or the page its iframe loads (W.iframeInit({...})).
+    Returns {video id: {"title", "assets": [{url, type, width, height, size, container}]}}."""
+    found = {}
+
+    def walk(o, depth=0):
+        if depth > 12:
+            return
+        if isinstance(o, dict):
+            hid = o.get("hashedId") or o.get("hashed_id")
+            if hid and isinstance(o.get("assets"), list):
+                keep = []
+                for a in o["assets"]:
+                    if isinstance(a, dict) and a.get("url"):
+                        keep.append({k: a.get(k) for k in ("url", "type", "width", "height", "size", "container", "ext")})
+                found[str(hid)] = {"title": o.get("name") or "", "assets": keep[:40]}
+            for v in o.values():
+                walk(v, depth + 1)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v, depth + 1)
+    s = (text or "").strip()
+    try:
+        walk(json.loads(s))
+        return found
+    except ValueError:
+        pass
+    dec = json.JSONDecoder()
+    for m in re.finditer(r"iframeInit\(|\"media\"\s*:|wistiajsonp[^=]{0,200}=\s*", s):
+        i = s.find("{", m.end())
+        if i < 0:
+            continue
+        try:
+            o, _ = dec.raw_decode(s, i)
+        except ValueError:
+            continue
+        walk(o)
+    return found
+
+
+def wistia_pick(assets, max_h=None):
+    """The video file to keep: an .mp4 at the best size up to max_h (Wistia's own renditions first,
+    the uploaded original only when it is an .mp4 too)."""
+    made, orig = [], []
+    for a in assets or []:
+        if not isinstance(a, dict) or not a.get("url"):
+            continue
+        t = (a.get("type") or "").lower()
+        cont = (a.get("container") or a.get("ext") or "").lower()
+        if re.search(r"still|storyboard|image|hls|audio|caption", t):
+            continue
+        if t == "original":
+            if cont in ("mp4", "m4v") or a["url"].split("?")[0].lower().endswith(".mp4"):
+                orig.append(a)
+        elif t.endswith("mp4_video") or t in ("iphone_video", "mp4_video") or cont in ("mp4", "m4v"):
+            made.append(a)
+    good = made or orig
+    if not good:
+        return None
+    fit = [a for a in good if not max_h or (a.get("height") or 0) <= max_h] or good
+    return max(fit, key=lambda a: (a.get("height") or 0, a.get("size") or 0))
+
+
+class FrameView:
+    """A presentation shown inside the lesson page, worked like a window of its own: what it shows
+    and its buttons come from its frame; the mouse, the keyboard and the pictures from the page."""
+
+    def __init__(self, page, frame):
+        self.page, self.frame = page, frame
+
+    def evaluate(self, *a, **k):
+        return self.frame.evaluate(*a, **k)
+
+    def locator(self, *a, **k):
+        return self.frame.locator(*a, **k)
+
+    @property
+    def mouse(self):
+        return self.page.mouse
+
+    @property
+    def keyboard(self):
+        return self.page.keyboard
+
+    def screenshot(self, **k):
+        return self.page.screenshot(**k)
+
+    def wait_for_timeout(self, ms):
+        return self.page.wait_for_timeout(ms)
 
 
 class NotAFile(Exception):
@@ -5909,9 +6026,60 @@ class Grabber:
                 self.g_press(pg, i, lambda: self.g_state(pg).get("sig") == base_sig)
         return ex, out
 
+    DECK_FILL_JS = r"""(src) => {
+      const base = s => (s || '').split('#')[0];
+      const fr = [...document.querySelectorAll('iframe')];
+      const f = fr.find(e => base(e.src) === base(src)) || fr.find(e => base(e.src).split('?')[0] === base(src).split('?')[0]);
+      if (!f) return false;
+      for (let a = f.parentElement; a && a !== document.body; a = a.parentElement) {
+        const cs = getComputedStyle(a);       // a 'transform' or 'filter' above would pin it to a box
+        if (cs.transform !== 'none' || cs.filter !== 'none' || cs.perspective !== 'none' || /paint|layout|strict|content/.test(cs.contain))
+          a.style.setProperty('transform', 'none', 'important'), a.style.setProperty('filter', 'none', 'important'),
+          a.style.setProperty('perspective', 'none', 'important'), a.style.setProperty('contain', 'none', 'important');
+      }
+      f.setAttribute('data-cb-big', '1');
+      f.removeAttribute('loading');
+      f.style.cssText = 'position:fixed!important;left:0!important;top:0!important;width:100vw!important;' +
+        'height:100vh!important;max-width:none!important;max-height:none!important;margin:0!important;' +
+        'border:0!important;z-index:2147483647!important;background:#fff!important;display:block!important;' +
+        'visibility:visible!important;opacity:1!important;transform:none!important';
+      document.documentElement.style.overflow = 'hidden';
+      return true;
+    }"""
+
+    def deck_in_place(self, page, url, fsrc):
+        """Open the lesson page and make its presentation fill the window, as Kapow's 'Make
+        presentation full-screen' does: the presentation runs where the site allows it."""
+        old = page.viewport_size
+        page.set_viewport_size({"width": 1280, "height": 720})
+        page.goto(url, wait_until="domcontentloaded", timeout=90000)
+        self.settle(page)
+        if self.site:
+            try:
+                self.site.prepare(page, url, 0)
+            except Exception:  # noqa: BLE001
+                pass
+        if not page.evaluate(self.DECK_FILL_JS, fsrc):
+            raise RuntimeError("the page no longer shows it")
+        fr = None
+        for _ in range(60):
+            try:
+                h = page.locator("iframe[data-cb-big]").first.element_handle(timeout=2000)
+                fr = h.content_frame() if h else None
+            except Exception:  # noqa: BLE001
+                fr = None
+            if fr is not None and fr.url and fr.url != "about:blank":
+                break
+            page.wait_for_timeout(250)
+        if fr is None:
+            raise RuntimeError("its frame didn't load")
+        page.wait_for_timeout(800)                   # it lays itself out for the new size
+        return FrameView(page, fr), old
+
     def capture_genially(self, page, ctx, it, folder):
-        """Step 3 for a Genially presentation: open it in a window of its own, the size it was
-        made for, and go through it with its own buttons from 'Page 1 of N' to the last page."""
+        """Step 3 for a Genially presentation: make it fill the lesson page (as the site's own
+        full-screen button does - it runs where the site allows it) and go through it with its own
+        buttons from 'Page 1 of N' to the last page. If it won't run there, it is opened on its own."""
         url = it["page"]
         fsrc = (it.get("deck") or {}).get("frame") or ""
         key = normalize(fsrc) or fsrc
@@ -5922,17 +6090,35 @@ class Grabber:
             log("  the same presentation as on another page - saved once, shown here too")
             return {"path": known["path"], "kind": "slides", "bytes": (self.out / known["path"]).stat().st_size,
                     "page": url, "slides": known.get("slides", 0), "same_as": known.get("page")}
-        pg = ctx.new_page()
+        pg, own, old_vp = None, None, None
         try:
-            pg.set_viewport_size({"width": 1280, "height": 720})
-            pg.goto(fsrc, wait_until="domcontentloaded", timeout=90000, referer=url)
-            self.settle(pg)
+            try:                                     # in its place, the way the site shows it
+                pg, old_vp = self.deck_in_place(page, url, fsrc)
+            except Exception as e:  # noqa: BLE001
+                log(f"  (the presentation couldn't be opened in its page: {str(e)[:120]} - opening it on its own)")
+                pg = None
+            if pg is None:                           # on its own, the size it was made for
+                own = pg = ctx.new_page()
+                pg.set_viewport_size({"width": 1280, "height": 720})
+                pg.goto(fsrc, wait_until="domcontentloaded", timeout=90000, referer=url)
+                self.settle(pg)
             st = {}
-            for _ in range(80):
-                st = self.g_state(pg)
-                if st.get("total"):
+            for attempt in range(2):
+                for _ in range(80):
+                    try:
+                        st = self.g_state(pg)
+                    except Exception:  # noqa: BLE001
+                        st = {}
+                    if st.get("total"):
+                        break
+                    pg.wait_for_timeout(250)
+                if st.get("total") or own is not None:
                     break
-                pg.wait_for_timeout(250)
+                log("  (the presentation didn't start in its page - opening it on its own)")
+                own = pg = ctx.new_page()
+                pg.set_viewport_size({"width": 1280, "height": 720})
+                pg.goto(fsrc, wait_until="domcontentloaded", timeout=90000, referer=url)
+                self.settle(pg)
             if not st.get("total"):
                 raise NotAFile("the presentation didn't open")
             total = min(int(st["total"]), self.a.max_slides)
@@ -5961,7 +6147,13 @@ class Grabber:
                     log(f"  couldn't get past page {p} of {total}")
                     break
         finally:
-            self.close_page(pg)
+            if own is not None:
+                self.close_page(own)
+            if old_vp:
+                try:
+                    page.set_viewport_size(old_vp)
+                except Exception:  # noqa: BLE001
+                    pass
         if not self.reserve_download():
             raise LimitReached()
         title = it.get("deck_title") or re.sub(r"^presentation:\s*|\s*\(\d+ slides\)$", "", it.get("name") or "").strip() \
@@ -6240,6 +6432,15 @@ class Grabber:
         if key in self.page_seen:
             return
         self.page_seen.add(key)
+        if is_wistia(u) and 200 <= r.status < 300:
+            ct0 = (r.headers.get("content-type") or "").lower()
+            if re.search(r"json|javascript|html", ct0) or re.search(r"/embed/(medias|iframe)/", u):
+                try:
+                    got = wistia_media_in(r.text())
+                except Exception:  # noqa: BLE001
+                    got = {}
+                if got:
+                    self.flags.setdefault("wistia", {}).update(got)
         self.sniff_stream(r, page_url)
         for mu, ct in self.media_from([r]):                  # a file the page loaded (e.g. a video)
             it = self.add_item(mu, kind_of(mu, ct), page_url, how="network")
@@ -8603,6 +8804,8 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         via = via or (it.get("vias") or [None])[0]
         if not via or via.get("finder") == "none":
             raise RuntimeError("no button known for this file")
+        if video_button(it.get("label")) and not it.get("name"):
+            raise NoFileButton("it plays or switches a video - the video is saved from its player")
         target = via["page"]
         page.goto(target, wait_until="domcontentloaded", timeout=90000)
         self.settle(page)
@@ -8643,7 +8846,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         if msg:
             self.on_limit(f'the site says "{msg}"')
             raise LimitReached()
-        if not FILE_BUTTON_WORDS.search(it.get("label") or ""):
+        if not FILE_BUTTON_WORDS.search(it.get("label") or "") or video_button(it.get("label")):
             raise NoFileButton("pressing it gives no file (it opens a section or plays a video)")
         raise RuntimeError("the button didn't give a file this time")
 
@@ -9084,8 +9287,8 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         if not todo:
             return
         yd = self.get_ytdlp()
-        if yd is None:
-            return
+        if yd is None and not any(is_wistia(it["url"]) for it in todo):
+            return                                  # Wistia videos need no yt-dlp
         log(f"Videos from Vimeo, YouTube, Wistia and the like: {len(todo)} to save, {min(3, len(todo))} at a time.")
         with self.lock:
             self.dl_total = getattr(self, "dl_done", 0) + len(todo)
@@ -9096,6 +9299,66 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         finally:
             if jar:
                 jar.unlink(missing_ok=True)       # the login never stays in the backup folder
+
+    def wistia_save(self, it, work):
+        """A Wistia video the way the Wistia downloaders save it: Wistia's list of the video's files
+        (the one its player asks for, with the lesson page as the referrer), the best .mp4 from it,
+        and its captions. When Wistia won't give the list to anything but its player, the list the
+        player itself fetched while CEREBRO had the page open is used instead."""
+        vid = video_id(it["url"])
+        if not vid:
+            raise RuntimeError("no video id in the player's address")
+        page = it.get("page") or self.start
+        pu = urlparse(page)
+        hdr = {"Referer": page, "Origin": f"{pu.scheme}://{pu.netloc}", "User-Agent": self.user_agent,
+               "Accept": "application/json, text/plain, */*"}
+        api = WISTIA_HOST or "https://fast.wistia.com"
+        media, why = None, ""
+        try:
+            NET.ready()
+            r = self.http.get(f"{api}/embed/medias/{vid}.json", headers=hdr, timeout=60)
+            if r.status_code == 200:
+                media = (wistia_media_in(r.text) or {}).get(vid)
+            else:
+                why = f"Wistia said {r.status_code} to the video's file list"
+        except Exception as e:  # noqa: BLE001
+            why = f"Wistia could not be reached ({e})"
+        seen = (self.flags.get("wistia") or {}).get(vid)         # what the real player fetched
+        q = str(getattr(self.a, "video_quality", "1080") or "1080").lower().rstrip("p")
+        max_h = None if q in ("best", "max", "0", "all") else (int(q) if q.isdigit() else 1080)
+        best = wistia_pick((media or {}).get("assets"), max_h) or wistia_pick((seen or {}).get("assets"), max_h)
+        if not best:
+            raise RuntimeError(why or "Wistia listed no .mp4 file for this video")
+        dest = work / f"{vid}.mp4"
+        part = work / f"{vid}.mp4.part"
+        with self.http.get(best["url"], headers={"Referer": page, "User-Agent": self.user_agent},
+                           stream=True, timeout=(30, 180)) as r:
+            if r.status_code != 200:
+                raise RuntimeError(f"Wistia's file server said {r.status_code}")
+            with open(part, "wb") as f:
+                for chunk in r.iter_content(1024 * 512):
+                    if STOP.halt.is_set():
+                        raise KeyboardInterrupt
+                    f.write(chunk)
+        with open(part, "rb") as f:
+            head = f.read(16)
+        if b"ftyp" not in head[:12] and not head.startswith(b"\x1aE\xdf\xa3"):
+            raise RuntimeError("Wistia sent something that isn't a video")
+        part.replace(dest)
+        try:                                                     # captions, in every language made
+            capi = WISTIA_HOST or "https://fast.wistia.com"
+            cnet = WISTIA_HOST or "https://fast.wistia.net"
+            cj = self.http.get(f"{capi}/embed/captions/{vid}.json", headers=hdr, timeout=30).json()
+            for c in (cj or {}).get("captions") or []:
+                lang = str((c or {}).get("language") or "").strip()
+                if not re.fullmatch(r"[A-Za-z-]{2,12}", lang):
+                    continue
+                t = self.http.get(f"{cnet}/embed/captions/{vid}.vtt?language={quote(lang)}", headers=hdr, timeout=30)
+                if t.status_code == 200 and t.text.lstrip("\ufeff \n").startswith("WEBVTT"):
+                    (work / f"{vid}.{lang}.vtt").write_text(t.text, "utf-8")
+        except Exception:  # noqa: BLE001
+            pass
+        return {"id": vid, "title": (media or {}).get("title") or (seen or {}).get("title") or ""}
 
     def one_player(self, yd, it, jar):
         if STOP.halt.is_set() or self.limit_hit:
@@ -9118,7 +9381,22 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         if jar:
             opts["cookiefile"] = str(jar)
         try:
+            info, direct = None, ""
+            if is_wistia(it["url"]):
+                try:
+                    info = self.wistia_save(it, work)
+                except LimitReached:
+                    raise
+                except Exception as e:  # noqa: BLE001
+                    direct = str(e)
+                    for f in work.iterdir():
+                        f.unlink(missing_ok=True)
+                    info = None
+                if info is None and yd is None:
+                    raise RuntimeError(direct or "Wistia gave no video file")
             for attempt in range(1, 4):
+                if info is not None:
+                    break
                 NET.ready()
                 try:
                     with yd.YoutubeDL(opts) as y:
