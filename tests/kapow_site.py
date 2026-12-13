@@ -61,6 +61,9 @@ document.getElementById('dl').onclick = function () { var a = document.createEle
 </script></body></html>"""
 
 
+WISTIA = "https://fast.wistia.net/embed/iframe/"
+
+
 def lesson(n):
     wrap = lambda f: "/wp-content/themes/SoBold/inc/file-download.php?file=" + quote(f"{SITE}/wp-content/uploads/{f}", safe="")
     nxt = f'<a href="/unit/lesson-{n + 1}/">Next Lesson</a>' if n == 1 else '<a href="/unit/lesson-1/">Previous Lesson</a>'
@@ -70,8 +73,8 @@ def lesson(n):
 <h2>Before the lesson</h2>
 <div class="tabs"><button class="on" data-t="0">Watch</button><button data-t="1">Have ready</button><button data-t="2">Print</button><button data-t="3">Teacher knowledge</button></div>
 <div class="panels">
- <div class="panel" data-p="0"><div class="vids"><span>Watch</span><button class="on" data-v="teacher{n}">Teacher video: Art {n} 2:48</button><button data-v="learner{n}">Learner video: Art {n} 2:49</button></div>
-  <div class="player"><iframe src="/player/teacher{n}" title="Teacher video" width="320" height="180"></iframe></div></div>
+ <div class="panel" data-p="0"><div class="vids"><span>Watch</span><button class="on" data-v="tch{n}wst01">Teacher video: Art {n} 2:48</button><button data-v="lrn{n}wst02">Learner video: Art {n} 2:49</button></div>
+  <div class="player"><iframe src="{WISTIA}tch{n}wst01" title="Art Y3 L{n} Teacher Video" width="320" height="180"></iframe></div></div>
  <div class="panel hide" data-p="1"><ul><li>Aprons.</li><li><em>Presentation: Ancient art.</em></li></ul></div>
  <div class="panel hide" data-p="2"><p><strong>Activity: Ancient art and patterns.</strong> <a href="{wrap(f'activity{n}.pdf')}">icon download</a></p>
   <p><strong>Resource: Unit vocabulary.</strong> <a href="{wrap('vocab.pdf')}">icon download</a></p>
@@ -80,6 +83,9 @@ def lesson(n):
 </div>
 <h2>Lesson plan</h2>
 <div class="step"><h2>1: Recap and recall</h2><div class="body"><p>Check learners can recall prints.</p></div></div>
+<div class="step"><h2>2: Attention grabber</h2><div class="body"><h2>Learner video: Art {n}</h2>
+ <iframe src="{WISTIA}lrn{n}wst02" title="Art Y3 L{n} Pupil Video" width="320" height="180"></iframe>
+ {'<h4>Presentation: What is an algorithm?</h4><iframe src="/slides/what-is-an-algorithm/" width="540" height="304" title="slide"></iframe>' if n == 2 else ''}</div></div>
 <div class="step"><h2>3: Main event</h2><div class="body"><h4>Presentation: Ancient art {n}</h4>
  <div class="pres"><iframe src="{DECK}/genially/deck{n}" width="540" height="304" title="deck"></iframe>
  <span class="fs">Make presentation full-screen</span></div></div></div>
@@ -101,7 +107,7 @@ document.querySelectorAll('.tabs button').forEach(function (b) {{ b.onclick = fu
   document.querySelectorAll('.panel[data-p]').forEach(function (p) {{ p.classList.toggle('hide', p.dataset.p !== b.dataset.t); }}); }}; }});
 document.querySelectorAll('.vids button').forEach(function (b) {{ b.onclick = function () {{
   document.querySelectorAll('.vids button').forEach(function (x) {{ x.classList.toggle('on', x === b); }});
-  document.querySelector('.player').innerHTML = '<iframe src="/player/' + b.dataset.v + '" title="' + b.textContent + '" width="320" height="180"></iframe><p class="views">' + (b.dataset.v.indexOf('teacher') === 0 ? 7181 : 22143) + ' views</p>'; }}; }});
+  document.querySelector('.player').innerHTML = '<iframe src="{WISTIA}' + b.dataset.v + '" title="' + b.textContent + '" width="320" height="180"></iframe><p class="views">' + (b.dataset.v.indexOf('tch') === 0 ? 7181 : 22143) + ' views</p>'; }}; }});
 document.querySelectorAll('.acc h2').forEach(function (h) {{ h.onclick = function () {{ h.parentElement.classList.toggle('open'); }}; }});
 document.querySelectorAll('.step h2').forEach(function (h) {{ h.onclick = function () {{ h.parentElement.classList.toggle('closed'); }}; }});
 document.querySelectorAll('.side p').forEach(function (p) {{ p.onclick = function () {{ p.classList.toggle('open'); }}; }});
@@ -180,7 +186,9 @@ def pm_page(n):
  <div class="card" data-s="add">Add your slide image</div>
  <div id="tour">How to use. Click on the slide to show or hide it. <span style="cursor:pointer" onclick="this.parentElement.remove()">Got it</span></div></div>
 <div id="step2" class="hide"><h2>Pre-lesson checklist</h2><span id="teach" style="cursor:pointer">Start teaching</span></div>
-<div id="show" class="hide"><div class="ctl"><img id="nx" src="/g/arrow.png" style="cursor:pointer;width:30px;height:30px" alt="">
+<div id="show" class="hide"><div class="rail"><img alt="LO icon" src="/g/lo.png" style="cursor:pointer;width:30px;height:30px">
+ <img alt="SC icon" src="/g/sc.png" style="cursor:pointer;width:30px;height:30px"><img alt="Vocabulary icon" src="/g/az.png" style="cursor:pointer;width:30px;height:30px"></div>
+ <div id="ov" class="hide" style="position:fixed;inset:20%;background:#fff;border:3px solid #39c;font-size:30px;z-index:50"></div><div class="ctl"><img id="nx" src="/g/arrow.png" style="cursor:pointer;width:30px;height:30px" alt="">
  <span id="cnt">1 / 4</span><img id="pv" src="/g/arrow.png" style="cursor:pointer;width:30px;height:30px" alt=""></div>
  <div id="slide" style="font-size:40px;padding:40px"></div></div>
 </main>
@@ -194,6 +202,11 @@ document.getElementById('go2').onclick = function () {{ document.getElementById(
 document.getElementById('teach').onclick = function () {{ document.getElementById('step2').classList.add('hide'); document.getElementById('show').classList.remove('hide'); go(0); }};
 document.getElementById('nx').onclick = function () {{ go(i + 1); }};
 document.getElementById('pv').onclick = function () {{ go(i - 1); }};
+var OV = {{'LO icon': 'Learning intention: To explore the patterns.', 'SC icon': 'I can discuss art.', 'Vocabulary icon': 'ancient, pattern, papyrus'}};
+document.querySelectorAll('.rail img').forEach(function (m) {{ m.onclick = function () {{ var o = document.getElementById('ov');
+  if (!o.classList.contains('hide') && o.dataset.k === m.alt) {{ o.classList.add('hide'); return; }}
+  o.dataset.k = m.alt; o.textContent = OV[m.alt]; o.classList.remove('hide'); }}; }});
+document.addEventListener('keydown', function (e) {{ if (e.key === 'Escape') document.getElementById('ov').classList.add('hide'); }});
 document.querySelectorAll('.card').forEach(function (c) {{ c.onclick = function () {{ fetch('/toggle-slide', {{method: 'POST'}}); c.classList.toggle('off'); }}; }});
 </script>""" + TAIL
 
@@ -326,6 +339,9 @@ class H(BaseHTTPRequestHandler):
         pages = {"/": home(), "/dashboard/": home(), "/unit/": unit(), "/subject-planning/": hub(),
                  "/unit/lesson-1/": lesson(1), "/unit/lesson-2/": lesson(2),
                  "/unit/lesson-1/lesson-1/": pm_page(1), "/unit/lesson-2/lesson-2/": pm_page(2)}
+        if p.rstrip("/") == "/slides/what-is-an-algorithm":
+            return self.send(200, HEAD.format(title="What is an algorithm?") + """<main><img src="/wp-content/uploads/robots.png" alt="Children at a table">
+<h2>What is an algorithm?</h2><ul><li>Is 'write your name' a good algorithm to give a robot?</li></ul></main>""" + TAIL)
         if p.startswith("/featured_documents/"):
             return self.send(200, doc(p.strip("/").rsplit("/", 1)[-1]))
         if p in pages:

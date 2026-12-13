@@ -171,6 +171,11 @@ PLAYER_HOSTS = re.compile(
     r"brightcove\.com|brightcove\.net|jwplayer\.com|jwpcdn\.com|jwplatform\.com|kaltura\.com|"
     r"dailymotion\.com|dmcdn\.net)(:\d+)?$|vod-progressive\.akamaized\.net|vod-adaptive", re.I)
 
+# The same players, looked for anywhere in a page's text (PLAYER_HOSTS only fits a bare host name).
+PLAYER_IN_TEXT = re.compile(
+    r"vimeo|youtu|wistia|loom\.com|vidyard|brightcove|jwplayer|jwpcdn|jwplatform|kaltura|dailymotion|dmcdn|"
+    r"vod-progressive|vod-adaptive", re.I)
+
 # Links that may be a file even though they don't end in .pdf etc.
 # What a button that gives a file says on it. Pressing anything else (a section that opens, a video
 # player, 'Have ready') can still make the page send a request - progress, analytics - but no file.
@@ -952,7 +957,10 @@ def video_id(url):
     if m:
         return m.group(1)
     bits = [b for b in path.split("/") if b]
-    return re.sub(r"\.(jsonp?|js|html?)$", "", bits[-1]) if bits else ""
+    last = re.sub(r"\.(jsonp?|js|html?)$", "", bits[-1]) if bits else ""
+    # a bare player address (".../embed/iframe", as a page's script holds it before adding the id) has no video
+    return "" if last.lower() in ("iframe", "embed", "video", "videos", "medias", "share", "player", "watch", "v",
+                                  "plugin", "playlist") else last
 
 
 def _plain(text):
@@ -2026,7 +2034,11 @@ class Grabber:
         self.hashes = SafeDict(s.get("hashes", {}))   # content fingerprint -> saved file
         self.assets = SafeDict(s.get("assets", {}))   # design files for the offline copy
         self.skipped = s.get("skipped", []) if not old_version else []
-        self.embeds = s.get("embeds", [])        # videos / files on other services
+        self.embeds = [e for e in s.get("embeds", [])   # videos / files on other services
+                       if not (is_player(e.get("embed")) and not video_id(e.get("embed")))]
+        for k in [k for k, it in self.items.items()     # a bare player address an earlier version took for a video
+                  if it.get("how") == "player" and it.get("status") != "saved" and not video_id(it.get("url"))]:
+            self.items.pop(k, None)
         self.outside = SafeDict(s.get("outside", {}))  # outside websites: domain -> links
         self.explored = set(s.get("explored", []))
         self.decks_done = SafeDict(s.get("decks_done", {}))
@@ -2294,6 +2306,8 @@ class Grabber:
         key = (page_url, link)
         with self.qlock:
             if not link or key in self.embed_keys:
+                return
+            if is_player(link) and not video_id(link):       # a player address with no video in it
                 return
             self.embed_keys.add(key)
             self.embeds.append({"page": page_url, "embed": link, "title": (title or "").strip()[:200]})
@@ -9245,7 +9259,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                 txt = html.read_text("utf-8")
             except (OSError, UnicodeDecodeError):
                 continue
-            if not PLAYER_HOSTS.search(txt) and "vimeo" not in txt and "youtu" not in txt and "data-online" not in txt \
+            if not PLAYER_IN_TEXT.search(txt) and "data-online" not in txt \
                     and not (by_name and "<iframe" in txt and "/Videos/" in txt):
                 continue
 
@@ -9452,6 +9466,8 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
             w.writerow(["page_title", "page", "video_title", "video_link", "video_id", "save_your_file_as",
                         "in_the_offline_site"])
             have, done = self.streamed_files(), set()
+            got = {video_id(it["url"]): it["path"] for it in self.items.values()
+                   if it.get("how") == "player" and it["status"] == "saved" and it.get("path")}
             for e in self.embeds:
                 pe = self.page_index.get(e["page"], {})
                 key = (pe.get("same_as") or e["page"], e["embed"])
@@ -9461,7 +9477,8 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                     mine = self.match_streamed(e, have)
                     w.writerow([self.page_index.get(e["page"], {}).get("title", ""), e["page"],
                                 e["title"], e["embed"], vid, f"{vid}.mp4" if vid else "",
-                                f"yes: {mine.name}" if mine else "no - online only"])
+                                f"yes: {mine.name}" if mine else f"yes: {got[vid]}" if vid in got
+                                else "no - online only"])
         with open(self.out / "outside_websites.csv", "w", newline="", encoding="utf-8-sig") as f:
             w = csv.writer(f)
             w.writerow(["website", "number_of_links", "example_links", "found_on_pages"])

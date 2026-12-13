@@ -46,13 +46,18 @@ with sync_playwright() as p:
     pg.get_by_role("button", name="Teacher knowledge").click()
     check(shown('.panel[data-p="3"]') and not shown('.panel[data-p="2"]'), "Teacher knowledge tab opens")
     pg.get_by_role("button", name="Watch").click()
-    src0 = pg.get_attribute(".player iframe", "src") or ""
+    vsrc = lambda: pg.get_attribute(".player video", "src") or ""
+    src0 = vsrc()
+    check(src0.endswith(".mp4") and not src0.startswith("http"), f"Watch box plays the saved Teacher video ({src0[-40:]})")
     pg.get_by_role("button", name="Learner video: Art 1 2:49").click()
-    src1 = pg.get_attribute(".player iframe", "src") or ""
-    check("learner1" in src1 and not src1.startswith("http") and src1 != src0, f"Learner video button swaps in the saved player ({src1})")
+    src1 = vsrc()
+    check(src1.endswith(".mp4") and src1 != src0 and "lrn1wst02" in pg.get_attribute(".player video", "data-cerebro-video"),
+          f"Learner video button swaps in the saved Learner video ({src1[-40:]})")
     pg.get_by_role("button", name="Teacher video: Art 1 2:48").click()
-    src2 = pg.get_attribute(".player iframe", "src") or ""
-    check("teacher1" in src2 and not src2.startswith("http"), f"Teacher video button swaps it back ({src2})")
+    check(vsrc() == src0, "Teacher video button swaps it back")
+    from urllib.parse import unquote
+    check(all(Path(lesson.parent, unquote(x)).resolve().stat().st_size > 0 for x in (src0, src1)),
+          "both video files are really there")
     pg.locator(".acc h2", has_text="Differentiation").click()
     check(pg.evaluate("() => [...document.querySelectorAll('.acc')].find(a => /Differentiation/.test(a.innerText)).classList.contains('open')"),
           "Differentiation slides down")
@@ -90,6 +95,11 @@ with sync_playwright() as p:
     ok = deck.evaluate("() => new Promise(r => { const i = document.getElementById('im'); i.complete && i.naturalWidth ? r(true) : (i.onload = () => r(true), i.onerror = () => r(false)); })")
     check(ok, "the slide picture loads with no internet")
 
+    les2 = find("unit/lesson-2")
+    pg.goto(les2.as_uri())
+    s2 = pg.eval_on_selector_all("iframe", "els => els.map(e => e.getAttribute('src'))")
+    check(any("what-is-an-algorithm" in (x or "") and not (x or "").startswith("http") for x in s2),
+          "the one-slide page in a frame shows its saved copy")
     pg.goto(pm.as_uri())
     pg.get_by_text("Prepare your lesson", exact=True).click()
     pg.wait_for_timeout(300)

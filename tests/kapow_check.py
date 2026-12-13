@@ -32,7 +32,7 @@ runpy.run_path(s, run_name="__main__")
 ''')
 if out.exists():
     subprocess.run(["rm", "-rf", str(out), str(out) + "-private"])
-env = dict(os.environ, SITE_USER="teacher@example.com", SITE_PASS="secret", NO_COLOR="1", NO_PROXY="127.0.0.1,localhost", no_proxy="127.0.0.1,localhost",
+env = dict(os.environ, PYTHONPATH=str(here / "fake_ytdlp") + os.pathsep + os.environ.get("PYTHONPATH", ""), SITE_USER="teacher@example.com", SITE_PASS="secret", NO_COLOR="1", NO_PROXY="127.0.0.1,localhost", no_proxy="127.0.0.1,localhost",
            PYTHONUNBUFFERED="1", CEREBRO_PRIVATE_DIR=str(out) + "-private")
 site = subprocess.Popen([sys.executable, str(here / "kapow_site.py"), port], env=env)
 time.sleep(1.0)
@@ -79,8 +79,14 @@ for f in ("activity1.pdf", "activity2.pdf", "vocab.pdf", "work1.png", "work3.png
     check(any(n == f for n in names), f"file saved under its real name: {f}")
 check(any("lesson-pack" in n for n in names), "header 'Download' gave its file")
 check(any("all-resources" in n for n in names), "'Download all resources' gave its file")
-check(any("teacher1" in (i.get("url") or "") for i in saved) and any("learner1" in (i.get("url") or "") for i in saved),
-      "both Watch videos (teacher, only behind its button, and learner) were saved")
+vids = [i for i in saved if i.get("kind") == "videos" and "wistia" in (i.get("url") or "")]
+for v in ("tch1wst01", "lrn1wst02", "tch2wst01", "lrn2wst02"):
+    got = [i for i in vids if (i.get("url") or "").rstrip("/").endswith(v)]
+    check(len(got) == 1 and (out / got[0]["path"]).exists(), f"Wistia video {v} saved once ({len(got)})")
+    if got:
+        check(any(f.suffix == ".vtt" for f in (out / got[0]["path"]).parent.glob(Path(got[0]["path"]).stem + "*")),
+              f"  ...with its captions")
+check(any(p.rstrip("/").endswith("/slides/what-is-an-algorithm") for p in pages), "one-slide page in a frame visited")
 
 decks = [i for i in saved if i.get("kind") == "slides"]
 gen = [i for i in decks if (i.get("deck") or {}).get("kind") == "genially" and not i.get("same_as")]
@@ -88,6 +94,9 @@ check(len(gen) == 2, f"two Genially decks saved ({len(gen)})")
 for i in gen:
     check(i.get("slides") == 4, f"  {i['name']}: all 4 pages ({i.get('slides')})")
 pm = [i for i in decks if (i.get("deck") or {}).get("kind") == "kapow-pm"]
+for i in pm:
+    d = (out / i["path"]).parent
+    check(len(list(d.glob("slide 001 - interactive *.jpg"))) == 3, f"  {d.name}: the LI / SC / A-Z overlays kept ({len(list(d.glob('slide 001 - interactive *.jpg')))})")
 check(len(pm) == 2 and all(i.get("slides") == 4 for i in pm), f"presentation mode stepped through ({[i.get('slides') for i in pm]})")
 views = list(out.rglob("view.html"))
 check(len(views) == 2, f"each deck has its in-place offline viewer ({len(views)})")
@@ -113,6 +122,10 @@ if les:
     check(kinds.count("toggle") >= 7, "slide-down sections recorded (each sidebar part on its own)")
     check("carousel" in kinds, "pupils' work slider recorded")
     check("data-cbt=" in t and "view.html" in t, "video swap kept, deck in place (iframe -> view.html)")
+    check("fast.wistia.net/embed/iframe/" not in re.sub(r'data-online="[^"]*"', "", t),
+          "every Wistia player (also the ones inside the video buttons' states) replaced by the saved video")
+    check(len(re.findall(r'<video[^>]+data-cerebro-video="(?:tch1wst01|lrn1wst02)"', t)) >= 3,
+          "Teacher video, Learner video (button state) and Learner video in the plan play offline")
     check("genially/deck" not in re.sub(r"<template.*?</template>", "", t, flags=re.S) or "view.html" in t,
           "the live deck address is replaced")
     check("file-download.php" not in t, "no link to the download wrapper left")
