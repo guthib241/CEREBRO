@@ -136,7 +136,8 @@ def deck(n):
     bullets = "".join(f'<button aria-label="Bullet {k + 1}" style="width:14px;height:14px;margin:4px;border-radius:50%"></button>' for k in range(3))
     nxt = '<button class="next" aria-label="Go to the next page"><img src="/g/arrow.png" alt=""></button>'
     prv = '<button class="prev" aria-label="Go to the previous page"><img src="/g/arrow.png" alt=""></button>'
-    first = '<button class="first" aria-label="Go to first page"><img src="/g/home.png" alt=""></button>'
+    home = "Go to first page" if str(n) == "1" else "Go to page 1"      # both labels are on the real site
+    first = f'<button class="first" aria-label="{home}"><img src="/g/home.png" alt=""></button>'
     return f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>Deck {n}</title><style>
 html,body{{margin:0;background:#000;height:100%}} main{{position:relative;width:100vw;height:56.25vw;max-height:100vh;background:#f0f4f8;font:28px sans-serif}}
 .pg{{position:absolute;inset:0;display:none;padding:30px;box-sizing:border-box}} .pg.on{{display:block}}

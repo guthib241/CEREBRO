@@ -5845,8 +5845,10 @@ class Grabber:
       const main = document.querySelector('main') || document.body;
       for (const b of main.querySelectorAll('button, [role=button], a[href]')) {
         if (!vis(b) || b.closest('[role=dialog]')) continue;
-        const L = lab(b); let kind = 'pop';
-        if (/go to the next page/i.test(L)) kind = 'next';
+        const L = lab(b); let kind = 'pop', page = 0;
+        const gm = L.match(/go to page (\d+)/i);
+        if (gm) { kind = 'goto'; page = +gm[1]; }
+        else if (/go to the next page/i.test(L)) kind = 'next';
         else if (/go to the previous page/i.test(L)) kind = 'prev';
         else if (/go to (the )?first page/i.test(L)) kind = 'first';
         else if (/^bullet \d+$/i.test(L)) kind = 'bullet';
@@ -5854,7 +5856,7 @@ class Grabber:
         else if (b.tagName === 'A' && /^https?:/i.test(b.getAttribute('href') || '')) kind = 'link';
         const r = b.getBoundingClientRect();
         b.setAttribute('data-cbg', String(i));
-        out.push({i, kind, label: L.slice(0, 80), href: b.tagName === 'A' ? b.href : '',
+        out.push({i, kind, page, label: L.slice(0, 80), href: b.tagName === 'A' ? b.href : '',
                   x: r.left / W, y: r.top / H, w: r.width / W, h: r.height / H});
         i++;
       }
@@ -5990,8 +5992,8 @@ class Grabber:
         ex, out, n = [], [], 0
         base_sig = self.g_state(pg).get("sig")
         for s in spots:
-            if s["kind"] in ("next", "prev", "first", "link"):
-                out.append({k: s[k] for k in ("kind", "label", "href", "x", "y", "w", "h")})
+            if s["kind"] in ("next", "prev", "first", "link", "goto"):
+                out.append({k: s.get(k) for k in ("kind", "label", "href", "page", "x", "y", "w", "h")})
                 continue
             if self.a.no_hotspots or n >= self.a.max_hotspots:
                 continue

@@ -117,8 +117,14 @@ if views:
     check(len(data) == 4, f"viewer has 4 pages ({len(data)})")
     check(kinds.count("pop") >= 4, f"pictures and the window open big offline ({kinds.count('pop')})")
     check(kinds.count("state") >= 2, f"gallery dots work offline ({kinds.count('state')})")
-    check("next" in kinds and "prev" in kinds and "first" in kinds, "page arrows work offline")
+    check("next" in kinds and "prev" in kinds and ("first" in kinds or "goto" in kinds), "page arrows work offline")
     imgs = [p["img"] for p in data] + [s["img"] for p in data for s in p["spots"] if s.get("img")]
+for v in views:
+    d = json.loads(re.search(r"var P = (\[.*?\]), i = 0", v.read_text(), re.S).group(1))
+    homes = [s for pg in d for s in pg["spots"] if s["kind"] == "first" or (s["kind"] == "goto" and s.get("page") == 1)]
+    pops = [s for pg in d for s in pg["spots"] if s["kind"] == "pop"]
+    check(homes and not any("go to" in (s.get("label") or "").lower() for s in pops),
+          f"  {v.parent.name}: the home button goes to page 1 offline, never taken for a picture ({len(homes)})")
     check(all((views[0].parent / x).exists() for x in imgs), "every picture the viewer shows exists")
 
 les = next((f for f in off.rglob("index.html") if "lesson-1" in str(f) and "lesson-1/lesson-1" not in str(f).replace(os.sep, "/")), None)
