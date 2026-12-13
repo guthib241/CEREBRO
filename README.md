@@ -174,13 +174,27 @@ SiteBackup/                          (inside your Google Drive folder)
 | <img src="assets/icons/packs.svg" width="20" height="20" alt="">&nbsp; "Download all resources", unit and resource packs (.zip) | Every pack, saved once even if it appears on many pages, plus `ZIP_CONTENTS.csv`. Files on the page that are inside the pack are taken out of it, with no extra downloads |
 | <img src="assets/icons/slides.svg" width="20" height="20" alt="">&nbsp; Downloadable slide decks (PDF / PowerPoint) | Every file |
 | <img src="assets/icons/presentations.svg" width="20" height="20" alt="">&nbsp; **Interactive presentations** with **Get started**, and classroom presentation mode | Stepped through **slide by slide**: a picture and the text of each slide, **one PDF of all slides**, and an offline slide viewer. It also opens **every hand-icon spot on every slide** and keeps a picture of what each one shows |
-| <img src="assets/icons/pages.svg" width="20" height="20" alt="">&nbsp; Pages, tabs, section buttons, accordions, ⌄ buttons, "Load more" lists, "Read more" buttons, cards | The full text of every page, tab and section, screenshots, and a working offline copy |
+| <img src="assets/icons/pages.svg" width="20" height="20" alt="">&nbsp; Pages, tabs, section buttons, accordions, ⌄ buttons, "Show all", picture sliders, video buttons that swap a player, numbered result pages, "Load more" lists, "Read more" buttons, cards | The full text of every page, tab and section, screenshots, and an offline copy where **each of these works the way it does on the site**: every one is pressed once on the live page and what it changes is recorded, so the copy opens on the same tab, slides the same sections down and swaps in the same (saved) video |
 | <img src="assets/icons/media.svg" width="20" height="20" alt="">&nbsp; Images, and the site's own audio and video files | Saved, also videos the site streams in pieces in its own player (HLS / DASH), once each, playing in that player offline |
 | <img src="assets/icons/documents.svg" width="20" height="20" alt="">&nbsp; **Every other kind of file**: Excel and other office files, e-books, data and calendar files, archives and installers, design, 3D and CAD files, code, Scratch, GeoGebra and H5P files, and anything else a link or a button gives | Saved under its real name, sorted into the type folders |
 | <img src="assets/icons/streamed.svg" width="20" height="20" alt="">&nbsp; Videos played through **Vimeo / YouTube / Wistia** and similar players | **Saved** (up to 1080p, or the best with `--video-quality best`; captions in every language), in `Files/Videos`; in the offline copy the page plays the saved file. Videos with copy protection (DRM) can't be saved and are listed in `streamed_videos.csv` |
 | <img src="assets/icons/outside.svg" width="20" height="20" alt="">&nbsp; Links to other websites | Listed in `outside_websites.csv` (not visited) |
 | <img src="assets/icons/quizzes.svg" width="20" height="20" alt="">&nbsp; Tests and quizzes | Questions and answer options. It never submits anything |
 | <img src="assets/icons/source.svg" width="20" height="20" alt="">&nbsp; What **Inspect** and **View page source** show | The original page source, the page as shown, the data the site loads, and the site's CSS, JavaScript and fonts |
+
+### Sites it knows well: Kapow
+
+For **Kapow** (kapowinternational.com, kapowprimary.com) CEREBRO switches on an agent of its own, written from going through the site signed in. You give it the start page as usual and it does the rest:
+
+- **Every page, nothing missed.** The site's own list of pages gives every lesson, presentation-mode page, resource, CPD video, collection and toolkit, including the Resources page's results that sit behind numbered buttons with no addresses.
+- **Files under their real names.** Kapow's download links go through `file-download.php?file=…`, and CEREBRO fetches the real file behind each one directly. Header **Download** and **Download all resources** give their packs.
+- **Presentations.** Kapow's presentations are Genially decks shown in a frame ("Page 1 of 5"). Each one is opened in a window of its own and turned page by page with its own buttons, to its real last page. Every picture that opens big, every window and every gallery dot is opened and kept. Offline, the deck sits **in the lesson exactly where it was**, and its arrows, pictures and dots work.
+- **Presentation mode.** "Start teaching" is stepped through to the last slide (the date, intention, criteria, vocabulary, video, presentations, questions, evaluation), and "Prepare your lesson" opens those slides offline.
+- **The lesson page as it is.** Watch / Have ready / Print / Teacher knowledge (whichever a lesson has), the Teacher and Learner video buttons, every slide-down section, "Show all", the pupils' work slider: all work offline.
+- **Pop-ups.** The cookie banner (necessary cookies only), the "How to use" tour, tips and the connection check are closed. The live chat and Translate button, which can't work offline, are left out.
+- **Never touched:** the presentation-mode slide chooser ("Choose what to show your class", "Add your slide image"), account and subscription pages, Add colleagues, the connection test, Upgrade, Send us feedback, the newsletter, Share and Copy link.
+
+Use `--site-agent none` to treat it like any other site.
 
 ## What it never presses
 
@@ -354,6 +368,10 @@ python cerebro.py https://site.com/dashboard --login-url https://site.com/login 
 | `--min-image-bytes N` | `0` | Skip images smaller than this, e.g. `3000` to drop tiny icons |
 | `--rclone REMOTE` | none | Upload with rclone when finished, e.g. `gdrive:SiteBackup` |
 | `--no-buttons` `--no-explore` `--no-tabs` `--no-slides` `--no-sitemap` | off | Skip that part of mapping |
+| `--site-agent NAME` | `auto` | Use what CEREBRO knows about a particular site: `auto` (by its address), `kapow`, or `none` |
+| `--live-parts` | on for sites it knows | On any other site too: record tabs, slide-down sections, sliders, video buttons and numbered pages so they work offline exactly as on the site |
+| `--no-live-parts` | off | Don't record them (the offline copy then keeps one picture of each tab, as before) |
+| `--live-budget S` | `150` | Most seconds spent recording one page's tabs, sections and sliders |
 | `--no-source` | off | Don't save page source and background data |
 | `--no-offline` | off | Skip the offline website and just save the content |
 | `--no-images` `--no-videos` `--no-screenshots` | off | Leave those out |

@@ -162,7 +162,7 @@ THIRD_PARTY = re.compile(
     r"youtube\.com|youtu\.be|youtube-nocookie|vimeo\.com|wistia|loom\.com|vidyard|brightcove|"
     r"jwplayer|kaltura|dailymotion|docs\.google\.com|drive\.google\.com|slideshare|"
     r"speakerdeck|canva\.com|prezi\.com|figma\.com|onedrive|sharepoint|office\.com|"
-    r"officeapps\.live\.com|dropbox\.com|padlet|genial\.ly|nearpod|quizlet|kahoot|wordwall",
+    r"officeapps\.live\.com|dropbox\.com|padlet|genial\.ly|genially\.com|nearpod|quizlet|kahoot|wordwall",
     re.I)
 # Hosts of streaming video players (Vimeo, YouTube ...): their videos stay streamed.
 PLAYER_HOSTS = re.compile(
@@ -795,9 +795,34 @@ def strip_frag(u):
     return urldefrag(u or "")[0]
 
 
+WRAPPED_FILE = re.compile(r"/[\w.-]*(?:download|getfile|get-file|fetchfile|fetch-file)[\w.-]*\.(?:php|aspx?|jsp|cgi)$", re.I)
+WRAP_PARAMS = ("file", "url", "f", "path", "src", "download", "u")
+
+
+def unwrap_download(url):
+    """A download script that names the real file in its address ('file-download.php?file=
+    https://site/x.pdf'): the file itself - its real name, and no script in between."""
+    try:
+        p = urlparse(url or "")
+        if not WRAPPED_FILE.search(p.path or ""):
+            return url
+        for k, v in parse_qsl(p.query, keep_blank_values=False):
+            v = v.strip()
+            if k.lower() not in WRAP_PARAMS or not v:
+                continue
+            if v.startswith("/") and not v.startswith("//"):
+                v = f"{p.scheme}://{p.netloc}{v}"
+            if re.match(r"https?://", v, re.I) and kind_of(v) in ("documents", "images", "videos", "audio"):
+                return v
+    except ValueError:
+        pass
+    return url
+
+
 def normalize(url):
     try:
         url, _ = urldefrag((url or "").strip())
+        url = unwrap_download(url)
         p = urlparse(url)
         if p.scheme not in ("http", "https") or not p.netloc:
             return None
@@ -1520,6 +1545,371 @@ class Stopper:
 STOP = Stopper()
 
 
+# A Genially presentation, saved: every page as a picture, with its buttons where they were -
+# the arrows turn the page, a picture opens big, a gallery dot shows its picture. It sits in the
+# lesson page exactly where the presentation was.
+GENIALLY_VIEWER_HTML = """<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>__TITLE__</title><style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+#w{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
+#s{position:relative;width:min(100vw,calc(100vh*__AR__));aspect-ratio:__AR__}
+#s>img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;user-select:none;-webkit-user-drag:none}
+.h{position:absolute;cursor:pointer;border-radius:6px}
+body.show .h{outline:3px solid rgba(255,214,0,.95);background:rgba(255,214,0,.18)}
+#ie{position:absolute;right:10px;top:10px;width:34px;height:34px;border-radius:50%;border:0;background:rgba(25,25,25,.72);color:#fff;font-size:16px;cursor:pointer;z-index:5}
+#pop{position:absolute;inset:0;background:rgba(0,0,0,.84);display:none;align-items:center;justify-content:center;z-index:9;cursor:zoom-out}
+#pop img{max-width:96%;max-height:96%;box-shadow:0 8px 40px #000}
+#pop b{position:absolute;right:16px;top:6px;color:#fff;font:400 34px system-ui;cursor:pointer}
+</style></head><body><div id="w"><div id="s"><img id="im" alt="__TITLE__"></div></div>
+<button id="ie" title="Show interactive elements">&#9757;</button><div id="pop"><img id="pi" alt=""><b title="Close">&times;</b></div>
+<script>
+var P = __PAGES__, i = 0, s = document.getElementById('s'), im = document.getElementById('im'), pop = document.getElementById('pop');
+function go(k) {
+  if (k < 0 || k >= P.length) return;
+  i = k; im.src = P[i].img;
+  [].slice.call(s.querySelectorAll('.h')).forEach(function (h) { h.remove(); });
+  (P[i].spots || []).forEach(function (o) {
+    var h = document.createElement('div'); h.className = 'h'; h.title = o.label || '';
+    h.style.left = (o.x * 100) + '%'; h.style.top = (o.y * 100) + '%';
+    h.style.width = (o.w * 100) + '%'; h.style.height = (o.h * 100) + '%';
+    h.onclick = function (e) { e.stopPropagation(); act(o); }; s.appendChild(h);
+  });
+}
+function act(o) {
+  if (o.kind === 'next') go(i + 1); else if (o.kind === 'prev') go(i - 1); else if (o.kind === 'first') go(0);
+  else if (o.kind === 'goto') go((o.page || 1) - 1);
+  else if (o.kind === 'state' && o.img) im.src = o.img;
+  else if (o.kind === 'pop' && o.img) { document.getElementById('pi').src = o.img; pop.style.display = 'flex'; }
+  else if (o.kind === 'link' && o.href) window.open(o.href, '_blank');
+}
+pop.onclick = function () { pop.style.display = 'none'; };
+document.getElementById('ie').onclick = function () { document.body.classList.toggle('show'); };
+addEventListener('keydown', function (e) {
+  if (pop.style.display === 'flex') { if (e.key === 'Escape') pop.style.display = 'none'; return; }
+  if (e.key === 'ArrowRight' || e.key === 'PageDown') go(i + 1);
+  if (e.key === 'ArrowLeft' || e.key === 'PageUp') go(i - 1);
+  if (e.key === 'Home') go(0);
+});
+go(0);
+</script></body></html>"""
+
+# What makes the offline copy's tabs, slide-down sections, sliders, video buttons and numbered
+# pages work: each press puts back exactly what the site's own script changed (recorded live).
+LIVE_RUNTIME = (
+    "(function(){var D=window.__cbLive||{A:[],G:{}},A=D.A||[],G=D.G||{};"
+    "function E(i){return document.querySelector('[data-cbl=\"'+i+'\"]');}"
+    "function setA(e,a){if(!e||!a)return;for(var j=0;j<A.length;j++){if(A[j]==='#text'){if(a[j]!==null&&a[j]!==undefined"
+    "&&!e.children.length)e.textContent=a[j];}else if(a[j]===null||a[j]===undefined)"
+    "e.removeAttribute(A[j]);else e.setAttribute(A[j],a[j]);}}"
+    "function T(g,k){return document.querySelectorAll('template[data-cbt=\"'+g+':'+k+'\"]');}"
+    "function fill(t){var b=E(t.getAttribute('data-cbb'));if(b)b.innerHTML=t.innerHTML;}"
+    "function go(g,k){var o=G[g];if(!o||!(k in o.st))return;T(g,'s').forEach(fill);"
+    "for(var id in o.base)setA(E(id),o.base[id]);var s=o.st[k];for(var id2 in s)setA(E(id2),s[id2]);"
+    "T(g,k).forEach(fill);o.cur=k;}"
+    "document.addEventListener('click',function(e){var t=e.target;if(!t||!t.closest)return;"
+    "var c=t.closest('[data-cbc]');if(c){var p=c.getAttribute('data-cbc'),x=p.indexOf(':'),g=p.slice(0,x),"
+    "k=p.slice(x+1),o=G[g];if(o){e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();var cur=o.cur||'0',"
+    "n=Object.keys(o.st).length;if(k==='t')k=(cur==='1')?'0':'1';"
+    "else if(k==='+')k=String((parseInt(cur,10)+1)%n);else if(k==='-')k=String((parseInt(cur,10)-1+n)%n);"
+    "go(g,k);return;}}"
+    "var f=t.closest('[data-cb-fs]');if(f){var b=f,fr=null;for(var j=0;j<5&&b&&!fr;j++){b=b.parentElement;"
+    "fr=b&&b.querySelector('iframe');}if(fr&&fr.requestFullscreen){e.preventDefault();fr.requestFullscreen();}return;}"
+    "var op=t.closest('[data-cb-open]');if(op){e.preventDefault();location.href=op.getAttribute('data-cb-open');}"
+    "},true);})();")
+
+
+# --------------------------------------------------------------------------- #
+# Site agents: what CEREBRO knows about one site's own way of working
+# --------------------------------------------------------------------------- #
+GENIALLY_HOST = re.compile(r"(^|\.)(genial\.ly|genially\.com)$", re.I)
+
+
+def is_genially(url):
+    try:
+        return bool(GENIALLY_HOST.search((urlparse(url or "").netloc or "").lower()))
+    except ValueError:
+        return False
+
+
+class SiteAgent:
+    """A site CEREBRO knows well: how to list every one of its pages, what never to press, what
+    to tidy before a page is saved. The general agent does everything else."""
+    name = "site"
+    HOSTS = re.compile(r"(?!x)x")
+    SKIP_URL = None
+    SKIP_CLICK = None
+
+    def __init__(self, g):
+        self.g = g
+
+    @classmethod
+    def matches(cls, url):
+        try:
+            return bool(cls.HOSTS.search((urlparse(url).netloc or "").lower()))
+        except ValueError:
+            return False
+
+    def skip_url(self, url):
+        return bool(self.SKIP_URL and self.SKIP_URL.search(url or ""))
+
+    def skip_click(self, label):
+        return bool(self.SKIP_CLICK and self.SKIP_CLICK.search(label or ""))
+
+    def seed(self):
+        return 0
+
+    def prepare(self, page, url, depth):
+        return "page"
+
+    def note_decks(self, page, url, kind):
+        return False
+
+
+class KapowAgent(SiteAgent):
+    """Kapow Primary / Kapow International (a WordPress site of lesson plans).
+
+    What it knows, from going through the site signed in:
+    - Every lesson, presentation-mode page, resource, video, collection, toolkit and FAQ is listed
+      by the site's own data address (/wp-json/wp/v2/...), so no page is missed - also the ones
+      behind the Resources page's numbered buttons, which have no addresses.
+    - Its download links go through 'file-download.php?file=<the real file>': the real file is
+      fetched (see unwrap_download).
+    - Lessons: tabs (Watch / Have ready / Print / Teacher knowledge - not every lesson has all),
+      a Watch box whose 'Teacher video' / 'Learner video' buttons swap one player, slide-down
+      sections, 'Show all' buttons, pupils' work sliders: all recorded for the offline copy.
+    - Presentations are Genially decks in frames ('Page 1 of 5'); some are one-slide pages of the
+      site itself in a frame (visited as pages).
+    - Each lesson has a presentation-mode page ('Use presentation mode'): its slides are stepped
+      through with 'Start teaching'; the slide chooser (show/hide, 'Add your slide image') is never
+      touched - it changes the account.
+    - Pop-ups: the cookie banner (necessary cookies only), the 'How to use' tour, the
+      'connection check', tips; the live chat and Translate button are left out of the copy.
+    - Never followed or pressed: account, subscriptions, invite colleagues, connection test,
+      sign up / upgrade, feedback, newsletter, share and copy link.
+    """
+    name = "Kapow"
+    HOSTS = re.compile(r"(^|\.)kapow(international|primary|elementary)?\.(com|co\.uk)$")
+    SKIP_URL = re.compile(
+        r"/(account|cct|sign-?up|login|log-?out|logout|register|checkout|cart|basket|my-account|"
+        r"wp-admin|wp-login\.php|wp-json|feed|xmlrpc\.php|lost-password|reset-password)(/|$|\?|#)|"
+        r"[?&](s|add-to-cart|action|tab|subscription-id|redirect_to|replytocom)=|/page/\d+/?$", re.I)
+    SKIP_CLICK = re.compile(
+        r"send us feedback|copy link|upgrade|add colleagues|invite|add your slide|sign ?up|newsletter|"
+        r"translate|ask me anything|live chat|connection test|manage cookie|need help|my invitations|"
+        r"\baccount\b|subscription|log ?out|sign ?out", re.I)
+    API_TYPES = ("lessons", "featured_documents", "video", "collections", "resource_bank",
+                 "subject_toolkit", "faqs", "lesson-themes", "pages", "posts")
+
+    def __init__(self, g):
+        super().__init__(g)
+
+    @property
+    def pm_pages(self):
+        return set(self.g.flags.setdefault("kapow_pm", []))
+
+    def seed(self):
+        """Every page the site lists: lessons, presentation-mode pages, resources, videos ..."""
+        g = self.g
+        base = f"{urlparse(g.start).scheme}://{g.host}/wp-json/wp/v2/"
+        added, pm = 0, set(g.flags.setdefault("kapow_pm", []))
+        for t in self.API_TYPES:
+            for n in range(1, 500):
+                STOP.check()
+                try:
+                    r = g.http.get(f"{base}{t}?per_page=100&page={n}&_fields=link,template",
+                                   timeout=60, headers={"User-Agent": g.user_agent})
+                except Exception:  # noqa: BLE001
+                    break
+                if r.status_code >= 400:
+                    break
+                try:
+                    rows = r.json()
+                except ValueError:
+                    break
+                if not isinstance(rows, list) or not rows:
+                    break
+                for row in rows:
+                    link = normalize((row or {}).get("link") or "") if isinstance(row, dict) else None
+                    if not link:
+                        continue
+                    if (row.get("template") or "") == "presentation.php":
+                        pm.add(link)
+                    if g.in_scope(link) and kind_of(link) is None and g.queue_page(link, None, 1):
+                        added += 1
+                if len(rows) < 100:
+                    break
+        g.flags["kapow_pm"] = sorted(pm)
+        return added
+
+    PREP_JS = r"""() => {
+      const out = {closed: [], pm: false};
+      const vis = e => { const r = e.getBoundingClientRect(); return r.width > 2 && r.height > 2; };
+      const click = e => { try { e.click(); return true; } catch (x) { return false; } };
+      const lab = e => ((e.innerText || '').trim() || e.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+      // 1. pop-ups: cookies (necessary only), the tour, tips, the connection check
+      for (const id of ['CybotCookiebotDialogBodyButtonDecline', 'CybotCookiebotDialogBodyLevelButtonLevelOptinDeclineAll']) {
+        const b = document.getElementById(id); if (b && vis(b)) { click(b); out.closed.push('cookies'); } }
+      document.querySelectorAll('button, [role=button], a:not([href]), a[href="#"]').forEach(b => {
+        if (/^got it!?$/i.test(lab(b)) && vis(b)) { click(b); out.closed.push('tour'); } });
+      document.querySelectorAll('[aria-label="Connection check"] button').forEach(b => { if (vis(b)) { click(b); out.closed.push('connection check'); } });
+      // 2. what never works without the internet: the live chat, the Translate button
+      document.querySelectorAll('[aria-label="Chat Widget"], iframe[title*="chat" i]').forEach(e => e.remove());
+      document.querySelectorAll('body *').forEach(e => {
+        if (e.children.length < 3 && /^translate\s*»?$/i.test((e.innerText || '').trim()) && getComputedStyle(e).position === 'fixed') e.remove(); });
+      // 3. 'Download all resources' is a script button dressed as a link to the home page
+      document.querySelectorAll('a[href]').forEach(a => {
+        const h = (a.getAttribute('href') || '').trim();
+        if ((h === '/' || h === '#' || h === '') && /download all/i.test(a.innerText || '')) {
+          a.removeAttribute('href'); a.setAttribute('role', 'button'); a.setAttribute('tabindex', '0'); } });
+      // 4. 'Make presentation full-screen': offline it shows the saved presentation full screen
+      document.querySelectorAll('body *').forEach(e => {
+        if (e.children.length < 4 && /^make presentation full-?screen$/i.test(lab(e))) e.setAttribute('data-cb-fs', ''); });
+      // 5. presentation mode: 'Prepare your lesson' opens the saved slides offline
+      out.pm = /prepare your lesson/i.test(document.body ? document.body.innerText : '') &&
+               /presentation mode/i.test(document.body ? document.body.innerText : '');
+      if (out.pm) document.querySelectorAll('body *').forEach(e => {
+        if (e.children.length < 3 && /^(prepare your lesson|start teaching)$/i.test(lab(e))) e.setAttribute('data-cb-open', 'slides.html'); });
+      return out;
+    }"""
+
+    def prepare(self, page, url, depth):
+        try:
+            res = page.evaluate(self.PREP_JS) or {}
+        except Exception:  # noqa: BLE001
+            res = {}
+        if res.get("closed"):
+            self.g.calm(page, 800, 80)
+        if res.get("pm") or url in self.pm_pages:
+            return "presentation"
+        return "page"
+
+    def note_decks(self, page, url, kind):
+        if kind == "presentation":
+            title = self.g.page_index.get(url, {}).get("title", "")
+            it = self.g.add_deck_item(url, None, {"kind": "kapow-pm"}, "presentation mode\n" + title, 0)
+            if it is not None:
+                it["name"] = f"presentation mode: {title[:60]}"
+            return True
+        self.g.note_genially(page, url)
+        return True
+
+    # ---------- presentation mode: 'Start teaching', then every slide ----------
+    PM_COUNTER_JS = r"""() => {
+      document.querySelectorAll('[data-cb-pmnext],[data-cb-pmprev]').forEach(e => { e.removeAttribute('data-cb-pmnext'); e.removeAttribute('data-cb-pmprev'); });
+      for (const e of document.querySelectorAll('body *')) {
+        if (e.children.length) continue;
+        const m = (e.textContent || '').trim().match(/^(\d{1,3})\s*\/\s*(\d{1,3})$/);
+        if (!m) continue;
+        const r = e.getBoundingClientRect(); if (r.width < 4) continue;
+        let a = e.previousElementSibling, b = e.nextElementSibling;
+        if (a) a.setAttribute('data-cb-pmnext', '');
+        if (b) b.setAttribute('data-cb-pmprev', '');
+        return [+m[1], +m[2]];
+      }
+      return null;
+    }"""
+    PM_PRESS_JS = r"""(rx) => {
+      const R = new RegExp(rx, 'i');
+      for (const e of document.querySelectorAll('button, [role=button], a, div, span, p')) {
+        if (e.children.length > 3) continue;
+        const t = (e.innerText || '').trim();
+        if (R.test(t)) { const r = e.getBoundingClientRect(); if (r.width > 4 && r.height > 4) { e.click(); return true; } }
+      }
+      return false;
+    }"""
+    PM_OVERLAYS_JS = r"""() => {
+      document.querySelectorAll('[data-cb-pmov]').forEach(e => e.removeAttribute('data-cb-pmov'));
+      let i = 0;
+      document.querySelectorAll('img[alt$=" icon" i]').forEach(e => {
+        if (/^(LO|SC|Vocabulary|LI) icon$/i.test(e.getAttribute('alt') || '')) e.setAttribute('data-cb-pmov', String(i++)); });
+      return i;
+    }"""
+
+    def capture_pm(self, page, ctx, it, folder):
+        g = self.g
+        url = it["page"]
+        page.goto(url, wait_until="domcontentloaded", timeout=90000)
+        g.settle(page)
+        self.prepare(page, url, 0)
+        for rx in (r"^prepare your lesson$", r"^go to step 2$", r"^start teaching$"):
+            try:
+                page.evaluate(self.PM_PRESS_JS, rx)
+            except Exception:  # noqa: BLE001
+                pass
+            g.calm(page, 2500, 300)
+        cnt = None
+        for _ in range(30):
+            cnt = page.evaluate(self.PM_COUNTER_JS)
+            if cnt:
+                break
+            page.wait_for_timeout(300)
+        if not cnt:
+            raise NotAFile("presentation mode didn't start")
+        total = min(cnt[1], g.a.max_slides)
+        slides, extras = [], []
+        for k in range(1, total + 1):
+            page.wait_for_timeout(g.a.slide_wait)
+            st = g.slide_state(page, page.main_frame, full=True)
+            if not st:
+                break
+            slides.append(st)
+            ex = []
+            if k == 1 and not g.a.no_hotspots:            # the LI / SC / A-Z overlays
+                n = page.evaluate(self.PM_OVERLAYS_JS)
+                for j in range(n):
+                    try:
+                        page.locator(f'[data-cb-pmov="{j}"]').first.click(timeout=2000)
+                        page.wait_for_timeout(700)
+                        shot = page.screenshot(type="jpeg", quality=88)
+                        name = page.locator(f'[data-cb-pmov="{j}"]').first.get_attribute("alt") or ""
+                        ex.append(("", "", shot, name.replace(" icon", "")))
+                        page.keyboard.press("Escape")
+                        page.locator(f'[data-cb-pmov="{j}"]').first.click(timeout=2000)
+                        page.wait_for_timeout(400)
+                    except Exception:  # noqa: BLE001
+                        continue
+            extras.append(ex)
+            if k == total:
+                break
+            moved = False
+            for how in ("button", "key"):
+                try:
+                    page.evaluate(self.PM_COUNTER_JS)
+                    if how == "button":
+                        page.locator("[data-cb-pmnext]").first.click(timeout=3000)
+                    else:
+                        page.keyboard.press("ArrowRight")
+                except Exception:  # noqa: BLE001
+                    continue
+                for _ in range(25):
+                    page.wait_for_timeout(200)
+                    now = page.evaluate(self.PM_COUNTER_JS)
+                    if now and now[0] == k + 1:
+                        moved = True
+                        break
+                if moved:
+                    break
+            if not moved:
+                break
+        if not slides:
+            raise NotAFile("no slides could be stepped through")
+        if not g.reserve_download():
+            raise LimitReached()
+        title = g.page_index.get(url, {}).get("title", "Presentation mode")
+        return g.write_slides(slides, folder, url, f"{title} - presentation mode", 1, extras, it)
+
+
+SITE_AGENTS = (KapowAgent,)
+
+
+def site_agent_for(url, g):
+    for cls in SITE_AGENTS:
+        if cls.matches(url):
+            return cls(g)
+    return None
+
+
+
 class Grabber:
     def __init__(self, args):
         self._w = _Agent()           # what each agent (browser) is busy with: its own copy
@@ -1530,6 +1920,13 @@ class Grabber:
         self.host = urlparse(self.start).netloc
         self.twin = self.host[4:] if self.host.startswith("www.") else "www." + self.host
         self.allowed_hosts = {self.host, self.twin} | {h.lower() for h in (args.also_host or [])}
+        choice = (getattr(args, "site_agent", None) or "auto").lower()
+        if getattr(args, "no_site_agent", False) or choice == "none":
+            self.site = None
+        elif choice == "auto":
+            self.site = site_agent_for(self.start, self)
+        else:
+            self.site = next((c(self) for c in SITE_AGENTS if c.name.lower() == choice), None)
         self.prefix = args.only_under or ""
         self.out = Path(args.out).expanduser().resolve()
         self.out.mkdir(parents=True, exist_ok=True)
@@ -1867,6 +2264,8 @@ class Grabber:
         if DANGEROUS.search(p.path + ("?" + p.query if p.query else "")):
             return False
         if self.a.skip and re.search(self.a.skip, url, re.I):
+            return False
+        if self.site and self.site.skip_url(url):
             return False
         return True
 
@@ -2478,9 +2877,11 @@ class Grabber:
         except Exception:  # noqa: BLE001
             pass
 
-    MORE_MARK_JS = r"""() => {
+    MORE_MARK_JS = r"""(loadOnly) => {
       document.querySelectorAll('[data-sg-more]').forEach(e => e.removeAttribute('data-sg-more'));
-      const RX = /^\s*(load|show|view|see)\s+(more|all)\b|^\s*more\s+(results|resources|items|lessons|units|activities)\s*$|^\s*load all\s*$/i;
+      // with the live parts recorded, 'Show all' / 'View more' are left to the recorder (they open and close)
+      const RX = loadOnly ? /^\s*load\s+(more|all)\b|^\s*more\s+(results|resources|items|lessons|units|activities)\s*$/i
+                          : /^\s*(load|show|view|see)\s+(more|all)\b|^\s*more\s+(results|resources|items|lessons|units|activities)\s*$|^\s*load all\s*$/i;
       for (const e of document.querySelectorAll('button, [role=button], a')) {
         if (e.tagName === 'A') { const h = (e.getAttribute('href') || '').trim();
                                  if (h && h[0] !== '#' && !/^javascript:/i.test(h)) continue; }
@@ -2499,7 +2900,7 @@ class Grabber:
         size = "() => document.body ? document.body.innerHTML.length : 0"
         for _ in range(self.a.max_load_more):
             try:
-                if not page.evaluate(self.MORE_MARK_JS):
+                if not page.evaluate(self.MORE_MARK_JS, self.live_parts_on()):
                     return
                 before = page.evaluate(size)
                 self.click_mark = len(self.responses)
@@ -2625,7 +3026,10 @@ class Grabber:
     def load_everything(self, page, url, depth=0):
         self.scroll_everything(page)
         self.click_load_more(page, url, depth)
-        self.open_hidden_sections(page, url, depth)
+        if self.live_parts_on():                     # they are recorded instead, so the copy opens
+            page.evaluate("() => 0")                 # them the way the site does
+        else:
+            self.open_hidden_sections(page, url, depth)
         if not self.same_page(page.url, url):
             self.note_page(page.url, url, depth)
             self.back_to(page, url)
@@ -3465,7 +3869,7 @@ class Grabber:
       };
       const iconHint = e => {
         const bits = [typeof e.className === 'string' ? e.className : (e.getAttribute('class') || '')];
-        for (const a of e.attributes) if (/^data-/.test(a.name) && !/^data-sg-/.test(a.name)) bits.push(a.name + ' ' + a.value);
+        for (const a of e.attributes) if (/^data-/.test(a.name) && !/^data-(sg|cb)/.test(a.name)) bits.push(a.name + ' ' + a.value);
         e.querySelectorAll('svg, i, span, img, use, title').forEach(x => bits.push(
           x.getAttribute('class') || '', x.getAttribute('href') || '', x.getAttribute('xlink:href') || '',
           x.getAttribute('alt') || '', x.getAttribute('data-icon') || '', x.tagName.toLowerCase() === 'title' ? x.textContent : ''));
@@ -3479,7 +3883,7 @@ class Grabber:
         if (r.width < 4 || r.height < 4) continue;
         if (e.checkVisibility && !e.checkVisibility({visibilityProperty: true, opacityProperty: true})) continue;
         if (e.disabled || e.getAttribute('aria-disabled') === 'true') continue;
-        if (e.hasAttribute('data-sg-tab') || e.getAttribute('role') === 'tab' || e.closest('[role=tablist]')) continue;
+        if (e.hasAttribute('data-sg-tab') || e.getAttribute('role') === 'tab' || e.closest('[role=tablist], [data-cbc]')) continue;
         if (e.tagName === 'A') {
           const h = (e.getAttribute('href') || '').trim();
           if (h && h[0] !== '#' && !/^(javascript:|blob:|data:)/i.test(h)) continue;   // real links are followed directly
@@ -3518,6 +3922,8 @@ class Grabber:
     }"""
 
     def click_skip(self, label):
+        if self.site and self.site.skip_click(label):
+            return True
         m = CLICK_SKIP.search(label)
         if m and m.group(0).lower() == "print" and "download" in label.lower():
             return False
@@ -3744,7 +4150,7 @@ class Grabber:
         if (!clicky) continue;
         const par = e.parentElement;
         if (e.tagName !== 'BUTTON' && !role && par && getComputedStyle(par).cursor === 'pointer') continue;
-        if (e.closest('a[href], form, [role=tablist], [data-sg-tab]')) continue;
+        if (e.closest('a[href], form, [role=tablist], [data-sg-tab], [data-cbc]')) continue;
         if (e.querySelector('a[href], input, select, textarea')) continue;
         if (e.disabled || e.getAttribute('aria-disabled') === 'true' || e.getAttribute('aria-expanded') === 'true') continue;
         const r = e.getBoundingClientRect();
@@ -4045,7 +4451,7 @@ class Grabber:
         const cls = typeof e.className === 'string' ? e.className : (e.getAttribute('class') || '');
         const txt = (e.innerText || '').trim().slice(0, 40);
         const lab = [txt, e.getAttribute('aria-label') || '', e.getAttribute('title') || '', cls, e.id || ''].join(' ');
-        if (!(NEXT.test(lab) || ARROW.test(txt)) || BAD.test(lab)) continue;
+        if (!(NEXT.test(lab) || ARROW.test(txt)) || (BAD.test(lab) && !/go to the (next|previous) page/i.test(lab))) continue;
         let d = 0;                                   // the presentation's own arrows, not another one's
         if (rr && !root.contains(e)) d = 1 + Math.max(0, rr.top - r.bottom, r.top - rr.bottom) + Math.max(0, rr.left - r.right, r.left - rr.right);
         if (d < bd) { bd = d; best = e; }
@@ -4891,8 +5297,677 @@ class Grabber:
         if not self.same_page(page.url, url):
             self.back_to(page, url)
 
+
+    # ---------- the parts of a page that its own script opens and closes ----------
+    # Tabs, slide-down sections, 'Show all', picture sliders, video buttons that swap a player,
+    # numbered pages filled in by the site's script: each is pressed once on the live page, and
+    # what it changed is written down. The offline copy does exactly the same when pressed.
+    LIVE_JS = r"""() => {
+      if (window.__cb) return true;
+      const A = ['class', 'style', 'hidden', 'aria-expanded', 'aria-selected', 'aria-hidden', 'aria-current', 'tabindex', 'open'];
+      const cb = window.__cb = {A, n: 0, ng: 0, G: {}};
+      const leaf = e => !e.children.length && !/^(SCRIPT|STYLE|TEXTAREA|IFRAME|VIDEO|AUDIO|svg)$/.test(e.tagName);
+      const attrs = e => A.map(a => e.getAttribute(a)).concat([leaf(e) ? (e.textContent || '').slice(0, 500) : null]);
+      const same = (x, y) => x.length === y.length && x.every((v, i) => v === y[i]);
+      const all = () => [...document.body.getElementsByTagName('*')].filter(e => !e.closest('template'));
+      const E = i => document.querySelector('[data-cbl="' + i + '"]');
+      const setA = (e, a) => { A.forEach((n, j) => a[j] === null ? e.removeAttribute(n) : e.setAttribute(n, a[j]));
+                               if (a[A.length] !== null && a[A.length] !== undefined && leaf(e)) e.textContent = a[A.length]; };
+      cb.id = e => { let v = e.getAttribute('data-cbl'); if (v === null) { v = String(cb.n++); e.setAttribute('data-cbl', v); } return v; };
+      cb.stamp = () => { let h = 0, c = 0; for (const e of document.body.getElementsByTagName('*')) { c++;
+          const s = attrs(e).join('|'); for (let i = 0; i < s.length; i += 5) h = (h * 31 + s.charCodeAt(i)) | 0; } return c + ':' + h; };
+      cb.grp = g => cb.G[g] || (cb.G[g] = {base: {}, st: {}, boxes: {}, tpl: {}, kind: '', cur0: '0'});
+      cb.begin = (g, kind) => {
+        const G = cb.grp(g); G.kind = kind;
+        G.before = new Map(); for (const e of all()) G.before.set(e, {a: attrs(e), p: e.parentElement});
+        G.clone = document.body.cloneNode(true); G.s0 = cb.stamp();
+        if (kind !== 'set' && kind !== 'pager' && !G.st['0']) G.st['0'] = {};
+        return true;
+      };
+      const pathOf = e => { const p = []; while (e && e !== document.body) { const par = e.parentElement; if (!par) return null;
+          p.unshift([...par.children].indexOf(e)); e = par; } return p; };
+      const atPath = (root, p) => { let e = root; for (const i of p) e = e && e.children[i]; return e; };
+      const lca = els => { let a = els[0]; while (a && !els.every(x => a.contains(x))) a = a.parentElement; return a; };
+      cb.markPager = g => {
+        const G = cb.G[g]; if (!G || G.kind !== 'pager') return [];
+        const out = [];
+        for (const e of document.querySelectorAll('body *')) {
+          if (e.children.length || e.closest('template, header, nav, footer')) continue;
+          const t = (e.textContent || '').trim();
+          if (!/^\d{1,3}$/.test(t)) continue;
+          const st = getComputedStyle(e); if (st.cursor !== 'pointer' && e.tagName !== 'BUTTON') continue;
+          const sibs = [...(e.parentElement ? e.parentElement.children : [])].filter(x => /^\d{1,3}$/.test((x.textContent || '').trim()));
+          if (sibs.length < 2) continue;
+          e.setAttribute('data-cbc', g + ':' + t); out.push(t);
+        }
+        return out;
+      };
+      cb.press = (g, k) => { const e = document.querySelector('[data-cbc="' + g + ':' + k + '"]'); if (!e) return false;
+        try { e.scrollIntoView({block: 'center'}); } catch (x) {} e.click(); return true; };
+      cb.rec = (g, k) => {
+        const G = cb.grp(g); const out = {changed: 0, structural: false, ids: []};
+        if (G.kind === 'pager') cb.markPager(g);
+        const now = all(), had = G.before;
+        const parents = [];
+        for (const [e, v] of had) if (!e.isConnected && v.p && v.p.isConnected) parents.push(v.p);
+        for (const e of now) if (!had.has(e) && e.parentElement) parents.push(e.parentElement);
+        let box = null;
+        if (parents.length) {
+          box = lca(parents);
+          if (box && box !== document.body && box !== document.documentElement) {
+            const bid = cb.id(box), p = pathOf(box);
+            if (!(bid in G.boxes) && p) { const c = atPath(G.clone, p); G.boxes[bid] = c ? c.innerHTML : null; }
+            G.tpl[k] = {b: bid, h: box.innerHTML};
+            out.structural = true;
+          } else box = null;
+        }
+        const st = G.st[k] = G.st[k] || {};
+        for (const [e, v] of had) {
+          if (!e.isConnected || (box && box.contains(e) && e !== box)) continue;
+          const a = attrs(e);
+          if (!same(a, v.a)) { const id = cb.id(e); if (!(id in G.base)) G.base[id] = v.a; st[id] = a; out.changed++; out.ids.push(id); }
+        }
+        if (out.structural) out.changed++;
+        return out;
+      };
+      cb.restore = g => { const G = cb.grp(g);
+        for (const bid in G.boxes) { const e = E(bid); if (e && G.boxes[bid] !== null) e.innerHTML = G.boxes[bid]; }
+        for (const id in G.base) { const e = E(id); if (e) setA(e, G.base[id]); } return true; };
+      cb.isS0 = g => { const G = cb.grp(g);
+        for (const id in G.base) { const e = E(id); if (!e || !same(attrs(e), G.base[id])) return false; }
+        for (const bid in G.boxes) { const e = E(bid); if (!e || G.boxes[bid] === null) continue;
+          const t = document.createElement('template'); t.innerHTML = G.boxes[bid];
+          if ((t.content.textContent || '').replace(/\s+/g, '') !== (e.textContent || '').replace(/\s+/g, '')) return false; }
+        return true; };
+      cb.sameStart = g => cb.stamp() === cb.grp(g).s0;
+      cb.setCur = (g, k) => { cb.grp(g).cur0 = k; return true; };
+      cb.drop = g => { document.querySelectorAll('[data-cbc^="' + g + ':"]').forEach(e => e.removeAttribute('data-cbc')); delete cb.G[g]; return true; };
+      cb.split = g => { const out = [];
+        document.querySelectorAll('[data-cbc^="' + g + ':"]').forEach(e => { const g2 = String(cb.ng++);
+          e.setAttribute('data-cbc', g2 + ':t'); out.push({g: g2, kind: 'toggle', n: 1, labels: [(e.innerText || '').trim().slice(0, 60)]}); });
+        delete cb.G[g]; return out; };
+      cb.export = () => { const G = {};
+        const tpl = (g, k, b, h) => { const t = document.createElement('template'); t.setAttribute('data-cbt', g + ':' + k);
+          t.setAttribute('data-cbb', b); t.innerHTML = h; document.body.appendChild(t); };
+        document.querySelectorAll('template[data-cbt]').forEach(t => t.remove());
+        for (const g in cb.G) { const o = cb.G[g]; if (!Object.keys(o.st).length) continue;
+          G[g] = {kind: o.kind, base: o.base, st: o.st, cur: o.cur0 || '0'};
+          for (const bid in o.boxes) if (o.boxes[bid] !== null) tpl(g, 's', bid, o.boxes[bid]);
+          for (const k in o.tpl) tpl(g, k, o.tpl[k].b, o.tpl[k].h);
+        }
+        return {A: A.concat(['#text']), G}; };
+      return true;
+    }"""
+
+    LIVE_FIND_JS = r"""() => {
+      const cb = window.__cb;
+      const vis = e => { const r = e.getBoundingClientRect(); return r.width >= 6 && r.height >= 6 && (!e.checkVisibility || e.checkVisibility({visibilityProperty: true})); };
+      const lab = e => ((e.innerText || '').trim() || e.getAttribute('aria-label') || e.getAttribute('title') || '').replace(/\s+/g, ' ').trim();
+      const realLink = e => { const a = e.closest('a[href]'); if (!a) return false; const h = (a.getAttribute('href') || '').trim();
+                              return !!h && h[0] !== '#' && !/^javascript:/i.test(h); };
+      const BAD = /log ?out|sign ?(out|up|in)\b|delete|remove|submit|\bsend\b|share|copy|download|print all|upgrade|\bbuy\b|\bpay\b|invite|\badd\b|upload|feedback|subscribe|newsletter|translate|live chat|ask me|full ?-?screen|cookie|\bclose\b|dismiss|\bmenu\b|search|account|dashboard|interactive elements|play video|\bmute\b|captions|settings|\bseek\b|favou?rite|bookmark|assign|\bedit\b/i;
+      const OUT = e => !!e.closest('header, nav, footer, [role=banner], [role=navigation], [role=contentinfo], [role=dialog], [role=menu], [role=menubar], form, select, [data-cbc], [data-sg-slides], [aria-label="Chat Widget"], template');
+      const ptr = e => { try { return getComputedStyle(e).cursor === 'pointer'; } catch (x) { return false; } };
+      const clicky = e => !e.disabled && !realLink(e) && (e.tagName === 'BUTTON' || e.tagName === 'SUMMARY' ||
+          /^(button|tab|switch)$/.test(e.getAttribute('role') || '') || e.hasAttribute('aria-expanded') ||
+          e.hasAttribute('aria-controls') || e.tagName === 'A' || ptr(e));
+      const groups = [], used = new Set();
+      document.querySelectorAll('[data-cbc]').forEach(e => used.add(e));
+      const take = (kind, ctls, keys) => {
+        ctls = ctls.filter(c => !used.has(c));
+        if (!ctls.length) return null;
+        const g = String(cb.ng++);
+        ctls.forEach((c, k) => { used.add(c); c.setAttribute('data-cbc', g + ':' + (keys ? keys[k] : (kind === 'toggle' ? 't' : k))); });
+        const o = {g, kind, n: ctls.length, labels: keys || ctls.map(c => lab(c).slice(0, 60))};
+        groups.push(o); return o;
+      };
+      // 1. picture sliders: their dots, and their arrows
+      for (const s of document.querySelectorAll('.slick-slider, .swiper, .swiper-container, .splide, .glide, .flickity-enabled, .owl-carousel, [aria-roledescription=carousel]')) {
+        if (s.parentElement.closest('[data-cbslider]') || OUT(s) || !vis(s)) continue;
+        s.setAttribute('data-cbslider', '');
+        let scope = s;
+        for (let i = 0; i < 2 && scope.parentElement && scope.parentElement !== document.body; i++) {
+          if (scope.parentElement.querySelectorAll('.slick-slider, .swiper, .splide, .glide').length > 1) break;
+          scope = scope.parentElement; }
+        const dots = [...scope.querySelectorAll('[role=tablist] [role=tab], .slick-dots li > button, .swiper-pagination-bullet, .splide__pagination__page, .glide__bullet, .owl-dot, .flickity-page-dot')]
+            .filter(d => !used.has(d) && vis(d));
+        const desc = b => (typeof b.className === 'string' ? b.className : '') + ' ' + lab(b) + ' ' + (b.getAttribute('aria-label') || '');
+        const arrows = [...scope.querySelectorAll('button, [role=button], .slick-arrow, [class*=prev], [class*=next]')]
+            .filter(b => !used.has(b) && !dots.includes(b) && vis(b) && clicky(b) && !b.closest('.slick-slide, .swiper-slide'));
+        let prev = arrows.find(b => /prev|left|‹|←|back/i.test(desc(b)));
+        let next = arrows.find(b => b !== prev && /next|right|›|→|forward/i.test(desc(b)));
+        if (!prev && !next && arrows.length === 2) { prev = arrows[0]; next = arrows[1]; }
+        if (dots.length >= 2) {
+          const o = take('carousel', dots);
+          if (o) { if (prev) { prev.setAttribute('data-cbc', o.g + ':-'); used.add(prev); }
+                   if (next) { next.setAttribute('data-cbc', o.g + ':+'); used.add(next); } }
+        } else if (prev && next) {
+          const o = take('cycle', [next], ['+']);
+          if (o) { prev.setAttribute('data-cbc', o.g + ':-'); used.add(prev); }
+        }
+      }
+      // 2. numbered pages the site's script fills in (they have no addresses)
+      const byParent = new Map();
+      for (const e of document.querySelectorAll('body *')) {
+        if (e.children.length || used.has(e) || !/^\d{1,3}$/.test((e.textContent || '').trim())) continue;
+        if (!(ptr(e) || e.tagName === 'BUTTON') || realLink(e) || OUT(e) || !vis(e)) continue;
+        const p = e.parentElement; if (!byParent.has(p)) byParent.set(p, []); byParent.get(p).push(e);
+      }
+      for (const [p, els] of byParent) if (els.length >= 2) {
+        const o = take('pager', els, els.map(e => (e.textContent || '').trim()));
+        if (o) p.setAttribute('data-cbpager', o.g);
+      }
+      // 3. rows of tabs (also a row of video buttons), and single slide-down sections
+      const cands = [];
+      for (const e of document.querySelectorAll('button, summary, [role=tab], [role=button], [aria-expanded], [aria-controls], a:not([href]), a[href="#"], a[href=""], h1, h2, h3, h4, h5, h6, p, span, div, li, dt, label')) {
+        if (cands.length >= 150) break;
+        if (used.has(e) || !clicky(e) || OUT(e) || !vis(e)) continue;
+        if (e.closest('[data-cbslider], [data-cbpager], iframe, video, audio')) continue;
+        if (e.tagName === 'LABEL' && e.control) continue;
+        const par = e.parentElement;
+        if (!/^(BUTTON|SUMMARY)$/.test(e.tagName) && !e.getAttribute('role') && par && par !== document.body && ptr(par) && !realLink(par)) continue;
+        if (e.querySelector('a[href], input, select, textarea, iframe, video, button')) continue;
+        const t = lab(e);
+        if (!t || t.length > 90 || BAD.test(t)) continue;
+        if (e.getBoundingClientRect().height > 260) continue;          // a whole card, not a button
+        cands.push(e);
+      }
+      const sib = new Map();
+      cands.forEach(e => { const p = e.parentElement; if (!sib.has(p)) sib.set(p, []); sib.get(p).push(e); });
+      for (const [p, els] of sib) {
+        if (els.length >= 2 && els.length <= 12) take('set', els);
+        else els.forEach(e => take('toggle', [e]));
+      }
+      return groups;
+    }"""
+
+    def live_parts_on(self):
+        return not self.a.no_live_parts and (bool(self.site) or bool(self.a.live_parts))
+
+    def live_settle(self, page, most=2500):
+        """After a press: until the page stops changing (a slide-down that animates, a player
+        that loads)."""
+        self.calm(page, 900, 60)
+        end = time.monotonic() + most / 1000
+        last = None
+        while time.monotonic() < end:
+            try:
+                s = page.evaluate("() => window.__cb.stamp()")
+            except Exception:  # noqa: BLE001
+                return
+            if s == last:
+                return
+            last = s
+            page.wait_for_timeout(110)
+
+    def record_live_parts(self, page, url, depth):
+        try:
+            page.evaluate(self.LIVE_JS)
+            groups = page.evaluate(self.LIVE_FIND_JS) or []
+        except Exception as e:  # noqa: BLE001
+            log(f"  couldn't look for tabs and sections: {e}")
+            return None
+        end = time.monotonic() + max(10, self.a.live_budget)
+        kept, queue = 0, list(groups)
+        while queue:
+            grp = queue.pop(0)
+            res = False
+            if time.monotonic() < end:
+                try:
+                    res = self.record_group(page, url, depth, grp, end)
+                except Exception as e:  # noqa: BLE001
+                    if "another page" in str(e):
+                        log(f"  '{(grp.get('labels') or [''])[0][:40]}' goes to another page - noted as a page")
+                    res = False
+            if isinstance(res, list):          # not tabs after all: each one opens its own part
+                queue = res + queue
+                continue
+            if res:
+                kept += 1
+            else:
+                try:
+                    page.evaluate("(g) => window.__cb.drop(g)", grp["g"])
+                except Exception:  # noqa: BLE001
+                    pass
+        if not kept:
+            return None
+        try:
+            data = page.evaluate("() => window.__cb.export()")
+        except Exception:  # noqa: BLE001
+            return None
+        n = len((data or {}).get("G") or {})
+        if n:
+            log(f"  {n} tab set(s), slide-down section(s), slider(s) and video button(s) recorded - they work offline")
+        return data
+
+    def record_group(self, page, url, depth, grp, end):
+        g, kind, start = str(grp["g"]), grp["kind"], page.url
+        ev = page.evaluate
+
+        def press(k, label=False):
+            if not ev("([g, k]) => window.__cb.press(g, k)", [g, k]):
+                return False
+            self.live_settle(page, 4000 if kind == "pager" else 2500)
+            if not self.same_page(page.url, start):
+                self.note_page(page.url, start, depth)
+                self.back_to(page, start)
+                raise RuntimeError("it went to another page")
+            return True
+
+        def rec(k):
+            return ev("([g, k]) => window.__cb.rec(g, k)", [g, k]) or {}
+
+        def seen():                            # a player or links that only this state shows
+            self.note_players(page, url)
+            self.note_wistia(page, url)
+            self.record_found(self.collect(self.link_frames(page)), url, depth)
+
+        ev("([g, kind]) => window.__cb.begin(g, kind)", [g, kind])
+        if kind == "toggle":
+            if not press("t"):
+                return False
+            r = rec("1")
+            if not r.get("changed"):
+                return False
+            seen()
+            ev("(g) => window.__cb.restore(g)", g)
+            self.live_settle(page, 800)
+            return True
+        if kind in ("set", "carousel"):
+            changed, prev_ids, k0 = 0, None, None
+            for k in range(grp["n"]):
+                if time.monotonic() > end:
+                    break
+                if not press(str(k)):
+                    continue
+                r = rec(str(k))
+                ids = set(r.get("ids") or [])
+                if kind == "set" and prev_ids and prev_ids <= ids and len(ids) > len(prev_ids) and not r.get("structural"):
+                    ev("(g) => window.__cb.restore(g)", g)
+                    self.live_settle(page, 800)
+                    return ev("(g) => window.__cb.split(g)", g)
+                prev_ids = ids
+                if r.get("changed"):
+                    changed += 1
+                    seen()
+                    if kind == "set" and time.monotonic() < end:   # parts only this tab shows
+                        try:
+                            inner = ev(self.LIVE_FIND_JS) or []
+                        except Exception:  # noqa: BLE001
+                            inner = []
+                        for sub in inner:
+                            ok = False
+                            try:
+                                ok = self.record_group(page, url, depth, sub, end)
+                            except Exception:  # noqa: BLE001
+                                ok = False
+                            if isinstance(ok, list):
+                                for t in ok:
+                                    try:
+                                        self.record_group(page, url, depth, t, end)
+                                    except Exception:  # noqa: BLE001
+                                        pass
+                            elif not ok:
+                                ev("(g) => window.__cb.drop(g)", sub["g"])
+                elif k0 is None:
+                    k0 = str(k)
+            if k0 is not None:
+                press(k0)
+            if not ev("(g) => window.__cb.isS0(g)", g):
+                ev("(g) => window.__cb.restore(g)", g)
+            ev("([g, k]) => window.__cb.setCur(g, k)", [g, k0 or "0"])
+            return changed > 0
+        if kind == "cycle":
+            changed = 0
+            for j in range(1, 25):
+                if time.monotonic() > end or not press("+"):
+                    break
+                if ev("(g) => window.__cb.sameStart(g)", g):
+                    break
+                r = rec(str(j))
+                if not r.get("changed"):
+                    break
+                changed += 1
+            ev("(g) => window.__cb.restore(g)", g)
+            return changed > 0
+        if kind == "pager":
+            done, todo, changed, first = set(), list(grp.get("labels") or []), 0, None
+            while todo and len(done) < 40 and time.monotonic() < end:
+                lab = todo.pop(0)
+                if lab in done:
+                    continue
+                done.add(lab)
+                ev("(g) => window.__cb.markPager(g)", g)
+                if not press(lab):
+                    continue
+                r = rec(lab)
+                if r.get("changed"):
+                    changed += 1
+                    seen()
+                elif first is None:
+                    first = lab
+                for l2 in ev("(g) => window.__cb.markPager(g)", g) or []:
+                    if l2 not in done and l2 not in todo:
+                        todo.append(l2)
+            ev("(g) => window.__cb.markPager(g)", g)
+            if first:
+                press(first)
+            if not ev("(g) => window.__cb.isS0(g)", g):
+                ev("(g) => window.__cb.restore(g)", g)
+            ev("([g, k]) => window.__cb.setCur(g, k)", [g, first or "1"])
+            return changed > 0
+        return False
+
+    def add_live(self, url, name, data):
+        """The recorded parts, and the small script that plays them back, into the offline copy."""
+        f = self.offline_dir(url) / name
+        if not f.exists():
+            return
+        blob = json.dumps(data or {"A": [], "G": {}}, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
+        self.add_snippet(f, f"<script data-cb-live>window.__cbLive={blob};{LIVE_RUNTIME}</script>", "data-cb-live")
+
+    # ---------- Genially presentations (in a frame, from genially.com) ----------
+    GENIALLY_FRAMES_JS = r"""() => [...document.querySelectorAll('iframe[src]')].map(f => {
+        let title = '', e = f;
+        for (let d = 0; e && d < 6 && !title; d++, e = e.parentElement) {
+          let s = e.previousElementSibling;
+          for (let j = 0; s && j < 3 && !title; j++, s = s.previousElementSibling) {
+            const h = s.matches('h1,h2,h3,h4,h5,h6') ? s : s.querySelector('h1,h2,h3,h4,h5,h6');
+            if (h && /\S/.test(h.innerText || '')) title = h.innerText.trim();
+          }
+        }
+        let u = ''; try { u = new URL(f.getAttribute('src'), document.baseURI).href; } catch (x) {}
+        return {src: u, title: title || f.getAttribute('title') || ''};
+      })"""
+    GENIALLY_STATE_JS = r"""() => {
+      const hs = [...document.querySelectorAll('h1, [role=heading][aria-level="1"]')].map(e => (e.textContent || '').trim());
+      const h = hs.find(t => /^page\s+\d+\s+of\s+\d+/i.test(t)) || '';
+      const m = h.match(/^page\s+(\d+)\s+of\s+(\d+)/i);
+      const dlg = [...document.querySelectorAll('[role=dialog]')].filter(d => d.getBoundingClientRect().width > 4);
+      const main = document.querySelector('main') || document.body;
+      const text = (main.innerText || '').split('\n').map(s => s.trim()).filter(s => s.length > 1).join('\n');
+      let hh = 0; const add = t => { for (let i = 0; i < t.length; i++) hh = (hh * 31 + t.charCodeAt(i)) | 0; };
+      add(text); for (const e of main.querySelectorAll('[style]')) add(e.getAttribute('style') || '');
+      main.querySelectorAll('img').forEach(e => add(e.currentSrc || ''));
+      const sig = dlg.length + '|' + hh;
+      return {n: m ? +m[1] : 0, total: m ? +m[2] : 0, name: h.replace(/^page\s+\d+\s+of\s+\d+,?\s*/i, '').trim(),
+              text, dialogs: dlg.length, dtext: dlg.map(d => d.innerText || '').join('\n').trim(), sig};
+    }"""
+    GENIALLY_SPOTS_JS = r"""() => {
+      document.querySelectorAll('[data-cbg]').forEach(e => e.removeAttribute('data-cbg'));
+      const out = []; let i = 0; const W = innerWidth, H = innerHeight;
+      const vis = e => { const r = e.getBoundingClientRect(); return r.width >= 4 && r.height >= 4 && r.bottom > 0 && r.right > 0 && r.top < H && r.left < W; };
+      const lab = e => (e.getAttribute('aria-label') || e.innerText || '').replace(/\s+/g, ' ').trim();
+      const main = document.querySelector('main') || document.body;
+      for (const b of main.querySelectorAll('button, [role=button], a[href]')) {
+        if (!vis(b) || b.closest('[role=dialog]')) continue;
+        const L = lab(b); let kind = 'pop';
+        if (/go to the next page/i.test(L)) kind = 'next';
+        else if (/go to the previous page/i.test(L)) kind = 'prev';
+        else if (/go to (the )?first page/i.test(L)) kind = 'first';
+        else if (/^bullet \d+$/i.test(L)) kind = 'bullet';
+        else if (/(bullet \d+\s*){2,}/i.test(L)) continue;          // the row of dots itself
+        else if (b.tagName === 'A' && /^https?:/i.test(b.getAttribute('href') || '')) kind = 'link';
+        const r = b.getBoundingClientRect();
+        b.setAttribute('data-cbg', String(i));
+        out.push({i, kind, label: L.slice(0, 80), href: b.tagName === 'A' ? b.href : '',
+                  x: r.left / W, y: r.top / H, w: r.width / W, h: r.height / H});
+        i++;
+      }
+      return out;
+    }"""
+
+    def note_genially(self, page, url):
+        """Genially presentations shown in frames: each is listed (once) and stepped through in
+        step 3, page by page, in a window of its own."""
+        if self.a.no_slides:
+            return
+        try:
+            frames = page.evaluate(self.GENIALLY_FRAMES_JS) or []
+        except Exception:  # noqa: BLE001
+            return
+        seen = set()
+        for f in frames:
+            fsrc = f.get("src") or ""
+            if not fsrc.startswith("http") or fsrc in seen or urlparse(fsrc).netloc.lower() in self.allowed_hosts:
+                continue
+            seen.add(fsrc)
+            n, name = 0, ""
+            for fr in page.frames:
+                if (fr.url or "").split("?")[0].split("#")[0] == fsrc.split("?")[0].split("#")[0]:
+                    try:
+                        st = fr.evaluate(self.GENIALLY_STATE_JS) or {}
+                        n, name = st.get("total") or 0, st.get("name") or ""
+                    except Exception:  # noqa: BLE001
+                        pass
+                    break
+            if not is_genially(fsrc) and not n:      # Genially on a domain of its own: known by its pages
+                continue
+            title = re.sub(r"^(interactive )?presentation\s*:\s*", "", f.get("title") or "", flags=re.I).strip()
+            title = title or re.sub(r"_\d+$", "", name) or "Presentation"
+            it = self.add_deck_item(url, None, {"kind": "genially", "frame": fsrc}, f"genially\n{fsrc}", n)
+            if it is not None:
+                it["name"] = f"presentation: {title[:60]}" + (f" ({n} slides)" if n else "")
+                it["deck_title"] = title[:80]
+
+    def g_state(self, pg):
+        try:
+            return pg.evaluate(self.GENIALLY_STATE_JS) or {}
+        except Exception:  # noqa: BLE001
+            return {}
+
+    def g_press(self, pg, i, changed):
+        """Press a marked Genially button: its picture first, then the button, then by script -
+        a see-through layer often lies over its buttons - until changed() says it worked."""
+        sel = f'[data-cbg="{i}"]'
+        try:
+            pic = pg.locator(f"{sel} img, {sel} svg").count() > 0
+        except Exception:  # noqa: BLE001
+            pic = False
+        script = lambda: pg.evaluate("(s) => { const e = document.querySelector(s); if (e) e.click(); }", sel)
+        if pic:
+            tries = (lambda: pg.locator(f"{sel} img, {sel} svg").first.click(timeout=2000),
+                     lambda: pg.locator(sel).first.click(timeout=2000),
+                     lambda: pg.locator(sel).first.click(timeout=2000, force=True), script)
+        else:
+            tries = (script, lambda: pg.locator(sel).first.click(timeout=2000),
+                     lambda: pg.locator(sel).first.click(timeout=2000, force=True))
+        for t in tries:
+            try:
+                t()
+            except Exception:  # noqa: BLE001
+                continue
+            for _ in range(12):
+                pg.wait_for_timeout(120)
+                if changed():
+                    self.g_top(pg)
+                    return True
+        self.g_top(pg)
+        return False
+
+    @staticmethod
+    def g_top(pg):
+        """The presentation fills the window: a click that scrolled it is put back."""
+        try:
+            pg.evaluate("() => { window.scrollTo(0, 0); document.querySelectorAll('main, body, html').forEach(e => { e.scrollTop = 0; e.scrollLeft = 0; }); }")
+        except Exception:  # noqa: BLE001
+            pass
+
+    def g_find(self, pg, spot):
+        """The same button again after the page was redrawn (its number may have changed)."""
+        self.g_top(pg)
+        try:
+            now = pg.evaluate(self.GENIALLY_SPOTS_JS) or []
+        except Exception:  # noqa: BLE001
+            return None
+        for s in now:
+            if s["kind"] == spot["kind"] and s["label"] == spot["label"] and abs(s["x"] - spot["x"]) < 0.02 \
+                    and abs(s["y"] - spot["y"]) < 0.02:
+                return s["i"]
+        return None
+
+    def g_close(self, pg, before):
+        for how in ("close", "escape", "again"):
+            try:
+                if how == "close":
+                    pg.locator('[role=dialog] [aria-label*="close" i], [role=dialog] button').first.click(timeout=1500, force=True)
+                elif how == "escape":
+                    pg.keyboard.press("Escape")
+                else:
+                    pg.mouse.click(5, 5)
+            except Exception:  # noqa: BLE001
+                continue
+            for _ in range(10):
+                pg.wait_for_timeout(150)
+                st = self.g_state(pg)
+                if not st.get("dialogs") and st.get("sig") == before:
+                    return True
+            if not self.g_state(pg).get("dialogs"):
+                return True
+        return False
+
+    def g_back(self, pg, n):
+        """Back to page n after a button went elsewhere."""
+        for _ in range(6):
+            st = self.g_state(pg)
+            if st.get("n") == n:
+                return True
+            spots = pg.evaluate(self.GENIALLY_SPOTS_JS) or []
+            want = "prev" if st.get("n", 0) > n else "next"
+            s = next((x for x in spots if x["kind"] == want), None)
+            if not s:
+                return False
+            cur = st.get("n")
+            self.g_press(pg, s["i"], lambda: self.g_state(pg).get("n") != cur)
+        return self.g_state(pg).get("n") == n
+
+    def g_extras(self, pg, p, spots):
+        """Every picture that opens big, window that opens and gallery dot on one page."""
+        ex, out, n = [], [], 0
+        base_sig = self.g_state(pg).get("sig")
+        for s in spots:
+            if s["kind"] in ("next", "prev", "first", "link"):
+                out.append({k: s[k] for k in ("kind", "label", "href", "x", "y", "w", "h")})
+                continue
+            if self.a.no_hotspots or n >= self.a.max_hotspots:
+                continue
+            i = self.g_find(pg, s)
+            if i is None:
+                continue
+            st0 = self.g_state(pg)
+            if not self.g_press(pg, i, lambda: (lambda st: st.get("sig") != st0.get("sig") or st.get("n") != st0.get("n"))(self.g_state(pg))):
+                continue
+            pg.wait_for_timeout(650)
+            st = self.g_state(pg)
+            spot = {k: s[k] for k in ("kind", "label", "x", "y", "w", "h")}
+            if st.get("n") and st.get("n") != st0.get("n"):           # it goes to another page
+                spot.update(kind="goto", page=st["n"])
+                out.append(spot)
+                if not self.g_back(pg, st0.get("n")):
+                    break
+                continue
+            pg.mouse.move(1, 1)
+            self.g_top(pg)
+            shot = pg.screenshot(type="jpeg", quality=90)
+            ex.append(("", st.get("dtext") or st.get("text") or "", shot, s["label"] or f"element {len(ex) + 1}"))
+            spot.update(kind="state" if s["kind"] == "bullet" else "pop", img=len(ex) - 1)
+            out.append(spot)
+            n += 1
+            if s["kind"] != "bullet" and st.get("dialogs"):
+                self.g_close(pg, st0.get("sig"))
+        first = next((s for s in spots if s["kind"] == "bullet"), None)
+        if first is not None:                                          # galleries back to their start
+            i = self.g_find(pg, first)
+            if i is not None and self.g_state(pg).get("sig") != base_sig:
+                self.g_press(pg, i, lambda: self.g_state(pg).get("sig") == base_sig)
+        return ex, out
+
+    def capture_genially(self, page, ctx, it, folder):
+        """Step 3 for a Genially presentation: open it in a window of its own, the size it was
+        made for, and go through it with its own buttons from 'Page 1 of N' to the last page."""
+        url = it["page"]
+        fsrc = (it.get("deck") or {}).get("frame") or ""
+        key = normalize(fsrc) or fsrc
+        done = self.flags.setdefault("genially_done", {})
+        known = done.get(key)
+        if known and (self.out / known["path"]).exists():
+            self.flags.setdefault("frame_map", {})[key] = known["view"]
+            log("  the same presentation as on another page - saved once, shown here too")
+            return {"path": known["path"], "kind": "slides", "bytes": (self.out / known["path"]).stat().st_size,
+                    "page": url, "slides": known.get("slides", 0), "same_as": known.get("page")}
+        pg = ctx.new_page()
+        try:
+            pg.set_viewport_size({"width": 1280, "height": 720})
+            pg.goto(fsrc, wait_until="domcontentloaded", timeout=90000, referer=url)
+            self.settle(pg)
+            st = {}
+            for _ in range(80):
+                st = self.g_state(pg)
+                if st.get("total"):
+                    break
+                pg.wait_for_timeout(250)
+            if not st.get("total"):
+                raise NotAFile("the presentation didn't open")
+            total = min(int(st["total"]), self.a.max_slides)
+            slides, extras, pages = [], [], []
+            for p in range(1, total + 1):
+                pg.wait_for_timeout(self.a.slide_wait)
+                pg.mouse.move(1, 1)
+                self.g_top(pg)
+                st = self.g_state(pg)
+                shot = pg.screenshot(type="jpeg", quality=90)
+                slides.append((f"genially:{st.get('n')}#{len(shot)}", st.get("text") or "", shot))
+                try:
+                    spots = pg.evaluate(self.GENIALLY_SPOTS_JS) or []
+                except Exception:  # noqa: BLE001
+                    spots = []
+                ex, out = self.g_extras(pg, p, spots)
+                extras.append(ex)
+                pages.append(out)
+                if p >= total:
+                    break
+                nxt = next((s for s in (pg.evaluate(self.GENIALLY_SPOTS_JS) or []) if s["kind"] == "next"), None)
+                if not nxt:
+                    log(f"  the presentation ends at page {p} (it says {total})")
+                    break
+                if not self.g_press(pg, nxt["i"], lambda: (self.g_state(pg).get("n") or 0) > p):
+                    log(f"  couldn't get past page {p} of {total}")
+                    break
+        finally:
+            self.close_page(pg)
+        if not self.reserve_download():
+            raise LimitReached()
+        title = it.get("deck_title") or re.sub(r"^presentation:\s*|\s*\(\d+ slides\)$", "", it.get("name") or "").strip() \
+            or "Presentation"
+        deck = len(self.decks_done.setdefault(url, [])) + 1
+        self.decks_done[url].append(f"genially:{key}")
+        res = self.write_slides(slides, folder, url, title, deck, extras, it, inline=True)
+        d = self.deck_dir(folder, url, deck, title)
+        view = []
+        for p, out in enumerate(pages, 1):
+            spots = []
+            for s in out:
+                s = dict(s)
+                if "img" in s:
+                    s["img"] = f"slide {p:03d} - interactive {s['img'] + 1}.jpg"
+                spots.append(s)
+            view.append({"img": f"slide {p:03d}.jpg", "spots": spots})
+        html = (GENIALLY_VIEWER_HTML.replace("__TITLE__", htmllib.escape(title)).replace("__AR__", "16/9")
+                .replace("__PAGES__", json.dumps(view, ensure_ascii=False).replace("</", "<\\/")))
+        (d / "view.html").write_text(html, "utf-8")
+        rel = str((d / "view.html").relative_to(self.out))
+        self.flags.setdefault("frame_map", {})[key] = rel
+        if res and res.get("path"):
+            done[key] = {"path": res["path"], "view": rel, "page": url, "slides": len(slides)}
+        return res
+
     def capture_deck(self, page, ctx, it, folder):
         """Step 3: step through a presentation and save it (counts as one download)."""
+        dk = (it.get("deck") or {}).get("kind")
+        if dk == "genially":
+            return self.capture_genially(page, ctx, it, folder)
+        if dk == "kapow-pm" and self.site and hasattr(self.site, "capture_pm"):
+            return self.site.capture_pm(page, ctx, it, folder)
         url = it["page"]
         pg, fr, det, popup = self.open_deck(page, ctx, it)
         try:
@@ -5006,7 +6081,7 @@ class Grabber:
         dirs[str(d.relative_to(self.out))] = key
         return d
 
-    def write_slides(self, slides, folder, url, title, deck, extras=None, it=None):
+    def write_slides(self, slides, folder, url, title, deck, extras=None, it=None, inline=False):
         """Every slide as a picture (plus what its interactive elements show), all the text, one
         PDF of everything, and an offline viewer that the presentation's own buttons open."""
         extras = extras or [[] for _ in slides]
@@ -5057,6 +6132,13 @@ class Grabber:
                     .replace("__SLIDES__", json.dumps([self.rel_url(p, odir) for p in pictures]))
                     .replace("__LABELS__", json.dumps(labels)))
             (odir / vname).write_text(html, "utf-8")
+        if not self.a.no_offline and not inline:
+            odir = self.offline_dir(url)
+            vname = "slides.html" if deck == 1 else f"slides_{deck}.html"
+            info = (it or {}).get("deck") or {}
+            tab = (it or {}).get("tab")
+            view = "index.html" if tab is None else \
+                (self.page_index.get(url, {}).get("tabfiles") or {}).get(str(tab), f"tab_{tab + 1}.html")
             btn = (f'<a href="{vname}" data-sg-slides-btn="{vname}" style="position:fixed;right:18px;'
                    f'bottom:{18 + 56 * (deck - 1)}px;z-index:2147483647;background:#1a73e8;color:#fff;'
                    f'font:600 15px system-ui,sans-serif;padding:12px 18px;border-radius:24px;'
@@ -5922,7 +7004,8 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
 </main><script>{TODO_JS}</script></body></html>""", "utf-8")
         return rows
 
-    def process_page(self, page, ctx, url, parent, depth, final=None, fp=None):
+    def process_page(self, page, ctx, url, parent, depth, final=None, fp=None, kind="page"):
+        quiet = kind == "presentation"           # an app page whose buttons change the account
         raw = (page.title() or "").strip()
         if not re.search(r"\w", raw):
             try:
@@ -5953,7 +7036,7 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
             log(f"  could not save the page HTML: {e}")
         self.screenshot(page, folder / "screenshot.png")
         tabs = []
-        if not self.a.no_tabs:
+        if not self.a.no_tabs and not quiet and not self.live_parts_on():
             try:
                 tabs = page.evaluate(self.TABS_MARK_JS)
             except Exception:  # noqa: BLE001
@@ -5966,6 +7049,11 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
             self.play_videos(page)
             self.harvest(page, url, folder)
 
+        live = None
+        if not quiet and self.live_parts_on():
+            self.page_progress(20, "tabs, slide-down sections, sliders and video buttons")
+            live = self.record_live_parts(page, url, depth)
+
         self.page_progress(25, "offline copy")
         # 2. offline copy of this view
         try:
@@ -5973,11 +7061,13 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
         except Exception:  # noqa: BLE001
             views = {}
         self.add_snap(entry, self.snapshot(page, url, "index.html"))
+        if (live or self.site) and not self.a.no_offline:
+            self.add_live(url, "index.html", live)
 
         self.page_progress(30, "download buttons")
         # 3. download buttons, download menus, video buttons: what do they give?
         btn = {"tried": set(), "parents": {}}
-        if not self.a.no_buttons:
+        if not self.a.no_buttons and not quiet:
             self.discover_buttons(page, ctx, url, depth, btn, None)
             self.harvest(page, url, folder)
 
@@ -6039,7 +7129,11 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
             try:
                 if tabs:
                     self.open_tab(page, url, depth, 0)
-                self.note_presentation(page, ctx, url, None)
+                if self.site and self.site.note_decks(page, url, kind):
+                    slide_tabs = []                # the site's agent knows its presentations
+                else:
+                    self.note_genially(page, url)
+                    self.note_presentation(page, ctx, url, None)
                 for k in slide_tabs:
                     page.goto(url, wait_until="domcontentloaded", timeout=90000)   # untouched presentation
                     self.settle(page)
@@ -6055,7 +7149,7 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
 
         self.page_progress(85, "other buttons and cards")
         # 7. other clickable things (cards, 'Read more' buttons): where do they lead?
-        if not self.a.no_explore:
+        if not self.a.no_explore and not quiet:
             try:
                 first_view = next(iter(views), None)
                 try:                                      # nothing changed it: no need to load it again
@@ -6328,8 +7422,14 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
         if fp0:
             self.prints.setdefault("0" + fp0, url)
         self.sync_cookies(ctx)
+        kind = "page"
+        if self.site:
+            try:
+                kind = self.site.prepare(page, url, depth) or "page"
+            except Exception:  # noqa: BLE001
+                kind = "page"
         try:
-            self.process_page(page, ctx, url, parent, depth, fp=fp)
+            self.process_page(page, ctx, url, parent, depth, fp=fp, kind=kind)
         except KeyboardInterrupt:
             raise
         except Exception as e:  # noqa: BLE001
@@ -6486,6 +7586,16 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
         if not self.a.no_sitemap and not self.flags.get("sitemaps"):
             self.read_sitemaps()
             self.flags["sitemaps"] = True
+        if self.site and not self.flags.get("site_seeded"):
+            try:
+                n = self.site.seed()
+                if n:
+                    log(f"The {self.site.name} agent: the site lists {n} more page(s) - all of them are visited.")
+            except KeyboardInterrupt:
+                raise
+            except Exception as e:  # noqa: BLE001
+                log(f"  couldn't read the site's list of pages: {e}")
+            self.flags["site_seeded"] = True
         STOP.halt.clear()
         self.need_signin, self.retried, self.mapped_n = None, set(), 0
         self.save_session(ctx)                       # every agent starts signed in
@@ -7470,6 +8580,11 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         page.goto(target, wait_until="domcontentloaded", timeout=90000)
         self.settle(page)
         self.load_everything(page, target, 0)
+        if self.site:                                 # the page as the site's agent first saw it
+            try:
+                self.site.prepare(page, target, 0)
+            except Exception:  # noqa: BLE001
+                pass
         if via.get("tab") is not None:
             self.open_tab(page, target, 0, via["tab"])
         self.pending_dl.clear()
@@ -7638,6 +8753,10 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                 put(e["url"], f, True)
                 if e.get("final"):
                     put(e["final"], f, True)
+        for u, rel in (self.flags.get("frame_map") or {}).items():   # a presentation shown in a frame:
+            f = self.out / rel                                         # its saved copy, in the same place
+            if f.exists():
+                put(u, f, True)
         return idx
 
     def page_addresses(self):
@@ -9069,6 +10188,17 @@ def main():
                     help="Don't try cards / 'Read more' buttons that aren't links")
     ap.add_argument("--no-tabs", action="store_true", help="Don't open tabs on pages")
     ap.add_argument("--no-slides", action="store_true", help="Don't save presentations")
+    ap.add_argument("--site-agent", default="auto",
+                    help="Which site's own agent to use: auto (by the address), kapow, or none")
+    ap.add_argument("--no-site-agent", action="store_true",
+                    help="Don't use what CEREBRO knows about this particular site (e.g. Kapow)")
+    ap.add_argument("--live-parts", action="store_true",
+                    help="On any site: record tabs, slide-down sections, sliders and video buttons so they "
+                         "work in the offline copy (on by itself for sites CEREBRO knows)")
+    ap.add_argument("--no-live-parts", action="store_true",
+                    help="Don't record tabs, slide-down sections, sliders and video buttons")
+    ap.add_argument("--live-budget", type=int, default=150,
+                    help="Most seconds spent recording one page's tabs, sections and sliders")
     ap.add_argument("--no-sitemap", action="store_true", help="Don't read the site's sitemap")
     ap.add_argument("--no-source", action="store_true",
                     help="Don't save page source / background data (Inspect > Network)")

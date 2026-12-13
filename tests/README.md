@@ -16,3 +16,12 @@ python tests/check.py --site "--subjects 4 --units 3 --lessons 4 --fail 8 --cut 
 ```
 
 These are the three runs in the README's speed table. Add `--old path/to/an/older/cerebro.py` to run another version against the same site. On a computer without a screen, set `CEREBRO_BROWSER` to a Chrome or Chromium to use that browser.
+
+## Kapow's agent
+
+`kapow_site.py` is a small copy of how Kapow's pages are built (from going through the real site signed in): lessons with Watch / Have ready / Print / Teacher knowledge tabs, a Watch box whose Teacher / Learner buttons swap one player, Print links through `file-download.php?file=...`, "Download all resources" as a script link to `/`, slide-down sections, a sidebar whose parts open on their own, a pupils' work slider, a Genially-style presentation from another host ("Page N of M", a see-through layer over its buttons, a gallery, pictures and a window that open big), presentation-mode pages with a slide chooser that must never be pressed, a Resources page whose numbered pages are filled in by its script, the site's list of pages at `/wp-json/wp/v2/...`, a cookie banner, a connection check and a live chat. `/_stats` counts what must never be visited or pressed.
+
+```bash
+python tests/kapow_check.py      # runs CEREBRO with --site-agent kapow and checks every part (about 2 minutes)
+python tests/kapow_offline.py    # opens that offline copy with no network and uses it like a person would
+```

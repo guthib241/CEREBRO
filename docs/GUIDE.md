@@ -336,6 +336,13 @@ Available offline**. Everything is then kept on your laptop as well as in Drive.
 In the offline copy:
 * links and menus work, **tabs and section buttons switch** (Watch, Print, Extend and
   explore …), and **"Read more" buttons and cards** open their pages
+* on sites CEREBRO knows (Kapow), or with `--live-parts`, everything a page's own script opens
+  and closes works **exactly as on the site**: the same tab is open first, sections slide down and
+  up, "Show all" turns into "Show less", the pupils' work slider moves with its arrows and dots,
+  the Teacher / Learner video buttons swap in the saved video, and numbered result pages change
+* a **Genially presentation sits in the page where it was**: its own arrows turn the pages, a
+  picture opens big when clicked, gallery dots show their pictures, and the ☝ button shows what
+  can be clicked
 * **Download and Print buttons open the saved file**; a download menu shows its saved versions
 * the site's own videos play from the saved copies
 * a presentation's own **Get started** and full-screen buttons, and the blue **▶ Slides**
@@ -370,6 +377,31 @@ folder; they're safe to delete.
 * Only pages on the same website are copied. Other websites are listed, not visited.
 * Rarely, a site counts a download as soon as a button *asks* for the file's link. On such a
   site, mapping may use a few downloads of your allowance.
+
+## Kapow: what its own agent does
+
+Give CEREBRO the Kapow start page (for example `https://www.kapowinternational.com/dashboard/`) and
+sign in as usual. It recognises the site and switches on what it knows about it:
+
+1. **Every page.** It reads the site's own list of pages (lessons, presentation-mode pages,
+   resources, CPD videos, collections, toolkits, FAQs), so nothing behind a numbered button or a
+   menu is missed. The subjects your account can't open are listed as walled, not saved.
+2. **Lesson pages.** It closes the cookie banner (necessary cookies only), the tour and the
+   connection check, presses every tab (lessons don't all have the same ones), both video buttons,
+   every slide-down section and the pupils' work slider once, and records what each changes. The
+   Print tab's files are fetched straight from where `file-download.php` points, under their real
+   names. Header **Download** and **Download all resources** give their packs.
+3. **Presentations.** Each Genially deck ("Page 1 of 5") is opened on its own, 1280 × 720, and
+   turned with its own buttons to the last page. On each page it opens every picture, window and
+   gallery dot and keeps a picture of each. You get a PDF of all pages, the text, and the
+   presentation in place in the offline lesson. A deck used on several lessons is saved once.
+4. **Presentation mode.** "Prepare your lesson → Go to step 2 → Start teaching", then every
+   slide, with the LI / SC / A-Z overlays. The slide chooser is never touched (it changes what
+   your class sees).
+5. **Never touched:** account and subscription pages, Add colleagues, the connection test,
+   Upgrade, Send us feedback, the newsletter, Share and Copy link, the live chat.
+
+`--site-agent none` turns it off.
 
 ## 9. Advanced options
 
@@ -420,6 +452,10 @@ python cerebro.py https://site.com/dashboard --login-url https://site.com/login 
 | `--min-image-bytes N` | `0` | Skip images smaller than this, e.g. `3000` to drop tiny icons |
 | `--rclone REMOTE` | none | Upload with rclone when finished, e.g. `gdrive:SiteBackup` |
 | `--no-buttons` `--no-explore` `--no-tabs` `--no-slides` `--no-sitemap` | off | Skip that part of mapping |
+| `--site-agent NAME` | `auto` | Use what CEREBRO knows about a particular site: `auto` (by its address), `kapow`, or `none` |
+| `--live-parts` | on for sites it knows | On any other site too: record tabs, slide-down sections, sliders, video buttons and numbered pages so they work offline exactly as on the site |
+| `--no-live-parts` | off | Don't record them |
+| `--live-budget S` | `150` | Most seconds spent recording one page's tabs, sections and sliders |
 | `--no-source` | off | Don't save page source and background data |
 | `--no-offline` | off | Skip the offline website and just save the content |
 | `--no-images` `--no-videos` `--no-screenshots` | off | Leave those out |

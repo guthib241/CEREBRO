@@ -1,0 +1,133 @@
+"""Runs CEREBRO's Kapow agent against tests/kapow_site.py and checks every part of the result.
+
+    python3 tests/kapow_check.py [CEREBRO_PY] [OUT_DIR] [PORT]
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+here = Path(__file__).resolve().parent
+prog = Path(sys.argv[1] if len(sys.argv) > 1 else here.parent / "cerebro.py").resolve()
+out = Path(sys.argv[2] if len(sys.argv) > 2 else "/tmp/kapow-out").resolve()
+port = sys.argv[3] if len(sys.argv) > 3 else "8765"
+import tempfile
+launcher = Path(tempfile.gettempdir()) / "cerebro_kapow_launch.py"
+launcher.write_text('''import runpy, sys
+from playwright.sync_api._generated import BrowserType
+_l = BrowserType.launch
+def launch(self, *a, **k):
+    import os
+    if os.path.exists("/usr/bin/google-chrome"):
+        k.setdefault("executable_path", "/usr/bin/google-chrome")
+    k["headless"] = True
+    return _l(self, *a, **k)
+BrowserType.launch = launch
+s = sys.argv[1]; sys.argv = [s] + sys.argv[2:]
+runpy.run_path(s, run_name="__main__")
+''')
+if out.exists():
+    subprocess.run(["rm", "-rf", str(out), str(out) + "-private"])
+env = dict(os.environ, SITE_USER="teacher@example.com", SITE_PASS="secret", NO_COLOR="1", NO_PROXY="127.0.0.1,localhost", no_proxy="127.0.0.1,localhost",
+           PYTHONUNBUFFERED="1", CEREBRO_PRIVATE_DIR=str(out) + "-private")
+site = subprocess.Popen([sys.executable, str(here / "kapow_site.py"), port], env=env)
+time.sleep(1.0)
+try:
+    t0 = time.monotonic()
+    cmd = [sys.executable, str(launcher), str(prog), f"http://localhost:{port}/", "--out", str(out), "--headless",
+           "--site-agent", "kapow", "--no-screenshots", "--agents", "1", "--slide-wait", "300",
+           "--auto-login", "--login-url", f"http://localhost:{port}/login"]
+    with open(str(out) + ".log", "w") as lf:
+        r = subprocess.run(cmd, input="\n" * 30, text=True, stdout=lf, stderr=subprocess.STDOUT, env=env, timeout=1500)
+    took = time.monotonic() - t0
+    stats = json.loads(urllib.request.urlopen(f"http://localhost:{port}/_stats").read())
+finally:
+    site.terminate()
+
+log = Path(str(out) + ".log").read_text(errors="replace")
+state = json.loads((out / "_agent_state" / "progress.json").read_text())
+items = list(state["items"].values())
+saved = [i for i in items if i["status"] == "saved"]
+pages = {p["url"] for p in state["pages"]}
+off = out / "offline"
+fails = []
+
+
+def check(ok, what):
+    print(("  ok   " if ok else "  FAIL ") + what)
+    if not ok:
+        fails.append(what)
+
+
+print(f"exit {r.returncode}, {took:.0f} s, {len(pages)} pages, {len(saved)} files saved")
+base = f"http://localhost:{port}"
+for u in ("/", "/unit", "/unit/lesson-1", "/unit/lesson-2", "/unit/lesson-1/lesson-1", "/unit/lesson-2/lesson-2",
+          "/subject-planning", "/featured_documents/vocab-display", "/featured_documents/display-s5",
+          "/featured_documents/only-on-page-3"):
+    check(any(p.rstrip("/") == (base + u).rstrip("/") for p in pages), f"page visited: {u}")
+check(stats["wrapper"] == 0, f"the download wrapper was never needed ({stats['wrapper']})")
+check(stats["account"] == 0 and stats["cct"] == 0 and stats["signup"] == 0,
+      f"account / connection test / sign-up never visited ({stats['account']}, {stats['cct']}, {stats['signup']})")
+check(stats["feedback"] == 0, f"'Send us feedback' never pressed ({stats['feedback']})")
+check(stats["toggle_slide"] == 0, f"presentation-mode slide chooser never touched ({stats['toggle_slide']})")
+names = [Path(i.get("path") or "").name for i in saved]
+for f in ("activity1.pdf", "activity2.pdf", "vocab.pdf", "work1.png", "work3.png"):
+    check(any(n == f for n in names), f"file saved under its real name: {f}")
+check(any("lesson-pack" in n for n in names), "header 'Download' gave its file")
+check(any("all-resources" in n for n in names), "'Download all resources' gave its file")
+check(any("teacher1" in (i.get("url") or "") for i in saved) and any("learner1" in (i.get("url") or "") for i in saved),
+      "both Watch videos (teacher, only behind its button, and learner) were saved")
+
+decks = [i for i in saved if i.get("kind") == "slides"]
+gen = [i for i in decks if (i.get("deck") or {}).get("kind") == "genially" and not i.get("same_as")]
+check(len(gen) == 2, f"two Genially decks saved ({len(gen)})")
+for i in gen:
+    check(i.get("slides") == 4, f"  {i['name']}: all 4 pages ({i.get('slides')})")
+pm = [i for i in decks if (i.get("deck") or {}).get("kind") == "kapow-pm"]
+check(len(pm) == 2 and all(i.get("slides") == 4 for i in pm), f"presentation mode stepped through ({[i.get('slides') for i in pm]})")
+views = list(out.rglob("view.html"))
+check(len(views) == 2, f"each deck has its in-place offline viewer ({len(views)})")
+if views:
+    v = views[0].read_text()
+    data = json.loads(re.search(r"var P = (\[.*?\]), i = 0", v, re.S).group(1))
+    kinds = [s["kind"] for p in data for s in p["spots"]]
+    check(len(data) == 4, f"viewer has 4 pages ({len(data)})")
+    check(kinds.count("pop") >= 4, f"pictures and the window open big offline ({kinds.count('pop')})")
+    check(kinds.count("state") >= 2, f"gallery dots work offline ({kinds.count('state')})")
+    check("next" in kinds and "prev" in kinds and "first" in kinds, "page arrows work offline")
+    imgs = [p["img"] for p in data] + [s["img"] for p in data for s in p["spots"] if s.get("img")]
+    check(all((views[0].parent / x).exists() for x in imgs), "every picture the viewer shows exists")
+
+les = next((f for f in off.rglob("index.html") if "lesson-1" in str(f) and "lesson-1/lesson-1" not in str(f).replace(os.sep, "/")), None)
+check(les is not None, "lesson 1 offline copy exists")
+if les:
+    t = les.read_text(errors="replace")
+    live = json.loads(re.search(r"window.__cbLive=(\{.*?\});\(function", t, re.S).group(1))
+    kinds = sorted(g["kind"] for g in live["G"].values())
+    print("     recorded:", kinds)
+    check(kinds.count("set") >= 2, "tabs and the Watch video buttons recorded")
+    check(kinds.count("toggle") >= 7, "slide-down sections recorded (each sidebar part on its own)")
+    check("carousel" in kinds, "pupils' work slider recorded")
+    check("data-cbt=" in t and "view.html" in t, "video swap kept, deck in place (iframe -> view.html)")
+    check("genially/deck" not in re.sub(r"<template.*?</template>", "", t, flags=re.S) or "view.html" in t,
+          "the live deck address is replaced")
+    check("file-download.php" not in t, "no link to the download wrapper left")
+    check("activity1.pdf" in t, "Print tab links to the saved file")
+    check('aria-label="Chat Widget"' not in t and "CybotCookiebotDialogBodyButtonDecline" not in t,
+          "cookie banner and chat left out")
+    check("data-cb-fs" in t, "'Make presentation full-screen' works offline")
+    hidden = re.findall(r'class="panel hide" data-p="2"', t)
+    check(len(hidden) == 1, "the copy opens on the Watch tab, like the site")
+
+pml = next((f for f in off.rglob("index.html") if "lesson-1/lesson-1" in str(f).replace(os.sep, "/")), None)
+if pml:
+    t = pml.read_text(errors="replace")
+    check('data-cb-open="slides.html"' in t and (pml.parent / "slides.html").exists(),
+          "presentation mode: 'Prepare your lesson' opens the saved slides offline")
+print("problems in the log:", len(re.findall(r"Traceback|problem saving this page", log)))
+print("RESULT:", "ALL GOOD" if not fails else f"{len(fails)} problem(s)")
+sys.exit(1 if fails else 0)
