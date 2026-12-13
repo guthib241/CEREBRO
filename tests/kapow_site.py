@@ -17,7 +17,7 @@ PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8765
 SITE = f"http://localhost:{PORT}"
 DECK = f"http://127.0.0.1:{PORT}"
 STATS = {"wrapper": 0, "account": 0, "cct": 0, "feedback": 0, "toggle_slide": 0, "signup": 0, "views": 0,
-         "wistia_refused": 0, "deck_alone": 0}
+         "wistia_refused": 0, "deck_alone": 0, "gone": 0, "cut_short": 0, "sister_missing": 0}
 LOCK = threading.Lock()
 
 PNG = bytes.fromhex("89504e470d0a1a0a0000000d4948445200000001000000010806000000"
@@ -95,6 +95,11 @@ def lesson(n):
 <div class="side"><p>Learning intention</p><div class="panel">To explore patterns.</div><p>Success criteria</p><div class="panel">I can discuss art.</div><p>Vocabulary</p><div class="panel">ancient, pattern</div></div>
 <div class="acc"><h2>Differentiation</h2><div class="body"><p>Learners needing support could circle pictures.</p></div></div>
 <div class="acc"><h2>Vocabulary definitions</h2><div class="body"><p>papyrus: a riverside plant used to make paper.</p></div></div>
+<h2>From Kapow's library</h2>
+<p><img src="/wp-content/uploads/2025/06/Screenshot-2025-07-16-at-5.29.50%E2%80%AFpm-1.png" alt="screenshot" width="40">
+ <img src="/wp-content/uploads/2024/12/gone-black.svg" alt="" width="16">
+ <a href="/wp-content/uploads/2024/08/V2-Instructions_Custom-Image-Slides_-Kapow-Primary.pdf">Custom image slides: instructions</a></p>
+<script>fetch('/wp-json/kapow/v1/lesson-data?l={n}').then(function (r) {{ return r.json(); }});</script>
 <h2>Example work</h2>
 <div class="ex"><button class="prev">Previous</button><div class="slick-slider"><div class="track">
  <a href="/wp-content/uploads/work1.png"><img src="/wp-content/uploads/work1.png" alt="work 1"></a>
@@ -406,7 +411,21 @@ show = function (k) { _show(k); if (k === 4 && window.__deck) document.getElemen
             if name.endswith(".mp4"):
                 return self.send(200, MP4 + name.encode(), "video/mp4")
             return self.send(200, zip_of(name), "application/zip", {"Content-Disposition": f'attachment; filename="{name}"'})
+        if p.startswith("/wp-json/kapow/v1/lesson-data"):
+            return self.send(200, '{"library":[{"image":"' + SITE.replace("/", "\\/") +
+                             '\\/wp-content\\/uploads\\/2025\\/06\\/Screenshot-2025-07-16-at-5.29.50\\u202fpm-1.png"}]}',
+                             "application/json")
         if p.startswith("/wp-content/uploads/"):
+            if p.endswith("/gone-black.svg"):
+                if not self.headers.get("Sec-Fetch-Dest"):
+                    self.count("gone")              # asked for as a file to save (not the page showing it)
+                return self.send(404, "Not found", "text/plain")
+            if p.endswith("/Screenshot-2025-07-16-at-5.29.50"):
+                self.count("cut_short")
+                return self.send(404, "Not found", "text/plain")
+            if p.endswith("-Kapow-Primary.pdf") and host == "localhost":
+                self.count("sister_missing")
+                return self.send(404, "Not found", "text/plain")
             if p.endswith(".pdf"):
                 return self.send(200, PDF + b"%" + p.encode() + b"\n", "application/pdf")
             return self.send(200, PNG + p.encode(), "image/png" if p.endswith(".png") else "image/jpeg")

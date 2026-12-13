@@ -244,7 +244,18 @@ SENSITIVE_URL = re.compile(
 SOURCE_TYPES = {"document", "stylesheet", "script", "xhr", "fetch", "font", "manifest",
                 "texttrack", "eventsource", "other"}
 
-ABS_URL_IN_TEXT = re.compile(r"https?://[^\s\"'<>\\)\]]+")
+ABS_URL_IN_TEXT = re.compile("https?://[^\\x00-\\x20\\x7f\"'<>\\\\)\\]\u201c\u201d\u2018\u2019\u00ab\u00bb\u2026\u3000]+")
+
+
+def ascii_url(u):
+    """An address with its non-ASCII letters percent-encoded, as a browser writes it."""
+    return re.sub(r"[^\x00-\x7f]", lambda m: quote(m.group(0)), u)
+
+
+def unescape_text(t):
+    """A page's data as text, its escapes undone ('\\/' and '\\u202f'), so the addresses in it are whole."""
+    t = t.replace("\\/", "/")
+    return re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m.group(1), 16)), t) if "\\u" in t else t
 REL_FILE_IN_TEXT = re.compile(
     r"[\"'](/[^\"'\s<>\\]+?\.(?:pdf|docx?|pptx?|xlsx?|zip|csv|mp3|m4a|mp4|epub)"
     r"(?:\?[^\"'\s<>\\]*)?)[\"']", re.I)
@@ -1853,6 +1864,10 @@ def is_genially(url):
 
 
 class SiteAgent:
+    def alt_urls(self, url):
+        """Other addresses where the same file may be, when the site's own link is broken."""
+        return []
+
     """A site CEREBRO knows well: how to list every one of its pages, what never to press, what
     to tidy before a page is saved. The general agent does everything else."""
     name = "site"
@@ -1887,6 +1902,22 @@ class SiteAgent:
 
 
 class KapowAgent(SiteAgent):
+    SISTERS = ("www.kapowinternational.com", "www.kapowprimary.com")
+
+    def alt_urls(self, url):
+        """Kapow International's pages link some uploads that only Kapow Primary has, at the same
+        path (e.g. /wp-content/uploads/2024/08/V2-Instructions_Custom-Image-Slides_-Kapow-Primary.pdf)."""
+        try:
+            pu = urlparse(url or "")
+        except ValueError:
+            return []
+        sisters = [h.strip() for h in os.environ.get("CEREBRO_KAPOW_SISTERS", "").split(",") if h.strip()] \
+            or list(self.SISTERS)                       # (tests name their own two sites)
+        here = (pu.netloc or "").lower()
+        if "/wp-content/uploads/" not in (pu.path or "") or here not in sisters:
+            return []
+        return [pu._replace(netloc=h).geturl() for h in sisters if h != here]
+
     """Kapow Primary / Kapow International (a WordPress site of lesson plans).
 
     What it knows, from going through the site signed in:
@@ -2165,6 +2196,7 @@ class Grabber:
         self.ffmpeg = shutil.which("ffmpeg")
         self.started = time.monotonic()
         self.http = requests.Session()
+        self._alt_guard = threading.local()          # (a file tried on a sister site: no further)
         pool = requests.adapters.HTTPAdapter(pool_connections=16, pool_maxsize=64)
         self.http.mount("https://", pool)
         self.http.mount("http://", pool)
@@ -2244,6 +2276,29 @@ class Grabber:
                     wrapped += 1
         if wrapped:
             log(f"{wrapped} file(s) listed through a download script: the real files are fetched instead.")
+        whole = sorted(it["url"] for it in self.items.values() if it.get("url") and it.get("status") == "saved")
+        cut = gone = 0
+        for k, it in list(self.items.items()):
+            if it.get("status") != "failed" or not it.get("url"):
+                continue
+            if re.match(r"HTTP (404|410)\b", it.get("why") or ""):
+                u = it["url"]
+                if any(w != u and w.startswith(u) and re.match(r"(%E2%80%AF|%C2%A0)", w[len(u):], re.I) for w in whole):
+                    self.items.pop(k, None)                  # cut short at a narrow space: the whole one is saved
+                    cut += 1
+                    continue
+                if self.site and self.site.alt_urls(u) and not it.get("alt_tried"):
+                    it["alt_tried"] = True                   # one try where the same file may be
+                    it["tries"] = min(it.get("tries", 0), 1)
+                    it.pop("last_pass", None)
+                    continue
+                if it.get("tries", 0) < 9:
+                    it["tries"] = 9
+                    it["why"] = (it.get("why") or "") + " - the site doesn't have this file (its own link to it is broken)"
+                    gone += 1
+        if cut or gone:
+            log(f"Earlier list: {cut} address(es) cut short were dropped (the whole ones are saved); "
+                f"{gone} file(s) the site doesn't have are not asked for again.")
         self.hashes = SafeDict(s.get("hashes", {}))   # content fingerprint -> saved file
         self.assets = SafeDict(s.get("assets", {}))   # design files for the offline copy
         self.skipped = s.get("skipped", []) if not old_version else []
@@ -3813,7 +3868,7 @@ class Grabber:
                     NET.slow_down(wait)
                     tries -= 1
                     continue
-                if (r.status_code >= 500 or r.status_code in (408, 425)) and tries < 6:
+                if (r.status_code >= 500 or r.status_code in (408, 425)) and tries < (3 if r.status_code == 500 else 6):
                     time.sleep(min(30.0, 2.0 * tries * tries))   # the site is busy for a moment
                     continue
                 if r.status_code == 416 and tmp is not None and done:
@@ -3825,6 +3880,20 @@ class Grabber:
                     if msg:
                         self.on_limit(f'the site says "{msg}"')
                         raise LimitReached()
+                    if r.status_code in (404, 410) and self.site and not getattr(self._alt_guard, "on", False):
+                        for alt in self.site.alt_urls(url):    # the same file where the site's sister has it
+                            self._alt_guard.on = True
+                            try:
+                                res = self.download_file(alt, kind, label, folder, page_url)
+                            except (LimitReached, SkipFile):
+                                raise
+                            except Exception:  # noqa: BLE001
+                                continue
+                            finally:
+                                self._alt_guard.on = False
+                            log(f"  {Path(urlparse(url).path).name}: not on this site - saved from "
+                                f"{urlparse(alt).netloc}, where the same file is")
+                            return res
                     raise RuntimeError(f"HTTP {r.status_code}")
                 if tmp is None:                             # the first answer: what is it?
                     ct = r.headers.get("content-type", "")
@@ -6197,7 +6266,7 @@ class Grabber:
         fam = {".".join((urlparse(u).hostname or "").split(".")[-2:]) for u in files}
         want = list(live.get("partial") or [])
         for ct, body in texts:                          # what its data names but it didn't load
-            t = body.decode("utf-8", "replace").replace("\\/", "/").replace("\\u002F", "/").replace("\\u002f", "/")
+            t = unescape_text(body.decode("utf-8", "replace"))
             data = not re.search(r"javascript|css", ct or "")
             for m in re.finditer(r"https?://[^\s\"'<>()\\`{}|^]+", t):
                 u = m.group(0).rstrip(".,;")
@@ -6804,9 +6873,9 @@ class Grabber:
         """File links hidden in the page's data (e.g. a list of resources the page loads)."""
         found = []
         for t in texts:
-            t = t.replace("\\/", "/")
+            t = unescape_text(t)
             for m in ABS_URL_IN_TEXT.finditer(t):
-                u = m.group(0).rstrip(".,;")
+                u = ascii_url(m.group(0).rstrip(".,;"))
                 if is_player(u) or self.external(u):
                     if re.search(r"vimeo\.com/(video/)?\d{5,}|watch\?v=|youtu\.be/|/embed/|/file/d/|"
                                  r"/presentation/d/|/document/d/", u):
@@ -8879,6 +8948,13 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         except Exception as e:  # noqa: BLE001
             msg = str(e) or e.__class__.__name__
             it["status"] = "protected" if "protected" in msg else "failed"
+            if re.match(r"HTTP (404|410)\b", msg):          # the site doesn't have it: no point asking again
+                it["tries"] = max(it.get("tries", 0), 9)
+                msg = f"{msg} - the site doesn't have this file (its own link to it is broken)"
+            elif re.match(r"HTTP 405\b", msg):              # an address the page sends data to: no file there
+                it["tries"] = max(it.get("tries", 0), 9)
+                it["status"] = "not-a-file"
+                msg = f"{msg} - this address only takes the page's own requests; it is not a file"
             it["why"] = msg[:300]
             i, total = self.done_count()
             log(f"DOWNLOAD {progress_bar(i, total)}  {i}/{total} could not save {self.item_name(it)}: {msg[:140]}")
@@ -9006,8 +9082,8 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         for r in list(self.responses):
             try:
                 if "json" in (r.headers.get("content-type") or "") and r.request.resource_type in ("xhr", "fetch"):
-                    t = r.body().decode("utf-8", errors="replace").replace("\\/", "/")
-                    cands += [m.group(0) for m in ABS_URL_IN_TEXT.finditer(t)]
+                    t = unescape_text(r.body().decode("utf-8", errors="replace"))
+                    cands += [ascii_url(m.group(0)) for m in ABS_URL_IN_TEXT.finditer(t)]
                     cands += [urljoin(it["page"], m.group(1)) for m in REL_FILE_IN_TEXT.finditer(t)]
             except Exception:  # noqa: BLE001
                 continue

@@ -66,5 +66,18 @@ check(c.wistia_pick([A[0], A[3]], 1080) is None, "no .mp4 at all: nothing picked
 check(c.is_wistia("https://fast.wistia.net/embed/iframe/abc123xyz") and not c.is_wistia("https://www.kapowinternational.com/"),
       "Wistia addresses told apart")
 
+# addresses in the site's data: whole, even with the narrow space macOS puts in screenshot names
+raw = r'{"source_url":"https:\/\/www.kapowinternational.com\/wp-content\/uploads\/2025\/06\/Screenshot-2025-07-16-at-5.29.50\u202fpm-1.png"}'
+found = [c.ascii_url(m.group(0)) for m in c.ABS_URL_IN_TEXT.finditer(c.unescape_text(raw))]
+check(found == ["https://www.kapowinternational.com/wp-content/uploads/2025/06/Screenshot-2025-07-16-at-5.29.50%E2%80%AFpm-1.png"],
+      f"a screenshot's address in the site's data stays whole ({found})")
+check([m.group(0) for m in c.ABS_URL_IN_TEXT.finditer("“https://b.com/y.png” and (https://c.com/z.jpg)")] ==
+      ["https://b.com/y.png", "https://c.com/z.jpg"], "...and still ends at quotes and brackets")
+k = c.KapowAgent.__new__(c.KapowAgent)
+alt = k.alt_urls("https://www.kapowinternational.com/wp-content/uploads/2024/08/V2-Instructions_Custom-Image-Slides_-Kapow-Primary.pdf")
+check(alt == ["https://www.kapowprimary.com/wp-content/uploads/2024/08/V2-Instructions_Custom-Image-Slides_-Kapow-Primary.pdf"],
+      "a missing Kapow upload is looked for on the sister site")
+check(k.alt_urls("https://www.kapowinternational.com/subjects/art-design/") == [], "...uploads only")
+
 print("RESULT:", "ALL GOOD" if not fails else f"{len(fails)} problem(s)")
 sys.exit(1 if fails else 0)

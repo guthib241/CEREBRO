@@ -34,7 +34,8 @@ if out.exists():
     subprocess.run(["rm", "-rf", str(out), str(out) + "-private"])
 env = dict(os.environ, PYTHONPATH=str(here / "fake_ytdlp") + os.pathsep + os.environ.get("PYTHONPATH", ""), SITE_USER="teacher@example.com", SITE_PASS="secret", NO_COLOR="1", NO_PROXY="127.0.0.1,localhost", no_proxy="127.0.0.1,localhost",
            PYTHONUNBUFFERED="1", CEREBRO_PRIVATE_DIR=str(out) + "-private",
-           CEREBRO_WISTIA_HOST=f"http://127.0.0.1:{port}/wistia")
+           CEREBRO_WISTIA_HOST=f"http://127.0.0.1:{port}/wistia",
+           CEREBRO_KAPOW_SISTERS=f"localhost:{port},127.0.0.1:{port}")
 site = subprocess.Popen([sys.executable, str(here / "kapow_site.py"), port], env=env)
 time.sleep(1.0)
 try:
@@ -80,6 +81,17 @@ vb = [i for i in items if i.get("how") in ("button", "button-link") and re.searc
 check(not vb, f"no video button taken for a file ({[i.get('label') for i in vb][:3]})")
 check("didn't give a file" not in log, "no 'the button didn't give a file' in the log")
 check(stats["deck_alone"] == 0, f"presentations captured inside their lesson, never opened on their own ({stats['deck_alone']})")
+shot = [i for i in items if "Screenshot-2025-07-16" in (i.get("url") or "")]
+check(len(shot) == 1 and shot[0]["status"] == "saved" and shot[0]["url"].endswith("%E2%80%AFpm-1.png"),
+      f"a screenshot with a narrow space in its name: one whole address, saved ({[i['url'][-30:] for i in shot]})")
+check(stats["cut_short"] == 0, f"its address never cut short at the narrow space ({stats['cut_short']})")
+sis = [i for i in saved if (i.get("url") or "").endswith("-Kapow-Primary.pdf")]
+check(len(sis) == 1 and stats["sister_missing"] >= 1 and "where the same file is" in log,
+      "a file only the sister site has: saved from there")
+gone = [i for i in items if (i.get("url") or "").endswith("/gone-black.svg")]
+check(len(gone) == 1 and gone[0]["status"] == "failed" and "doesn't have" in (gone[0].get("why") or ""),
+      "a file the site doesn't have: reported as missing on the site")
+check(stats["gone"] <= 3, f"...and not asked for again in the retry pass ({stats['gone']} requests)")
 check(stats["wistia_refused"] >= 1, f"Wistia refused its list to anyone but the player at least once ({stats['wistia_refused']})")
 names = [Path(i.get("path") or "").name for i in saved]
 for f in ("activity1.pdf", "activity2.pdf", "vocab.pdf", "work1.png", "work3.png"):
