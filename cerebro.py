@@ -2010,6 +2010,19 @@ class Grabber:
         self.seen = set(s.get("seen", [self.start])) if not old_version else {self.start}
         self.pages = s.get("pages", []) if not old_version else []
         self.items = SafeDict(s.get("items", {}))     # everything found: id -> file record
+        wrapped = 0
+        for it in self.items.values():                 # listed by an earlier version through a
+            u = it.get("url")                          # download script: the real file instead
+            if u and it.get("status") != "saved":
+                real = unwrap_download(u)
+                if real != u:
+                    it["url"] = normalize(real) or real
+                    if it.get("status") == "failed":
+                        it["status"] = "listed"
+                        it.pop("why", None)
+                    wrapped += 1
+        if wrapped:
+            log(f"{wrapped} file(s) listed through a download script: the real files are fetched instead.")
         self.hashes = SafeDict(s.get("hashes", {}))   # content fingerprint -> saved file
         self.assets = SafeDict(s.get("assets", {}))   # design files for the offline copy
         self.skipped = s.get("skipped", []) if not old_version else []
