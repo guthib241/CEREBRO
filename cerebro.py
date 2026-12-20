@@ -2133,6 +2133,14 @@ class KapowAgent(SiteAgent):
       }
       return false;
     }"""
+    PM_SEES_JS = r"""(rx) => {
+      const R = new RegExp(rx, 'i');
+      for (const e of document.querySelectorAll('button, [role=button], a, div, span, p')) {
+        if (e.children.length > 3 || !R.test((e.innerText || '').trim())) continue;
+        const r = e.getBoundingClientRect(); if (r.width > 4 && r.height > 4) return true;
+      }
+      return false;
+    }"""
     PM_OVERLAYS_JS = r"""() => {
       document.querySelectorAll('[data-cb-pmov]').forEach(e => e.removeAttribute('data-cb-pmov'));
       let i = 0;
@@ -2147,14 +2155,22 @@ class KapowAgent(SiteAgent):
         page.goto(url, wait_until="domcontentloaded", timeout=90000)
         g.settle(page)
         self.prepare(page, url, 0)
-        for rx in (r"^prepare your lesson$", r"^go to step 2$", r"^start teaching$"):
-            try:
-                page.evaluate(self.PM_PRESS_JS, rx)
-            except Exception:  # noqa: BLE001
-                pass
+        steps = [r"^prepare your lesson$", r"^go to step 2$", r"^start teaching$"]
+        for k, rx in enumerate(steps):               # each button when it is there: a big lesson is slow
+            for _ in range(100):                     # (up to 30 s a step)
+                try:
+                    if page.evaluate(self.PM_COUNTER_JS):
+                        break                        # already teaching
+                    if page.evaluate(self.PM_PRESS_JS, rx):
+                        break
+                    if any(page.evaluate(self.PM_SEES_JS, later) for later in steps[k + 1:]):
+                        break                        # this step is already behind it
+                except Exception:  # noqa: BLE001
+                    pass
+                page.wait_for_timeout(300)
             g.calm(page, 2500, 300)
         cnt = None
-        for _ in range(30):
+        for _ in range(100):
             cnt = page.evaluate(self.PM_COUNTER_JS)
             if cnt:
                 break
@@ -6128,6 +6144,11 @@ class Grabber:
             title = re.sub(r"^(interactive )?presentation\s*:\s*", "", f.get("title") or "", flags=re.I).strip()
             title = title or re.sub(r"_\d+$", "", name) or "Presentation"
             it = self.add_deck_item(url, None, {"kind": "genially", "frame": fsrc}, f"genially\n{fsrc}", n)
+            host = urlparse(fsrc).netloc.lower()
+            with self.qlock:                         # where presentations come from (Genially on its own domain too)
+                hosts = self.flags.setdefault("deck_hosts", [])
+                if host not in hosts:
+                    hosts.append(host)
             if it is not None:
                 it["name"] = f"presentation: {title[:60]}" + (f" ({n} slides)" if n else "")
                 it["deck_title"] = title[:80]
@@ -6522,8 +6543,9 @@ class Grabber:
             or "Presentation"
         deck = len(self.decks_done.setdefault(url, [])) + 1
         self.decks_done[url].append(f"genially:{key}")
-        res = self.write_slides(slides, folder, url, title, deck, extras, it, inline=True)
-        d = self.deck_dir(folder, url, deck, title)
+        own = f"g:{key}"                                 # its own folder, whenever and however often saved
+        res = self.write_slides(slides, folder, url, title, deck, extras, it, inline=True, dir_key=own)
+        d = self.deck_dir(folder, url, own, title)
         view = []
         for p, out in enumerate(pages, 1):
             spots = []
@@ -6662,6 +6684,11 @@ class Grabber:
                 return self.out / rel
         base = self.fit(self.type_dir(folder, "slides", "") / safe_name(title or "Presentation", 60),
                         self.max_path - 60)
+        if str(deck).startswith("g:"):                   # saved by an older version, keyed by its place
+            for rel, owner in list(dirs.items()):        # on the page: the same folder, taken over
+                if owner.startswith(f"{url}|") and owner[len(url) + 1:].isdigit() and Path(rel).name == base.name:
+                    dirs[rel] = key
+                    return self.out / rel
         d, n = base, 2
         while str(d.relative_to(self.out)) in dirs:
             d = base.with_name(f"{base.name} ({n})")
@@ -6669,11 +6696,11 @@ class Grabber:
         dirs[str(d.relative_to(self.out))] = key
         return d
 
-    def write_slides(self, slides, folder, url, title, deck, extras=None, it=None, inline=False):
+    def write_slides(self, slides, folder, url, title, deck, extras=None, it=None, inline=False, dir_key=None):
         """Every slide as a picture (plus what its interactive elements show), all the text, one
         PDF of everything, and an offline viewer that the presentation's own buttons open."""
         extras = extras or [[] for _ in slides]
-        d = self.deck_dir(folder, url, deck, title)
+        d = self.deck_dir(folder, url, dir_key or deck, title)
         d.mkdir(parents=True, exist_ok=True)
         pictures, labels = [], []
         n_extra = sum(len(x) for x in extras)
@@ -8558,14 +8585,109 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
             return 1
         return {SLIDES_CAT: 2, VIDEO_CAT: 3, "Audio": 4, "Images": 5}.get(cat, 6)
 
+    def add_extra(self):
+        """--add: addresses given by hand, or read from a file of them (a missing-files list made
+        in Excel works as it is). Pages not saved yet are visited and saved like the others, files
+        are saved (those that failed get a fresh try); what is saved already is left alone."""
+        links = []
+        for a in self.a.add:
+            f = Path(a)
+            if not re.match(r"https?://", a, re.I) and f.exists():
+                try:
+                    if f.suffix.lower() in (".xlsx", ".xlsm"):
+                        with zipfile.ZipFile(f) as z:
+                            t = "\n".join(z.read(n).decode("utf-8", "replace") for n in z.namelist()
+                                          if n.startswith("xl/") and n.endswith(".xml"))
+                        t = htmllib.unescape(t)
+                    else:
+                        t = f.read_text("utf-8", "replace")
+                except (OSError, zipfile.BadZipFile) as e:
+                    log(f"--add: couldn't read {f}: {e}")
+                    continue
+                links += [m.group(0).rstrip(".,;") for m in ABS_URL_IN_TEXT.finditer(unescape_text(t))]
+            else:
+                links.append(a)
+        pages = files = again = known = 0
+        for u in dict.fromkeys(links):
+            u = ascii_url(u)
+            n = normalize(u) or u
+            if not n.startswith("http") or is_player(n):
+                continue
+            kind = kind_of(n)
+            if kind and kind != "stream":
+                it = next((x for x in self.items.values() if x.get("url") == n), None)
+                if it is None:
+                    it = self.add_item(n, kind, self.start, Path(urlparse(n).path).name, how="link")
+                    files += it is not None
+                elif it["status"] in ("failed", "not-a-file"):
+                    it["status"], it["tries"] = "listed", 0
+                    it.pop("last_pass", None)
+                    again += 1
+                else:
+                    known += 1
+                continue
+            n = self.canon(n)
+            if n in self.page_index or (n.rstrip("/") + "/") in self.page_index or n.rstrip("/") in self.page_index:
+                known += 1
+                continue
+            if urlparse(n).netloc.lower() not in (self.host, self.twin):
+                continue
+            with self.qlock:
+                self.seen.discard(n)
+                self.seen.add(n)
+                self.queue.append([n, None, 1])
+            pages += 1
+        log(f"--add: {pages} page(s) to visit, {files} new file(s) and {again} to try again; "
+            f"{known} already saved.")
+
+    IFRAME_SRC_RX = re.compile(r"<iframe\b[^>]*?\s(?:src|data-src|data-online)\s*=\s*[\"']([^\"']+)[\"']", re.I)
+
+    def decks_catch_up(self):
+        """Presentations on the saved pages that aren't on the list (a run that stopped early, or
+        one an older version made): read from the pages already saved, and listed now, so this
+        run saves them in their lessons. No page is visited again for this."""
+        if self.a.no_slides:
+            return
+        have = {((it.get("deck") or {}).get("frame") or "").split("#")[0] for it in self.items.values()
+                if (it.get("deck") or {}).get("kind") == "genially"}
+        hosts = set(self.flags.get("deck_hosts") or [])
+        added = 0
+        for pe in list(self.pages):
+            url = pe.get("url")
+            if not url:
+                continue
+            f = self.offline_page_path(url)
+            try:
+                t = f.read_text("utf-8", "replace") if f.exists() else ""
+            except OSError:
+                continue
+            for m in self.IFRAME_SRC_RX.finditer(t):
+                src = htmllib.unescape(m.group(1)).split("#")[0]
+                if not src.startswith("http") or src in have or not (
+                        is_genially(src) or urlparse(src).netloc.lower() in hosts):
+                    continue
+                have.add(src)
+                hs = re.findall(r"<h[1-6][^>]*>(.*?)</h[1-6]>", t[max(0, m.start() - 2000):m.start()], re.S | re.I)
+                title = htmllib.unescape(re.sub(r"<[^>]+>", "", hs[-1])).strip() if hs else ""
+                title = re.sub(r"^(interactive )?presentation\s*:\s*", "", title, flags=re.I).strip() or "Presentation"
+                it = self.add_deck_item(url, None, {"kind": "genially", "frame": src}, f"genially\n{src}", 0)
+                if it is not None and it.get("status") == "listed":
+                    it["name"] = f"presentation: {title[:60]}"
+                    it["deck_title"] = title[:80]
+                    added += 1
+        if added:
+            log(f"{added} presentation(s) on the saved pages weren't on the list yet (a run that stopped early, "
+                "or an older version): they are saved now, each in its lesson.")
+
     def download_phase(self, page, ctx):
         self.apply_list_edits()
         self.drop_false_buttons()
+        self.decks_catch_up()
         self.found_in_decks = 0
         for rnd in range(4):
             todo = [it for it in self.items.values()
                     if it["status"] in ("listed", "failed") and it.get("tries", 0) < (3 if rnd == 0 else 1)
-                    and not self.video_last(it)]             # (streamed videos: all together, at the end)
+                    and not self.video_last(it) and self.in_this_run(it)]   # (streamed videos: at the end)
             todo.sort(key=self.download_order)
             if not todo:
                 if rnd == 0:
@@ -8588,7 +8710,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                 break
         # one more pass over everything that failed (after the connection is back)
         again = [it for it in self.items.values() if it["status"] == "failed" and it.get("tries", 0) < 4
-                 and not self.video_last(it)
+                 and not self.video_last(it) and self.in_this_run(it)
                  and not it.get("last_pass")]
         if again and not self.limit_hit:
             NET.wait()
@@ -8602,9 +8724,34 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         if self.limit_hit:
             log(f"{len(left)} file(s) wait for your next download allowance. Run again after it "
                 "resets - it carries on from here.")
-        elif not left:
-            self.phase = "done"
+        elif not left and not getattr(self.a, "slides_only", False):
+            self.phase = "done"                      # (--slides-only: the other files are for a later run)
         self.save_state()
+
+    @staticmethod
+    def is_slide(it):
+        return it.get("how") == "slides" or it.get("kind") == "slides"
+
+    def in_this_run(self, it):
+        """With --slides-only, step 3 does only the presentations."""
+        return not getattr(self.a, "slides_only", False) or self.is_slide(it)
+
+    def redo_slides(self):
+        """--redo-slides: every presentation is saved again from the start, with what this version
+        does. The copy saved before stays (and the offline pages keep showing it) until the new
+        one is in."""
+        n = 0
+        for it in self.items.values():
+            if not self.is_slide(it) or it.get("status") not in ("saved", "failed"):
+                continue
+            it["status"], it["tries"] = "listed", 0
+            it.pop("last_pass", None)
+            it.pop("why", None)
+            self.decks_done.pop(it.get("page"), None)
+            n += 1
+        self.flags.pop("genially_done", None)        # (the same deck on several pages: saved once again)
+        if n:
+            log(f"--redo-slides: {n} presentation(s) will be saved again from the start.")
 
     @staticmethod
     def video_last(it):
@@ -10370,10 +10517,16 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                     browser, ctx, page = self.open_browser(pw, True, str(self.session_file), ua)
             elif hide:
                 log("Working with a hidden browser, signed in from last time.")
+            if getattr(self.a, "add", None):
+                self.add_extra()                     # pages and files given by hand
+            if self.pages:
+                self.decks_catch_up()                # presentations on saved pages, not listed yet
+            if getattr(self.a, "redo_slides", False):
+                self.redo_slides()
             if self.queue and self.phase != "map":
                 self.phase = "map"                   # pages still waiting: map them first
             if self.phase == "done" and any(it["status"] in ("listed", "failed") and it.get("tries", 0) < 3
-                                            for it in self.items.values()):
+                                            and self.in_this_run(it) for it in self.items.values()):
                 self.phase = "download"
             try:
                 for _ in range(4):
@@ -10388,7 +10541,8 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                                 break
                             self.download_phase(page, ctx)
                     if not (self.flags.pop("late_pages", False) and self.queue) or self.a.list_only:
-                        if self.phase in ("download", "done") and not self.a.list_only and not self.limit_hit:
+                        if self.phase in ("download", "done") and not self.a.list_only and not self.limit_hit \
+                                and not getattr(self.a, "slides_only", False):
                             self.download_streams(page, ctx)    # all streamed videos together, at the end
                             self.download_players()     # Vimeo, YouTube, Wistia: also on a later run
                             if self.phase == "download" and not self.limit_hit and not any(
@@ -10876,6 +11030,16 @@ def main():
                     help="Don't try cards / 'Read more' buttons that aren't links")
     ap.add_argument("--no-tabs", action="store_true", help="Don't open tabs on pages")
     ap.add_argument("--no-slides", action="store_true", help="Don't save presentations")
+    ap.add_argument("--add", action="append", default=[], metavar="ADDRESS_OR_FILE",
+                    help="More to save on a run: a page or file address, or a file of addresses (a .txt or "
+                         ".csv, or an Excel list such as a missing-files list). Pages are visited and saved "
+                         "like the others, files are saved; what is saved already is skipped. Can be given more than once")
+    ap.add_argument("--slides-only", action="store_true",
+                    help="Step 3 does only the presentations (slide decks, presentation mode) - on a folder "
+                         "made before, nothing else is fetched again; the offline pages then show them")
+    ap.add_argument("--redo-slides", action="store_true",
+                    help="Save every presentation again from the start, with what this version does (the "
+                         "copy saved before stays until the new one is in)")
     ap.add_argument("--site-agent", default="auto",
                     help="Which site's own agent to use: auto (by the address), kapow, or none")
     ap.add_argument("--no-site-agent", action="store_true",

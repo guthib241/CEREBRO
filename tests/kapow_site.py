@@ -210,8 +210,10 @@ var S = ['Sunday 13 December 2026', 'Learning intention: To explore the patterns
          'Questions: What patterns did you notice?', 'Evaluation: How did you do?'], i = 0;
 function go(k) {{ i = Math.max(0, Math.min(S.length - 1, k)); document.getElementById('slide').textContent = S[i];
   document.getElementById('cnt').textContent = (i + 1) + ' / ' + S.length; }}
-document.getElementById('prep').onclick = function () {{ document.getElementById('start').classList.add('hide'); document.getElementById('step1').classList.remove('hide'); }};
-document.getElementById('go2').onclick = function () {{ document.getElementById('step1').classList.add('hide'); document.getElementById('step2').classList.remove('hide'); }};
+document.getElementById('prep').onclick = function () {{ document.getElementById('start').classList.add('hide');
+  setTimeout(function () {{ document.getElementById('step1').classList.remove('hide'); }}, 4000); }};   /* slow, like a big lesson */
+document.getElementById('go2').onclick = function () {{ document.getElementById('step1').classList.add('hide');
+  setTimeout(function () {{ document.getElementById('step2').classList.remove('hide'); }}, 3500); }};
 document.getElementById('teach').onclick = function () {{ document.getElementById('step2').classList.add('hide'); document.getElementById('show').classList.remove('hide'); go(0); }};
 document.getElementById('nx').onclick = function () {{ go(i + 1); }};
 document.getElementById('pv').onclick = function () {{ go(i - 1); }};
@@ -432,6 +434,9 @@ show = function (k) { _show(k); if (k === 4 && window.__deck) document.getElemen
         pages = {"/": home(), "/dashboard/": home(), "/unit/": unit(), "/subject-planning/": hub(),
                  "/unit/lesson-1/": lesson(1), "/unit/lesson-2/": lesson(2),
                  "/unit/lesson-1/lesson-1/": pm_page(1), "/unit/lesson-2/lesson-2/": pm_page(2)}
+        if p.rstrip("/") == "/unit/hidden-lesson":      # linked from nowhere (a run never reaches it)
+            return self.send(200, HEAD.format(title="Hidden lesson") + """<main><h1>Hidden lesson</h1>
+<p>Only a missing-files list knows this page.</p><a href="/wp-content/uploads/hidden-sheet.pdf">Activity: Hidden sheet</a></main>""" + TAIL)
         if p.rstrip("/") == "/slides/what-is-an-algorithm":
             return self.send(200, HEAD.format(title="What is an algorithm?") + """<main><img src="/wp-content/uploads/robots.png" alt="Children at a table">
 <h2>What is an algorithm?</h2><ul><li>Is 'write your name' a good algorithm to give a robot?</li></ul></main>""" + TAIL)

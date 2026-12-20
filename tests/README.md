@@ -25,6 +25,8 @@ Wistia is stood in for at `http://127.0.0.1:PORT/wistia` (`CEREBRO_WISTIA_HOST`)
 
 ```bash
 python tests/kapow_units.py      # the video rules, with the exact titles a real run showed (seconds)
+python tests/kapow_resume.py     # after kapow_check.py: a run that stopped before its presentations,
+                                 # then --add from an Excel list, --redo-slides and --slides-only
 ```
 
 ```bash

@@ -369,6 +369,9 @@ python cerebro.py https://site.com/dashboard --login-url https://site.com/login 
 | `--min-image-bytes N` | `0` | Skip images smaller than this, e.g. `3000` to drop tiny icons |
 | `--rclone REMOTE` | none | Upload with rclone when finished, e.g. `gdrive:SiteBackup` |
 | `--no-buttons` `--no-explore` `--no-tabs` `--no-slides` `--no-sitemap` | off | Skip that part of mapping |
+| `--add ADDRESS_OR_FILE` | none | More to save on a run: a page or file address, or a file of addresses (`.txt`, `.csv`, or an Excel list such as a missing-files list). Pages not saved yet are visited and saved, files are saved; what is saved already is skipped |
+| `--slides-only` | off | Step 3 does only the presentations (slide decks, presentation mode). On a folder made before, nothing else is fetched again |
+| `--redo-slides` | off | Save every presentation again from the start with what this version does; the copy saved before stays until the new one is in |
 | `--site-agent NAME` | `auto` | Use what CEREBRO knows about a particular site: `auto` (by its address), `kapow`, or `none` |
 | `--live-parts` | on for sites it knows | On any other site too: record tabs, slide-down sections, sliders, video buttons and numbered pages so they work offline exactly as on the site |
 | `--no-live-parts` | off | Don't record them (the offline copy then keeps one picture of each tab, as before) |
