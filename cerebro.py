@@ -56,6 +56,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import textwrap
 import threading
 import time
@@ -1255,6 +1256,7 @@ class Net:
 
     def ready(self):
         """Before each request: wait while the connection is down or the site asked to slow down."""
+        DISK.ready()
         while not self.up.wait(1.0):
             STOP.check()
         while time.monotonic() < self.pause_until:
@@ -1263,6 +1265,68 @@ class Net:
 
 
 NET = Net()
+
+
+class Disk:
+    """Free space on the drives CEREBRO writes to - the website folder's, and the one the browser
+    keeps its own files on. When one runs low, every agent waits and says so, and carries on by
+    itself once space is freed, instead of failing file after file."""
+
+    def __init__(self):
+        self.drives, self.ok, self.lock, self.next = [], threading.Event(), threading.Lock(), 0.0
+        self.ok.set()
+
+    def watch(self, *drives):
+        """(folder, bytes it must keep free) pairs."""
+        self.drives = [(Path(p), need) for p, need in drives]
+
+    def low(self):
+        for p, need in self.drives:
+            try:
+                free = shutil.disk_usage(p).free
+            except OSError:
+                continue
+            if free < need:
+                return p, free, need
+        return None
+
+    def ready(self):
+        while not self.ok.wait(1.0):
+            STOP.check()
+        if not self.drives or time.monotonic() < self.next:
+            return
+        with self.lock:
+            if time.monotonic() < self.next:
+                return
+            hit = self.low()
+            self.next = time.monotonic() + 10
+            if not hit:
+                return
+            self.ok.clear()
+        p, free, need = hit
+        where = p.anchor or str(p)
+        log(f"The drive {where} is almost full: {free / 1e9:.1f} GB free, CEREBRO keeps at least "
+            f"{need / 1e9:.0f} GB free there. Every agent waits - free some space on {where} (empty the "
+            "Recycle Bin, move big files) and it carries on by itself. Nothing is skipped.")
+        try:
+            while True:
+                STATUS.show(f"WAITING for space on {where} ({free / 1e9:.1f} GB free)")
+                end = time.monotonic() + 15
+                while time.monotonic() < end:
+                    STOP.check()
+                    time.sleep(0.25)
+                hit = self.low()
+                if not hit:
+                    break
+                p, free, need = hit
+                where = p.anchor or str(p)
+        finally:
+            STATUS.done()
+            self.ok.set()
+        log("There is space again. Carrying on.")
+
+
+DISK = Disk()
 
 
 class _Quiet:
@@ -2187,6 +2251,9 @@ class Grabber:
         self.state_dir = self.out / "_agent_state"     # progress and the log (no login in here)
         self.tmp_dir = self.state_dir / "tmp"
         self.tmp_dir.mkdir(parents=True, exist_ok=True)
+        # the website's drive keeps room for a few big videos; the system drive (where the browser
+        # and the computer keep their own files) is not filled up either
+        DISK.watch((self.out, 3 * 10**9), (tempfile.gettempdir(), 2 * 10**9))
         self.state_file = self.state_dir / "progress.json"
         # The login (the site's cookies) is kept in a private folder on this computer, never
         # in the backup folder - that one is often shared, e.g. on Google Drive.
@@ -4117,6 +4184,10 @@ class Grabber:
         tmp = self.tmp_path(name)
         dl.save_as(str(tmp))
         err = dl.failure()
+        try:
+            dl.delete()                                  # the browser's own copy: not kept until it closes
+        except Exception:  # noqa: BLE001
+            pass
         if err:
             tmp.unlink(missing_ok=True)
             raise RuntimeError(err)
@@ -10172,8 +10243,12 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
     def open_browser(self, pw, headless, state=None, ua=None):
         """A browser with everything the agent listens to. Returns (browser, context, page)."""
         own = {"executable_path": os.environ["CEREBRO_BROWSER"]} if os.environ.get("CEREBRO_BROWSER") else {}
+        keep = self.tmp_dir / "browser"                  # the browser's downloads and cache: on the website's
+        keep.mkdir(parents=True, exist_ok=True)          # drive, not the system drive, and kept small
         browser = pw.chromium.launch(
-            headless=headless, args=["--mute-audio", "--autoplay-policy=no-user-gesture-required",
+            headless=headless, downloads_path=str(keep / "downloads"),
+            args=["--mute-audio", "--autoplay-policy=no-user-gesture-required",
+                  f"--disk-cache-dir={keep / 'cache'}", "--disk-cache-size=268435456", "--media-cache-size=268435456",
                                      # a hidden or covered window works at full speed
                                      "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
                                      "--disable-backgrounding-occluded-windows"],

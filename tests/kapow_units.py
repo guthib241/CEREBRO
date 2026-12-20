@@ -79,5 +79,12 @@ check(alt == ["https://www.kapowprimary.com/wp-content/uploads/2024/08/V2-Instru
       "a missing Kapow upload is looked for on the sister site")
 check(k.alt_urls("https://www.kapowinternational.com/subjects/art-design/") == [], "...uploads only")
 
+# free space: a drive that is low is noticed (and one with room is not)
+d = c.Disk()
+d.watch(("/", 10**18))
+check(d.low() is not None, "a drive without enough free space is noticed")
+d.watch(("/", 0))
+check(d.low() is None, "...and one with room is not")
+
 print("RESULT:", "ALL GOOD" if not fails else f"{len(fails)} problem(s)")
 sys.exit(1 if fails else 0)
