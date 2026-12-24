@@ -232,6 +232,11 @@ def rules():
     gate.expect_file(B + "/files/a.pdf?token=SECRET99", "T")
     d = gate.judge(FakeRequest("GET", B + "/files/a.pdf?token=SECRET99", None))
     check(d.allow and d.ticket == "T", "a file with a ticket goes through")
+    gate.saw_answer(FakeRequest("GET", B + "/files/a.pdf?token=SECRET99"), 302, {"Location": "/cdn/real.pdf"})
+    check(gate.judge(FakeRequest("GET", B + "/cdn/real.pdf")).ticket == "T", "...also when the site keeps it somewhere else")
+    check(gate.saw_answer(FakeRequest("GET", B + "/odd"), 200, {"Content-Type": "application/pdf"}) == "documents"
+          and gate.counted[-1]["address"] == B + "/odd", "a file that nobody expected is listed")
+    check(gate.saw_answer(FakeRequest("GET", B + "/page"), 200, {"Content-Type": "text/html"}) is None, "a page is not a file")
     gate.expect_file(B + "/files/a.pdf?token=SECRET99", False)
     check(not gate.judge(FakeRequest("GET", B + "/files/a.pdf?token=SECRET99", None)).allow, "...only while it is expected")
 
@@ -770,7 +775,6 @@ def main():
                     return 1 if fails else 0
                 part("the made-up site without the gate")
                 got = round_of(play, base, "off")
-                print("COUNTED", got)
                 missing = FORBIDDEN - set(got) - {"later", "prefetched-logoff"}        # not every browser does these two
                 check(not missing, "the site's counters work: each forbidden thing was counted", missing)
                 for how in ("careful", "all"):

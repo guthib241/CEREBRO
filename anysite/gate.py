@@ -560,8 +560,10 @@ class Press:
 LEAVE_MARK = "application/x-cerebro-leaving"
 INIT_JS = r"""(() => {
   const stop = e => { if (e.type !== 'visibilitychange' || document.visibilityState === 'hidden') e.stopImmediatePropagation(); };
+  const may = document.featurePolicy, noUnload = may && may.allowsFeature && !may.allowsFeature('unload');
   for (const t of ['pagehide', 'unload', 'beforeunload', 'visibilitychange', 'freeze'])
-    try { window.addEventListener(t, stop, true); } catch (e) {}
+    if (t !== 'unload' || !noUnload)              // newer browsers have no 'unload', and complain when asked for it
+      try { window.addEventListener(t, stop, true); } catch (e) {}
   const plain = window.fetch;
   const note = (u, body) => {
     try { plain.call(window, u, {method: 'POST', mode: 'no-cors', credentials: 'include',
@@ -1332,6 +1334,12 @@ class Gate:
         didn't show it) is written on the ledger and listed. Returns its kind, or None."""
         h = {k.lower(): v for k, v in (headers or {}).items()}
         url = no_fragment(request.url)
+        if 300 <= int(status or 0) < 400 and h.get("location"):
+            to = no_fragment(urljoin(url, h["location"]))
+            for paid in (self._expected, self._tickets):
+                if url in paid:                   # the file is really over there: the same ticket is for that one
+                    paid[to] = paid[url]
+            return None
         if int(status or 0) not in (200, 206) or url in self._expected or url in self._tickets:
             return None
         ct, cd = h.get("content-type", ""), h.get("content-disposition", "")
