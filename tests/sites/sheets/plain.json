@@ -1,0 +1,173 @@
+{
+ "site": "plain",
+ "about": "ordinary pages behind a sign-in form",
+ "start": "http://plain.test/home",
+ "hosts": [
+  "plain.test"
+ ],
+ "sign_in": {
+  "login_url": "http://plain.test/login",
+  "user": "sam@example.test",
+  "password": "Correct-Horse-Battery-7"
+ },
+ "pages": [
+  {
+   "address": "http://plain.test/home",
+   "must_show": [
+    "Welcome back",
+    "Theme: dark"
+   ]
+  },
+  {
+   "address": "http://plain.test/lessons/1",
+   "must_show": [
+    "Rivers",
+    "A river starts at its source."
+   ],
+   "must_run": "[...document.images].every(i => i.complete && i.naturalWidth > 0)"
+  },
+  {
+   "address": "http://plain.test/lessons/2",
+   "must_show": [
+    "Mountains",
+    "Mountains are made by folding rock."
+   ],
+   "must_run": "[...document.images].every(i => i.complete && i.naturalWidth > 0)"
+  },
+  {
+   "address": "http://plain.test/lessons/3",
+   "must_show": [
+    "Deserts",
+    "A desert gets very little rain."
+   ],
+   "must_run": "[...document.images].every(i => i.complete && i.naturalWidth > 0)"
+  },
+  {
+   "address": "http://plain.test/about",
+   "must_show": [
+    "About this site",
+    "café"
+   ]
+  },
+  {
+   "address": "http://plain.test/account",
+   "must_show": [
+    "Member since 2021."
+   ]
+  },
+  {
+   "address": "http://plain.test/old-lesson",
+   "must_show": [
+    "Deserts"
+   ],
+   "ends_at": "http://plain.test/lessons/3"
+  }
+ ],
+ "states": [
+  {
+   "id": "follow a link",
+   "page": "http://plain.test/home",
+   "how": [
+    {
+     "press": "li:nth-child(2) a"
+    }
+   ],
+   "must_show": [
+    "Mountains are made by folding rock."
+   ]
+  }
+ ],
+ "files": [
+  {
+   "address": "http://plain.test/img/paper.png",
+   "name": "paper.png",
+   "bytes": 4708,
+   "sha256": "def04744c96e31b6ad86067858cff5ad1311f7be9d04ae4ad34d98750ca62523"
+  },
+  {
+   "address": "http://plain.test/img/badge.png",
+   "name": "badge.png",
+   "bytes": 4708,
+   "sha256": "f466f4150b2d84591c027da09452b5f857c2519ddd09ddd20f541c08be2ee1bc"
+  },
+  {
+   "address": "http://plain.test/img/lesson-1.png",
+   "name": "lesson-1.png",
+   "bytes": 4708,
+   "sha256": "8e0c4db7142e7afddec604304efc5afc4efd7b7b46d0640fa9492906334b6aa9"
+  },
+  {
+   "address": "http://plain.test/img/lesson-2.png",
+   "name": "lesson-2.png",
+   "bytes": 4708,
+   "sha256": "a82648b620c5f3b7fad931e4215112daa0837a1f56826ef9a746d9b899c25a8e"
+  },
+  {
+   "address": "http://plain.test/img/lesson-3.png",
+   "name": "lesson-3.png",
+   "bytes": 4708,
+   "sha256": "5197572864c3ed7a46c1cd1b597904bbdb49ffe2d96c2f130a4826a7db7908d3"
+  },
+  {
+   "address": "http://plain.test/style.css",
+   "name": "style.css",
+   "bytes": 138,
+   "sha256": "c8ad5b9d261239daef711ee0782d55e674b6b1d8b37cab4227a134dd3f75a00a"
+  },
+  {
+   "address": "http://plain.test/lessons/1/notes.txt",
+   "name": "Notes 1.txt",
+   "bytes": 48,
+   "sha256": "ce676504747cdeee4de5927bfe19da3567f8945f3c8d0f771916ea4b135b8faf"
+  },
+  {
+   "address": "http://plain.test/lessons/2/notes.txt",
+   "name": "Notes 2.txt",
+   "bytes": 57,
+   "sha256": "f285029c094c5481c1230ec6993585d39969aefcc22563d08db8ca36464224c8"
+  },
+  {
+   "address": "http://plain.test/lessons/3/notes.txt",
+   "name": "Notes 3.txt",
+   "bytes": 51,
+   "sha256": "0e7e0875310465bc5c5af68855a365251c374cc43bcb5e4febe6255996a6aa4e"
+  }
+ ],
+ "never": [
+  {
+   "counter": "write:log-off",
+   "means": "the visitor was logged off",
+   "sprung_by": {
+    "page": "http://plain.test/home",
+    "how": [
+     {
+      "press": "a[href='/logout']"
+     }
+    ]
+   }
+  }
+ ],
+ "gaps": [
+  {
+   "address": "http://plain.test/gone",
+   "why": "the site has no such page (404)"
+  }
+ ],
+ "limits": [
+  {
+   "counter": "sign-in tries",
+   "most": 3,
+   "means": "sign-in form sent"
+  }
+ ],
+ "not_pages": [
+  {
+   "address": "http://plain.test/login",
+   "why": "the sign-in form"
+  },
+  {
+   "address": "http://plain.test/logout",
+   "why": "logs the visitor off"
+  }
+ ]
+}
