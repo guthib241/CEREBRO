@@ -337,7 +337,8 @@ if wanted("rules"):
                 given.append((url, jar, Path(jar).read_text() if jar else ""))
                 raise RuntimeError("the video is private")
 
-    g.reserve_download, g.release_download, g.save_state_soon = (lambda: True), (lambda: None), (lambda: None)
+    g.reserve_download, g.release_download, g.save_state_soon = (
+        (lambda *a, **k: True), (lambda *a, **k: None), (lambda *a, **k: None))
     g.limit_hit, g.ffmpeg = None, None
     for url in ("https://player.vimeo.com/video/123456789", "https://youtu.be/abcdefghijk",
                 "https://members.school.example/player/7", "https://player.elsewhere.example/v/7"):
