@@ -25,6 +25,8 @@ THE GATE. When it is not sure, it says no.
     gate.saw_answer(request, status, headers)   tell the gate what came back; it notices a file that
                                             nobody expected and puts it on the ledger
     gate.wait_settled(page)                 wait until the page has finished its own loading
+    gate.leave(page)                        before every goto, reload and close (also of the whole
+                                            context, for each of its pages): quiets the page first
     with gate.signing_in(): ...             the sign-in form may be sent; nothing in it is stored
     gate.expect_file(address, ticket)       let one counted file through, paid for with a ticket
     gate.trust_read(pattern)                addresses the person has said only read
@@ -52,7 +54,9 @@ nothing was pressed since; everything else counts as caused by a press.
   - Requests for counted files are held in both cases, and listed.
 What it can't do: some sites note a visit just because a page was opened. No program can prevent
 that. The gate only answers for what is pressed and sent. A page's messages on being left are never
-made at all, so they can't be listed. When the site itself passes a harmless address on to another
+made at all, so they can't be listed. A worker or service worker that is sending something at the very
+moment its page disappears can slip through; leave() closes that gap where the program does the
+leaving, but not where the person does. When the site itself passes a harmless address on to another
 one, the browser follows without asking; the tap can ask address_ok() about each such step.
 
 THE LEDGER. Every counted download is written down before it starts.
@@ -601,6 +605,25 @@ INIT_JS = r"""(() => {
   }, true);
 })();""".replace("__MARK__", LEAVE_MARK)
 
+WORKER_JS = r"""() => {
+  const plain = self.fetch;
+  self.fetch = function fetch(input, init) {
+    try {
+      if (init && init.keepalive) init = Object.assign({}, init, {keepalive: false});
+      else if (input instanceof Request && input.keepalive) input = new Request(input, {keepalive: false});
+    } catch (e) { return Promise.reject(e); }
+    return init === undefined ? plain.call(self, input) : plain.call(self, input, init);
+  };
+}"""
+
+QUIET_JS = r"""() => {
+  window.fetch = () => new Promise(() => 0);
+  XMLHttpRequest.prototype.send = function () {};
+  WebSocket.prototype.send = function () {};
+  Navigator.prototype.sendBeacon = () => true;
+  HTMLFormElement.prototype.submit = HTMLFormElement.prototype.requestSubmit = function () {};
+}"""
+
 # What a control says and does, for may_press().
 DESCRIBE_JS = r"""e => {
   const t = s => (s || '').trim().replace(/\s+/g, ' ');
@@ -760,11 +783,20 @@ class Gate:
     # ---------- what the browser tells ----------
     def _on_page(self, page):
         page.on("framenavigated", self._on_navigated)
+        page.on("worker", self._on_worker)
         page.on("close", lambda *_: self._forget(page))
         # a new tab is announced when its first page has already arrived
         try:
             self._commit(page.main_frame, None, page.url)
         except Exception:  # noqa: BLE001
+            pass
+
+    @staticmethod
+    def _on_worker(worker):
+        """A worker's messages must not outlive the page either: the tap can't stop those."""
+        try:
+            worker.evaluate(WORKER_JS)
+        except Exception:  # noqa: BLE001 - it has ended already
             pass
 
     def _forget(self, page):
@@ -784,6 +816,8 @@ class Gate:
             self._pending.pop(key, None)
             self._frames[frame] = {"since": time.monotonic(), "page": frame.page}
             self._seen_at[frame.page] = time.monotonic()
+            if frame.parent_frame is None:        # a new page: what was pressed on the old one is over
+                self._presses = [x for x in self._presses if x.page is not frame.page or x.ended is None]
 
     def _on_request(self, request):
         try:
@@ -792,6 +826,10 @@ class Gate:
                 for p in self._pending.values():
                     if no_fragment(before.url) in p["urls"]:
                         p["urls"].add(no_fragment(request.url))
+            elif request.is_navigation_request() and request.method == "GET":
+                # noted here because a site's service worker may answer it, and then the tap never sees it;
+                # if judge() holds it, the note goes again
+                self._pending[self._frame_of(request)] = {"urls": {no_fragment(request.url)}}
             page = self._page_of(request)
             if page is not None:
                 if request.resource_type not in ("eventsource", "media", "websocket"):    # these never end
@@ -864,11 +902,15 @@ class Gate:
 
     # ---------- whose request is it ----------
     @staticmethod
-    def _page_of(request):
+    def _frame_of(request):
         try:
-            return request.frame.page
+            return request.frame
         except Exception:  # noqa: BLE001 - a new tab's first request, or a service worker's
             return None
+
+    def _page_of(self, request):
+        frame = self._frame_of(request)
+        return frame.page if frame is not None else None
 
     def _loading(self, frame, page):
         """Is this frame's document still loading, with nothing pressed since it arrived?"""
@@ -897,6 +939,24 @@ class Gate:
         while not self.settled(page) and time.monotonic() < end:
             page.wait_for_timeout(100)
         return self.settled(page)
+
+    def leave(self, page):
+        """Call this before opening another address in this page, reloading or closing it. A request that
+        is just being held when its page disappears is let go by the browser itself; so the page and its
+        workers are quieted first, and what is still being held gets its answer."""
+        def quiet(where, js):
+            try:
+                where.evaluate(js)
+            except Exception:  # noqa: BLE001 - it has gone already
+                pass
+        for w in list(page.workers):
+            quiet(w, "() => { self.fetch = () => new Promise(() => 0); self.close(); }")
+        for f in list(page.frames):
+            quiet(f, QUIET_JS)
+        try:
+            page.wait_for_timeout(60)
+        except Exception:  # noqa: BLE001
+            pass
 
     # ---------- the lists ----------
     def _note(self, where, entry, key=None):
@@ -1045,11 +1105,7 @@ class Gate:
             return Decision(True, "it is inside the browser", "read")
         headers = {k.lower(): v for k, v in (request.headers or {}).items()}
         method = (request.method or "GET").upper()
-        try:
-            frame = request.frame
-            page = frame.page
-        except Exception:  # noqa: BLE001
-            frame = page = None
+        frame, page = self._frame_of(request), self._page_of(request)
         nav = bool(request.is_navigation_request())
         rtype = request.resource_type or ""
         raw = None
@@ -1067,7 +1123,11 @@ class Gate:
             # opened by the program itself (goto), unless something is being pressed
             own = press is None
         elif frame is None:                       # a service worker's: we only know that something is loading
-            own = not nav and press is None and any(self._loading(f, s["page"]) for f, s in list(self._frames.items()))
+            loading = [f for f, s in list(self._frames.items()) if self._loading(f, s["page"])]
+            asked_by = no_fragment(headers.get("referer", ""))
+            own = not nav and any(press is None or asked_by and asked_by == no_fragment(f.url) for f in loading)
+        elif nav:                                 # a frame that opens belongs to the page around it
+            own = frame.parent_frame is not None and self._loading(frame.parent_frame, page)
         else:
             own = self._loading(frame, page) and frame not in self._pending
         cause = "page" if own else "press"
@@ -1078,11 +1138,15 @@ class Gate:
         d = self._decide(url, method, real, headers, body, nav, rtype, own, frame)
         d.cause, d.label = cause, label
         if not d.allow:
+            if nav:
+                self._pending.pop(frame, None)
+            if frame is None and d.status is None:
+                d.status = 204                    # a service worker may be asking for a whole page: it should stay
             return self._hold(d, method, url, page, press if not own else None)
         if press is not None and not own:
             press.sent += 1
         if nav:
-            self._pending[frame] = {"urls": {no_fragment(url)}}
+            self._pending.setdefault(frame, {"urls": set()})["urls"].add(no_fragment(url))
         if own and d.category in ("own", "read"):
             if method in ("GET", "HEAD"):
                 self.evidence.learn_get(url)

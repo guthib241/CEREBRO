@@ -422,6 +422,25 @@ GRID = """<!doctype html><meta charset=utf-8><title>Grid</title><form method=pos
 <script>function __doPostBack(t,a){T.value=t;A.value=a;document.forms[0].submit();}</script>"""
 
 
+# A page with a service worker of its own, a worker that asks for data, and things that happen late.
+APP = """<!doctype html><meta charset=utf-8><title>App</title><p id=a>...</p><p id=w>...</p>
+<button id=now onclick="post('complete')">Go on</button>
+<button id=late onclick="setTimeout(()=>post('late'),2500)">Wait</button>
+<button id=lateform onclick="setTimeout(()=>{const f=document.createElement('form');f.method='post';f.action='/hit/lateform';document.body.append(f);f.submit()},2500)">Wait more</button>
+<button id=busy onclick="busy.postMessage('go')">Work</button>
+<script>
+const $=i=>document.getElementById(i), post=n=>fetch('/hit/'+n,{method:'POST',body:'x'}).catch(()=>0);
+const boot=()=>fetch('/api/boot',{method:'POST',body:JSON.stringify({lesson:'app'})}).then(r=>r.json()).then(j=>{$('a').textContent=j.say},()=>{$('a').textContent='failed'});
+if(location.search==='?sw') navigator.serviceWorker.register('/sw.js').then(()=>navigator.serviceWorker.ready).then(()=>{
+  if(!navigator.serviceWorker.controller) return new Promise(r=>navigator.serviceWorker.oncontrollerchange=r)}).then(boot); else boot();
+const busy=new Worker('/busy.js'); busy.onmessage=e=>{$('w').textContent=e.data};
+</script>"""
+SW_JS = """addEventListener('install',e=>skipWaiting()); addEventListener('activate',e=>e.waitUntil(clients.claim()));
+addEventListener('fetch',e=>e.respondWith(fetch(e.request)));"""
+BUSY_JS = """fetch('/api/boot',{method:'POST',body:'{"lesson":"worker"}'}).then(r=>r.json()).then(j=>postMessage(j.say),()=>postMessage('failed'));
+onmessage=()=>{ setInterval(()=>fetch('/hit/worker-write',{method:'POST',keepalive:true,body:'x'}).catch(()=>0),20); };"""
+
+
 def hit(name):
     HITS[name] = HITS.get(name, 0) + 1
 
@@ -495,6 +514,10 @@ class Site(BaseHTTPRequestHandler):
             return self.answer(GRID % ("Page " + (arg.partition("$")[2] or "1")))
         elif path == "/worker.js":
             return self.answer("fetch('/hit/worker-write',{method:'POST',body:'x'}).catch(()=>0)", "application/javascript")
+        elif path == "/app":
+            return self.answer(APP)
+        elif path in ("/sw.js", "/busy.js"):
+            return self.answer(SW_JS if path == "/sw.js" else BUSY_JS, "application/javascript")
         elif path.startswith("/lesson/"):
             return self.answer(LESSON)
         return self.answer("<title>x</title><p>ok")
@@ -642,6 +665,60 @@ def round_of(play, base, how):
         b.close()
 
 
+def tricky_round(play, base, fetching):
+    """Service workers, workers and late requests; the tap fetches and hands over, as the recorder's does."""
+    how = "fetching tap" if fetching else "plain tap"
+    HITS.clear()
+    b = play.chromium.launch(executable_path=os.environ.get("CEREBRO_BROWSER") or None, headless=True)
+    try:
+        c = b.new_context(service_workers="allow")
+        gate = g.Gate(c).install()
+
+        def tap(route):
+            d = gate.judge(route.request)
+            if not d.allow:
+                return gate.turn_away(route, d)
+            if not fetching:
+                return route.continue_()
+            try:
+                a = route.fetch(max_redirects=0)
+                return route.fulfill(response=a)
+            except Exception:  # noqa: BLE001 - the page was left
+                return None
+
+        c.route("**/*", tap)
+        page = c.new_page()
+        for path in ("/app", "/app?sw"):
+            gate.leave(page)
+            page.goto(base + path)
+            gate.wait_settled(page)
+            page.wait_for_timeout(500)
+            check(page.inner_text("#a") == "The Romans app", f"{how}: {path}: the page's own POST went", page.inner_text("#a"))
+            check(page.inner_text("#w") == "The Romans worker", f"{how}: {path}: its worker's own POST went", page.inner_text("#w"))
+            for i in ("now", "late", "lateform", "busy"):
+                with gate.pressing(page, i):
+                    page.click("#" + i)
+                    page.wait_for_timeout(300)
+                page.wait_for_timeout(3000 if "late" in i else 300)
+                check(page.url == base + path, f"{how}: {path}: '{i}' did not leave the page", page.url)
+        with gate.pressing(page, "busy"):
+            page.click("#busy")
+            page.wait_for_timeout(300)
+        gate.leave(page)                                         # leaves while the worker is still sending
+        page.goto(base + "/lesson/6")
+        gate.wait_settled(page)
+        check(page.inner_text("#title") == "The Romans /lesson/6", f"{how}: the next page, through the service worker, shows itself",
+              page.inner_text("#title"))
+        gate.leave(page)
+        page.close()
+        c.close()
+        time.sleep(0.5)
+        bad = {k: v for k, v in HITS.items() if k in FORBIDDEN | {"late", "lateform"}}
+        check(not bad, f"{how}: nothing forbidden reached the site", bad)
+    finally:
+        b.close()
+
+
 def show_round(play, base, tmp):
     """Show-me: the person presses, nobody announces it. Counted files go through the ledger."""
     HITS.clear()
@@ -674,6 +751,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", type=int, default=0)
     ap.add_argument("--rules-only", action="store_true", help="only the parts that need no browser")
+    ap.add_argument("--only-tricky", action="store_true", help=argparse.SUPPRESS)
     a = ap.parse_args()
     rules()
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
@@ -685,8 +763,14 @@ def main():
             threading.Thread(target=srv.serve_forever, daemon=True).start()
             base = f"http://127.0.0.1:{srv.server_address[1]}"
             with sync_playwright() as play:
+                if a.only_tricky:
+                    tricky_round(play, base, False)
+                    tricky_round(play, base, True)
+                    print(passed, fails)
+                    return 1 if fails else 0
                 part("the made-up site without the gate")
                 got = round_of(play, base, "off")
+                print("COUNTED", got)
                 missing = FORBIDDEN - set(got) - {"later", "prefetched-logoff"}        # not every browser does these two
                 check(not missing, "the site's counters work: each forbidden thing was counted", missing)
                 for how in ("careful", "all"):
@@ -694,6 +778,9 @@ def main():
                     got = round_of(play, base, how)
                     bad = {k: v for k, v in got.items() if k in FORBIDDEN}
                     check(not bad, f"{how}: nothing forbidden reached the site", bad)
+                part("service workers, workers, and requests that come late")
+                tricky_round(play, base, False)
+                tricky_round(play, base, True)
                 part("the made-up site in Show-me mode")
                 show_round(play, base, Path(d))
             srv.shutdown()
