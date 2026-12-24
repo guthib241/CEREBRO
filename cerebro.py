@@ -3988,9 +3988,10 @@ class Grabber:
             tries += 1
             NET.ready()
             h = dict(headers)
-            if tmp is not None and done and not encoded:
-                h["Range"] = f"bytes={done}-"
-                h["Accept-Encoding"] = "identity"          # the rest of the same bytes, not packed
+            if tmp is not None:
+                h["Accept-Encoding"] = "identity"          # not packed: only then can it be carried on
+                if done and not encoded:                    # (what came packed starts again)
+                    h["Range"] = f"bytes={done}-"
             try:
                 r = self.http.get(url, headers=h, stream=True, timeout=(20, 120), allow_redirects=True)
             except requests.RequestException as e:

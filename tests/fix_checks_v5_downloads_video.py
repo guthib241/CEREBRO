@@ -260,7 +260,10 @@ class H(BaseHTTPRequestHandler):
         n = len(SEEN[self.path])
         start = int(rng.split("=")[1].rstrip("-")) if rng else 0
         what = self.path.split("/")[1]
-        body, enc = (GZ, [("Content-Encoding", "gzip")]) if what == "gz" else (RAW, [])
+        packs = what == "gz" or (what == "gz-polite" and "gzip" in self.headers.get("Accept-Encoding", ""))
+        body, enc = (GZ, [("Content-Encoding", "gzip")]) if packs else (RAW, [])
+        if what == "gz-polite" and n == 2:             # and the second time it is cut off again
+            return self.send(200, body, "text/csv", enc, cut=len(body) // 2)
         if what == "missing-end" and rng:              # says "nothing left" though there is
             return self.send(416, b"", "text/plain", [("Content-Range", f"bytes */{len(RAW)}")])
         if n == 1:
@@ -296,6 +299,8 @@ def cut_off():
         for part in ("0.9", "0.6", "0.5", "0.1"):
             check(get(f"/gz/data.csv?cut={part}")[0] is True,
                   f"a packed (gzip) file cut off after {float(part):.0%} is saved whole")
+        check(get("/gz-polite/data.csv?cut=0.5")[0] is True and str(SEEN["/gz-polite/data.csv?cut=0.5"][-1]).startswith("bytes="),
+              "...asked for unpacked after that, so a second cut carries on where it stopped")
         check(get("/plain/data.csv?cut=0.5")[0] is True, "an ordinary file cut off in the middle is saved whole")
         check(str(SEEN["/plain/data.csv?cut=0.5"][-1]).startswith("bytes="), "...carrying on where it stopped")
         check(get("/missing-end/data.csv?cut=0.5")[0] is True,
