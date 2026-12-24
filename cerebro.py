@@ -6011,8 +6011,12 @@ class Grabber:
                             queue = self.live_again(page, url, depth, leaves) if again <= 4 else []
                         except Exception:  # noqa: BLE001
                             queue = []
-                        queue = [x for x in queue if same(x) not in bad
-                                 and (again < 4 or same(x) in good)]     # (enough of those: only what worked before)
+                        found, queue = queue, []
+                        for x in found:              # after four of those: only what worked before
+                            if same(x) not in bad and (again < 4 or same(x) in good):
+                                queue.append(x)
+                            else:
+                                page.evaluate("(g) => window.__cb.drop(g)", x["g"])
                         kept, end = 0, max(end, time.monotonic() + max(10, self.a.live_budget) / 2)
                         continue
                     try:                             # still here: as it was before this one
