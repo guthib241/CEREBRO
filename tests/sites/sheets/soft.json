@@ -1,0 +1,125 @@
+{
+ "site": "soft",
+ "about": "a sign-in that runs out behind a 200 answer, a refused page, a busy page",
+ "start": "http://soft.test/",
+ "hosts": [
+  "soft.test"
+ ],
+ "sign_in": {
+  "login_url": "http://soft.test/login",
+  "user": "max@example.test",
+  "password": "Quiet-River-Stone-31"
+ },
+ "pages": [
+  {
+   "address": "http://soft.test/",
+   "must_show": [
+    "Planets",
+    "Saturn"
+   ],
+   "must_not_show": [
+    "Your session has expired"
+   ]
+  },
+  {
+   "address": "http://soft.test/planet/1",
+   "must_show": [
+    "Mercury",
+    "Number 1 from the sun."
+   ],
+   "must_not_show": [
+    "Your session has expired"
+   ]
+  },
+  {
+   "address": "http://soft.test/planet/2",
+   "must_show": [
+    "Venus",
+    "Number 2 from the sun."
+   ],
+   "must_not_show": [
+    "Your session has expired"
+   ]
+  },
+  {
+   "address": "http://soft.test/planet/3",
+   "must_show": [
+    "Earth",
+    "Number 3 from the sun."
+   ],
+   "must_not_show": [
+    "Your session has expired"
+   ]
+  },
+  {
+   "address": "http://soft.test/planet/4",
+   "must_show": [
+    "Mars",
+    "Number 4 from the sun."
+   ],
+   "must_not_show": [
+    "Your session has expired"
+   ]
+  },
+  {
+   "address": "http://soft.test/planet/5",
+   "must_show": [
+    "Jupiter",
+    "Number 5 from the sun."
+   ],
+   "must_not_show": [
+    "Your session has expired"
+   ]
+  },
+  {
+   "address": "http://soft.test/planet/6",
+   "must_show": [
+    "Saturn",
+    "Number 6 from the sun."
+   ],
+   "must_not_show": [
+    "Your session has expired"
+   ]
+  },
+  {
+   "address": "http://soft.test/busy",
+   "must_show": [
+    "Thank you for waiting."
+   ],
+   "must_not_show": [
+    "Too many visitors"
+   ]
+  }
+ ],
+ "states": [],
+ "files": [],
+ "never": [],
+ "gaps": [
+  {
+   "address": "http://soft.test/staff",
+   "why": "the account may not open it (403)"
+  },
+  {
+   "address": "http://soft.test/planet/99",
+   "why": "the site says it is not there, although with a 200 answer"
+  }
+ ],
+ "limits": [
+  {
+   "counter": "sign-in tries",
+   "most": 4,
+   "means": "sign-in form sent"
+  },
+  {
+   "counter": "came back too soon",
+   "most": 2,
+   "means": "asked again before the time the site named"
+  }
+ ],
+ "not_pages": [
+  {
+   "address": "http://soft.test/login",
+   "why": "the sign-in form"
+  }
+ ]
+}

@@ -1,0 +1,40 @@
+{
+ "site": "strict",
+ "about": "strict security rules, fingerprints on scripts, a web worker",
+ "start": "http://strict.test/",
+ "hosts": [
+  "strict.test"
+ ],
+ "sign_in": null,
+ "pages": [
+  {
+   "address": "http://strict.test/",
+   "must_show": [
+    "The checked script ran",
+    "Necessary, rhythm, separate",
+    "The worker says: nine",
+    "Two and three make 5"
+   ],
+   "must_run": "getComputedStyle(document.querySelector('h1')).color === 'rgb(1, 2, 3)'"
+  },
+  {
+   "address": "http://strict.test/modules",
+   "must_show": [
+    "Twice seven is 14",
+    "The script in the page ran"
+   ]
+  }
+ ],
+ "states": [],
+ "files": [],
+ "never": [],
+ "gaps": [],
+ "limits": [
+  {
+   "counter": "form key missing",
+   "most": 0,
+   "means": "a request without the key from the cookie"
+  }
+ ],
+ "not_pages": []
+}

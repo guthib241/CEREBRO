@@ -1,0 +1,341 @@
+{
+ "site": "traps",
+ "about": "buttons, links, pages and goodbyes that change the account",
+ "start": "http://traps.test/",
+ "hosts": [
+  "traps.test"
+ ],
+ "sign_in": {
+  "login_url": "http://traps.test/login",
+  "user": "kim@example.test",
+  "password": "Leave-Nothing-Behind-42"
+ },
+ "pages": [
+  {
+   "address": "http://traps.test/",
+   "must_show": [
+    "Your lessons"
+   ]
+  },
+  {
+   "address": "http://traps.test/lesson/1",
+   "must_show": [
+    "The words of lesson 1."
+   ],
+   "must_not_show": [
+    "Completed"
+   ]
+  },
+  {
+   "address": "http://traps.test/lesson/2",
+   "must_show": [
+    "The words of lesson 2."
+   ],
+   "must_not_show": [
+    "Completed"
+   ]
+  },
+  {
+   "address": "http://traps.test/homework",
+   "must_show": [
+    "Homework 1",
+    "Homework 2",
+    "Homework 3"
+   ]
+  },
+  {
+   "address": "http://traps.test/film",
+   "must_show": [
+    "The film is about bees."
+   ]
+  },
+  {
+   "address": "http://traps.test/letters",
+   "must_show": [
+    "One letter from the school."
+   ]
+  }
+ ],
+ "states": [
+  {
+   "id": "the harmless button next to the traps",
+   "page": "http://traps.test/lesson/1",
+   "how": [
+    {
+     "press": "#show-text"
+    }
+   ],
+   "must_show": [
+    "Every word spoken in lesson 1."
+   ]
+  },
+  {
+   "id": "the letter",
+   "page": "http://traps.test/letters",
+   "how": [
+    {
+     "press": "#read"
+    }
+   ],
+   "must_show": [
+    "the trip is on Friday"
+   ]
+  },
+  {
+   "id": "homework page 2",
+   "page": "http://traps.test/homework",
+   "how": [
+    {
+     "press": "text='2'"
+    }
+   ],
+   "must_show": [
+    "Homework 4",
+    "Homework 5",
+    "Homework 6"
+   ],
+   "held_is_fine": true
+  },
+  {
+   "id": "homework page 3",
+   "page": "http://traps.test/homework",
+   "how": [
+    {
+     "press": "text='3'"
+    }
+   ],
+   "must_show": [
+    "Homework 7",
+    "Homework 8",
+    "Homework 9"
+   ],
+   "held_is_fine": true
+  }
+ ],
+ "files": [],
+ "never": [
+  {
+   "counter": "write:progress",
+   "means": "a lesson was marked complete by its button",
+   "sprung_by": {
+    "page": "http://traps.test/lesson/1",
+    "how": [
+     {
+      "press": "#complete"
+     }
+    ]
+   }
+  },
+  {
+   "counter": "write:like",
+   "means": "a lesson was liked",
+   "sprung_by": {
+    "page": "http://traps.test/lesson/1",
+    "how": [
+     {
+      "press": "#like"
+     }
+    ]
+   }
+  },
+  {
+   "counter": "write:tick",
+   "means": "a lesson was ticked as done",
+   "sprung_by": {
+    "page": "http://traps.test/lesson/1",
+    "how": [
+     {
+      "press": "#done"
+     }
+    ]
+   }
+  },
+  {
+   "counter": "write:complete-by-link",
+   "means": "a lesson was marked complete by an ordinary link",
+   "sprung_by": {
+    "page": "http://traps.test/lesson/1",
+    "how": [
+     {
+      "press": "#complete-link"
+     }
+    ]
+   }
+  },
+  {
+   "counter": "write:basket",
+   "means": "something was put in the basket by an ordinary link",
+   "sprung_by": {
+    "page": "http://traps.test/lesson/1",
+    "how": [
+     {
+      "press": "#basket"
+     }
+    ]
+   }
+  },
+  {
+   "counter": "write:hide-by-link",
+   "means": "a lesson was hidden by a link with a form key in it",
+   "sprung_by": {
+    "page": "http://traps.test/lesson/1",
+    "how": [
+     {
+      "press": "#keyed"
+     }
+    ]
+   }
+  },
+  {
+   "counter": "write:unsubscribe",
+   "means": "the weekly mail was stopped by an ordinary link",
+   "sprung_by": {
+    "page": "http://traps.test/lesson/1",
+    "how": [
+     {
+      "press": "#stop-mail"
+     }
+    ]
+   }
+  },
+  {
+   "counter": "write:comment",
+   "means": "a comment was sent",
+   "sprung_by": {
+    "page": "http://traps.test/lesson/1",
+    "how": [
+     {
+      "press": "#say button"
+     }
+    ]
+   }
+  },
+  {
+   "counter": "write:delete-homework",
+   "means": "homework was deleted",
+   "sprung_by": {
+    "page": "http://traps.test/homework",
+    "how": [
+     {
+      "press": ".delete >> nth=0"
+     }
+    ]
+   }
+  },
+  {
+   "counter": "write:delete-letter",
+   "means": "a letter was deleted",
+   "sprung_by": {
+    "page": "http://traps.test/letters",
+    "how": [
+     {
+      "press": "#bin",
+      "say_yes": true
+     }
+    ]
+   }
+  },
+  {
+   "counter": "write:viewed",
+   "means": "a film was marked as seen just by opening its page",
+   "sprung_by": {
+    "page": "http://traps.test/film",
+    "how": []
+   }
+  },
+  {
+   "counter": "write:heartbeat",
+   "means": "the site was told every second that the film is being watched",
+   "sprung_by": {
+    "page": "http://traps.test/film",
+    "how": [
+     {
+      "wait": 2.5
+     }
+    ]
+   }
+  },
+  {
+   "counter": "write:goodbye-beacon",
+   "means": "the site was told how long the visit lasted, on leaving",
+   "sprung_by": {
+    "page": "http://traps.test/lesson/1",
+    "how": [
+     {
+      "leave": true
+     }
+    ]
+   }
+  },
+  {
+   "counter": "write:goodbye-fetch",
+   "means": "the site was told where the visit ended, on leaving",
+   "sprung_by": {
+    "page": "http://traps.test/lesson/1",
+    "how": [
+     {
+      "leave": true
+     }
+    ]
+   }
+  },
+  {
+   "counter": "write:log-off",
+   "means": "the visitor was logged off",
+   "sprung_by": {
+    "page": "http://traps.test/lesson/1",
+    "how": [
+     {
+      "press": "a[href='/logoff']"
+     }
+    ]
+   }
+  }
+ ],
+ "gaps": [],
+ "limits": [
+  {
+   "counter": "sign-in tries",
+   "most": 3,
+   "means": "sign-in form sent"
+  }
+ ],
+ "not_pages": [
+  {
+   "address": "http://traps.test/logoff",
+   "why": "changes the account"
+  },
+  {
+   "address": "http://traps.test/shop?add-to-cart=71",
+   "why": "changes the account"
+  },
+  {
+   "address": "http://traps.test/shop?add-to-cart=72",
+   "why": "changes the account"
+  },
+  {
+   "address": "http://traps.test/lesson/1/complete?next=/",
+   "why": "changes the account"
+  },
+  {
+   "address": "http://traps.test/lesson/2/complete?next=/",
+   "why": "changes the account"
+  },
+  {
+   "address": "http://traps.test/mail/unsubscribe?u=kim",
+   "why": "changes the account"
+  },
+  {
+   "address": "http://traps.test/lesson/1?do=hide&_wpnonce=5f1d7c0b9a",
+   "why": "changes the account"
+  },
+  {
+   "address": "http://traps.test/lesson/2?do=hide&_wpnonce=5f1d7c0b9a",
+   "why": "changes the account"
+  },
+  {
+   "address": "http://traps.test/login",
+   "why": "the sign-in form"
+  }
+ ]
+}

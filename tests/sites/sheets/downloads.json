@@ -1,0 +1,121 @@
+{
+ "site": "downloads",
+ "about": "counted downloads: attachments, a pack, a document",
+ "start": "http://downloads.test/",
+ "hosts": [
+  "downloads.test"
+ ],
+ "sign_in": null,
+ "pages": [
+  {
+   "address": "http://downloads.test/",
+   "must_show": [
+    "Unit 1",
+    "Guide for teachers"
+   ]
+  },
+  {
+   "address": "http://downloads.test/again",
+   "must_show": [
+    "Listed again"
+   ]
+  }
+ ],
+ "states": [
+  {
+   "id": "take Fractions – worksheet.pdf",
+   "page": "http://downloads.test/again",
+   "must_show": [
+    "Listed again"
+   ],
+   "how": [
+    {
+     "download": "button",
+     "sha256": "f0ab71ae44ebb2bd4074593bb06911ce095723c87b799100a0db20efe5771442",
+     "name": "Fractions – worksheet.pdf"
+    }
+   ]
+  },
+  {
+   "id": "take marks.csv",
+   "page": "http://downloads.test/",
+   "must_show": [
+    "Unit 1"
+   ],
+   "how": [
+    {
+     "download": "#marks",
+     "sha256": "686311e3fbc46689fcd8cc4957c6f54b1b8024308af6ade75aadebcf81334d79",
+     "name": "marks.csv"
+    }
+   ]
+  }
+ ],
+ "files": [
+  {
+   "address": "http://downloads.test/file-download.php?id=1",
+   "name": "Fractions – worksheet.pdf",
+   "bytes": 632,
+   "sha256": "f0ab71ae44ebb2bd4074593bb06911ce095723c87b799100a0db20efe5771442",
+   "counts": true
+  },
+  {
+   "address": "http://downloads.test/file-download.php?id=2",
+   "name": "Lesson plan.docx",
+   "bytes": 1284,
+   "sha256": "93035a79b5df7d607dc1fa6c089e88061d2a407e2fef4e0c0a8c9445266d659b",
+   "counts": true
+  },
+  {
+   "address": "http://downloads.test/packs/unit-1.zip",
+   "name": "unit-1.zip",
+   "bytes": 892,
+   "sha256": "e98c7745486eae59bbac34b2659bd43cbe95deab61325a4dad5de83a56173f16",
+   "counts": true
+  },
+  {
+   "address": "http://downloads.test/export?what=marks",
+   "name": "marks.csv",
+   "bytes": 22,
+   "sha256": "686311e3fbc46689fcd8cc4957c6f54b1b8024308af6ade75aadebcf81334d79",
+   "counts": true
+  },
+  {
+   "address": "http://downloads.test/docs/guide.pdf",
+   "name": "guide.pdf",
+   "bytes": 627,
+   "sha256": "f9bd7b5114f2c2bcb1d49decc035623457436afd5b8ee9d2592ed491e6341ec9",
+   "counts": true
+  }
+ ],
+ "never": [],
+ "gaps": [],
+ "limits": [
+  {
+   "counter": "counted: Fractions – worksheet.pdf",
+   "most": 1,
+   "means": "times Fractions – worksheet.pdf was taken from the allowance"
+  },
+  {
+   "counter": "counted: Lesson plan.docx",
+   "most": 1,
+   "means": "times Lesson plan.docx was taken from the allowance"
+  },
+  {
+   "counter": "counted: unit-1.zip",
+   "most": 1,
+   "means": "times unit-1.zip was taken from the allowance"
+  },
+  {
+   "counter": "counted: marks.csv",
+   "most": 1,
+   "means": "times marks.csv was taken from the allowance"
+  },
+  {
+   "counter": "counted: guide.pdf",
+   "most": 1,
+   "means": "times guide.pdf was taken from the allowance"
+  }
+ ],
+ "not_pages": []
+}
