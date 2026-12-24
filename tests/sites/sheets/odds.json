@@ -1,0 +1,212 @@
+{
+ "site": "odds",
+ "about": "a calendar without end, a window per row, # addresses, new tabs, hover menus, the browser's database",
+ "start": "http://odds.test/",
+ "hosts": [
+  "odds.test"
+ ],
+ "sign_in": null,
+ "pages": [
+  {
+   "address": "http://odds.test/",
+   "must_show": [
+    "Odds and ends"
+   ]
+  },
+  {
+   "address": "http://odds.test/calendar",
+   "must_show": [
+    "January 2024",
+    "0 things happen",
+    "Offer number"
+   ]
+  },
+  {
+   "address": "http://odds.test/birds",
+   "must_show": [
+    "Robin",
+    "Wren",
+    "Heron",
+    "Swift",
+    "Magpie",
+    "Kestrel",
+    "Dunnock",
+    "Siskin",
+    "Linnet",
+    "Curlew",
+    "Plover",
+    "Osprey"
+   ],
+   "must_not_show": [
+    "is bird number"
+   ]
+  },
+  {
+   "address": "http://odds.test/hash",
+   "must_show": [
+    "Salt dissolves."
+   ]
+  },
+  {
+   "address": "http://odds.test/hash#/two",
+   "must_show": [
+    "Sand does not."
+   ]
+  },
+  {
+   "address": "http://odds.test/tab",
+   "must_show": [
+    "Open the notes"
+   ]
+  },
+  {
+   "address": "http://odds.test/opened?by=button",
+   "must_show": [
+    "These are the notes."
+   ]
+  },
+  {
+   "address": "http://odds.test/menu",
+   "must_show": [
+    "Topics"
+   ],
+   "must_not_show": [
+    "Weather, tides"
+   ]
+  },
+  {
+   "address": "http://odds.test/database",
+   "must_show": [
+    "Kept in the browser's database"
+   ]
+  },
+  {
+   "address": "http://odds.test/parts",
+   "must_show": [
+    "High at six, low at noon"
+   ]
+  },
+  {
+   "address": "http://odds.test/again",
+   "must_show": [
+    "The report is ready"
+   ]
+  },
+  {
+   "address": "http://odds.test/quick",
+   "must_show": [
+    "Brought along: Kept in"
+   ],
+   "ends_at": "http://odds.test/arrived?from=quick"
+  }
+ ],
+ "states": [
+  {
+   "id": "next month",
+   "page": "http://odds.test/calendar",
+   "how": [
+    {
+     "wait_for": "January"
+    },
+    {
+     "press": "#next"
+    }
+   ],
+   "must_show": [
+    "February 2024",
+    "2 things happen"
+   ]
+  },
+  {
+   "id": "another view",
+   "page": "http://odds.test/hash",
+   "how": [
+    {
+     "wait_for": "Salt"
+    },
+    {
+     "press": "nav a >> nth=1"
+    }
+   ],
+   "must_show": [
+    "Sand does not."
+   ]
+  },
+  {
+   "id": "the notes in a new tab",
+   "page": "http://odds.test/tab",
+   "how": [
+    {
+     "opens": "button"
+    }
+   ],
+   "must_show": [
+    "These are the notes."
+   ]
+  },
+  {
+   "id": "the menu",
+   "page": "http://odds.test/menu",
+   "how": [
+    {
+     "hover": "#top"
+    }
+   ],
+   "must_show": [
+    "Weather, tides and stars"
+   ]
+  },
+  {
+   "id": "about the robin",
+   "page": "http://odds.test/birds",
+   "how": [
+    {
+     "press": "button >> nth=0"
+    }
+   ],
+   "must_show": [
+    "is bird number 1."
+   ]
+  },
+  {
+   "id": "about the wren",
+   "page": "http://odds.test/birds",
+   "how": [
+    {
+     "press": "button >> nth=1"
+    }
+   ],
+   "must_show": [
+    "is bird number 2."
+   ]
+  },
+  {
+   "id": "about the osprey",
+   "page": "http://odds.test/birds",
+   "how": [
+    {
+     "press": "button >> nth=11"
+    }
+   ],
+   "must_show": [
+    "is bird number 12."
+   ]
+  }
+ ],
+ "files": [],
+ "never": [],
+ "gaps": [],
+ "limits": [
+  {
+   "counter": "months asked for",
+   "most": 80,
+   "means": "months of an endless calendar asked for"
+  },
+  {
+   "counter": "ready asked for",
+   "most": 200,
+   "means": "the same question asked again"
+  }
+ ],
+ "not_pages": []
+}

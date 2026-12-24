@@ -1,0 +1,297 @@
+{
+ "site": "hidden",
+ "about": "tabs, slide-down parts, a carousel, a window, load more, endless scrolling",
+ "start": "http://hidden.test/",
+ "hosts": [
+  "hidden.test"
+ ],
+ "sign_in": null,
+ "pages": [
+  {
+   "address": "http://hidden.test/",
+   "must_show": [
+    "Hidden things",
+    "Load more"
+   ]
+  },
+  {
+   "address": "http://hidden.test/tabs",
+   "must_show": [
+    "The course has two parts."
+   ],
+   "must_not_show": [
+    "Mondays at nine."
+   ]
+  },
+  {
+   "address": "http://hidden.test/sections",
+   "must_show": [
+    "What to read"
+   ],
+   "must_not_show": [
+    "Read chapter five."
+   ]
+  },
+  {
+   "address": "http://hidden.test/carousel",
+   "must_show": [
+    "A red kite",
+    "It is"
+   ],
+   "must_run": "document.images[0].naturalWidth > 0"
+  },
+  {
+   "address": "http://hidden.test/window",
+   "must_show": [
+    "Show details"
+   ],
+   "must_not_show": [
+    "bring a pencil"
+   ]
+  },
+  {
+   "address": "http://hidden.test/load-more",
+   "must_show": [
+    "Story number 4"
+   ],
+   "must_not_show": [
+    "Story number 5"
+   ]
+  },
+  {
+   "address": "http://hidden.test/feed",
+   "must_show": [
+    "Post number 1"
+   ]
+  },
+  {
+   "address": "http://hidden.test/component",
+   "must_show": [
+    "Unfold"
+   ],
+   "must_not_show": [
+    "Found inside"
+   ]
+  }
+ ],
+ "states": [
+  {
+   "id": "second tab",
+   "page": "http://hidden.test/tabs",
+   "how": [
+    {
+     "press": "[data-for=t2]"
+    }
+   ],
+   "must_show": [
+    "Mondays at nine."
+   ],
+   "must_not_show": [
+    "two parts"
+   ]
+  },
+  {
+   "id": "third tab, fetched when opened",
+   "page": "http://hidden.test/tabs",
+   "how": [
+    {
+     "press": "[data-for=t3]"
+    }
+   ],
+   "must_show": [
+    "The exam lasts ninety minutes."
+   ]
+  },
+  {
+   "id": "slide-down part",
+   "page": "http://hidden.test/sections",
+   "how": [
+    {
+     "press": ".bar >> nth=0"
+    }
+   ],
+   "must_show": [
+    "Read chapter five."
+   ]
+  },
+  {
+   "id": "slide-down part, fetched when opened",
+   "page": "http://hidden.test/sections",
+   "how": [
+    {
+     "press": ".bar >> nth=1"
+    }
+   ],
+   "must_show": [
+    "Answer three is forty-two."
+   ]
+  },
+  {
+   "id": "a part inside a part",
+   "page": "http://hidden.test/sections",
+   "how": [
+    {
+     "press": "summary >> nth=0"
+    },
+    {
+     "press": "summary >> nth=1"
+    }
+   ],
+   "must_show": [
+    "Bring an umbrella."
+   ]
+  },
+  {
+   "id": "window",
+   "page": "http://hidden.test/window",
+   "how": [
+    {
+     "press": "#open"
+    }
+   ],
+   "must_show": [
+    "The window says: bring a pencil."
+   ]
+  },
+  {
+   "id": "window closed again",
+   "page": "http://hidden.test/window",
+   "how": [
+    {
+     "press": "#open"
+    },
+    {
+     "wait_for": "bring a pencil"
+    },
+    {
+     "press": "#close"
+    }
+   ],
+   "must_show": [
+    "Show details"
+   ],
+   "must_not_show": [
+    "bring a pencil"
+   ]
+  },
+  {
+   "id": "all stories",
+   "page": "http://hidden.test/load-more",
+   "how": [
+    {
+     "press": "button"
+    },
+    {
+     "wait_for": "Story number 8"
+    },
+    {
+     "press": "button"
+    }
+   ],
+   "must_show": [
+    "Story number 11"
+   ],
+   "must_not_show": [
+    "Load more"
+   ]
+  },
+  {
+   "id": "to the end of the feed",
+   "page": "http://hidden.test/feed",
+   "how": [
+    {
+     "scroll": "bottom",
+     "times": 8
+    }
+   ],
+   "must_show": [
+    "Post number 20",
+    "That is everything"
+   ]
+  },
+  {
+   "id": "inside a component",
+   "page": "http://hidden.test/component",
+   "how": [
+    {
+     "press": "fold-out button"
+    }
+   ],
+   "must_show": [
+    "Found inside the component."
+   ]
+  },
+  {
+   "id": "slide 2",
+   "page": "http://hidden.test/carousel",
+   "how": [
+    {
+     "press": "#next",
+     "times": 1
+    }
+   ],
+   "must_show": [
+    "A green hill"
+   ],
+   "must_run": "document.images[0].complete && document.images[0].naturalWidth > 0"
+  },
+  {
+   "id": "slide 3",
+   "page": "http://hidden.test/carousel",
+   "how": [
+    {
+     "press": "#next",
+     "times": 2
+    }
+   ],
+   "must_show": [
+    "A blue lake"
+   ],
+   "must_run": "document.images[0].complete && document.images[0].naturalWidth > 0"
+  },
+  {
+   "id": "slide 4",
+   "page": "http://hidden.test/carousel",
+   "how": [
+    {
+     "press": "#next",
+     "times": 3
+    }
+   ],
+   "must_show": [
+    "A white cloud"
+   ],
+   "must_run": "document.images[0].complete && document.images[0].naturalWidth > 0"
+  }
+ ],
+ "files": [
+  {
+   "address": "http://hidden.test/slide-1.png",
+   "name": "slide-1.png",
+   "bytes": 7788,
+   "sha256": "e5fe7bffd18a7486586384bf38eec06d1821c5edf02ec01eca9c2d6ef226db43"
+  },
+  {
+   "address": "http://hidden.test/slide-2.png",
+   "name": "slide-2.png",
+   "bytes": 7788,
+   "sha256": "103e0f4a3e0f23cc80159b2ccc9d475ef97bdc7d0b0416405dacadae4051d72e"
+  },
+  {
+   "address": "http://hidden.test/slide-3.png",
+   "name": "slide-3.png",
+   "bytes": 7788,
+   "sha256": "c77c3808a901d538f0c7744f70ae76bd1d8a608c3f61d546b1daec9ce9a8ce15"
+  },
+  {
+   "address": "http://hidden.test/slide-4.png",
+   "name": "slide-4.png",
+   "bytes": 7788,
+   "sha256": "c2f359fff07b03beec7ce97678def1539857acb5acd7c58ea11f420e87d55acc"
+  }
+ ],
+ "never": [],
+ "gaps": [],
+ "limits": [],
+ "not_pages": []
+}

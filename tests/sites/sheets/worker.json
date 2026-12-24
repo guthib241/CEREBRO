@@ -1,0 +1,63 @@
+{
+ "site": "worker",
+ "about": "a site with its own service worker",
+ "start": "http://pwa.localhost/",
+ "hosts": [
+  "pwa.localhost"
+ ],
+ "sign_in": null,
+ "pages": [
+  {
+   "address": "http://pwa.localhost/",
+   "must_show": [
+    "Written by the worker itself",
+    "From the server plus the worker"
+   ],
+   "must_not_show": [
+    "did not answer"
+   ],
+   "must_run": "document.images[0].naturalWidth > 0"
+  },
+  {
+   "address": "http://pwa.localhost/offline.html",
+   "must_show": [
+    "You seem to be offline"
+   ]
+  },
+  {
+   "address": "http://pwa.localhost/fresh",
+   "must_show": [
+    "All workers removed"
+   ]
+  }
+ ],
+ "states": [
+  {
+   "id": "back after removing the workers",
+   "page": "http://pwa.localhost/fresh",
+   "how": [
+    {
+     "wait_for": "All workers removed"
+    },
+    {
+     "press": "a"
+    }
+   ],
+   "must_show": [
+    "Written by the worker itself"
+   ]
+  }
+ ],
+ "files": [
+  {
+   "address": "http://pwa.localhost/badge.png",
+   "name": "badge.png",
+   "bytes": 4708,
+   "sha256": "6002d3e4a89c410e2196ae6f4b0d46cce22c4e2c780686d433fd14935ff26553"
+  }
+ ],
+ "never": [],
+ "gaps": [],
+ "limits": [],
+ "not_pages": []
+}
