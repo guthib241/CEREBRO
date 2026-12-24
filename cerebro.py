@@ -1624,7 +1624,7 @@ class _Agent(threading.local):
         self.pending_dl, self.dialog_msgs, self.intercepted = [], [], []
         self.guard_page, self.guard_strict, self.current_page = "", False, None
         self.gate_ctx, self.gate_after, self.gate_look, self.gate_take = None, set(), False, False
-        self.gate_held, self.gate_said, self.own_posts = [], ("", None), []
+        self.gate_held, self.gate_said, self.own_posts, self.gate_signing = [], ("", None), [], ""
 
 
 def default_agents():
@@ -4572,7 +4572,7 @@ class Grabber:
         if (/^(INPUT)$/.test(x.tagName) && /^(button|submit|image|reset)$/i.test(x.type)) add(x.value);
       }
       const words = says.some(t => /\p{L}{2,}/u.test(t));
-      const kind = (b.getAttribute('type') || (b.tagName === 'BUTTON' ? 'submit' : '')).toLowerCase();
+      const kind = (b.getAttribute('type') || '').toLowerCase();    // (without a type it may do anything: the guard sees to it)
       return {says, icon: words ? '' : ICON(b),
               href: b.tagName === 'A' ? (b.getAttribute('href') || '') : '',
               submit: !!b.form && b.form.method !== 'dialog' && /^(submit|image|reset)$/.test(kind),
@@ -4589,7 +4589,7 @@ class Grabber:
                 return t
         if info["icon"] and NEVER_PRESS.search(info["icon"]):
             return "an icon: " + info["icon"][:60]
-        if info["submit"]:
+        if info["submit"] and not any(button_gives_file(t, "") for t in info["says"]):
             return "it sends a form"
         if info["toggle"]:
             return "a switch that doesn't say what it does"
@@ -4716,8 +4716,8 @@ class Grabber:
         """What a page sends by itself (nobody pressed anything): see asked_before."""
         try:
             if (r.method in ("GET", "HEAD", "OPTIONS") or self.gate_look or self.gate_after
-                    or SENSITIVE_URL.search(r.url)):
-                return
+                    or SENSITIVE_URL.search(r.url) or r.frame.page.url == self.gate_signing):
+                return                                # (nothing of a sign-in is remembered)
             self.own_posts = self.own_posts[-40:] + [(r.method, r.url, r.post_data or "")]
         except Exception:  # noqa: BLE001
             pass
@@ -4781,6 +4781,7 @@ class Grabber:
         """Signing in, with what you typed: the one press that is meant to send something. Only
         the sign-in form's own boxes and button come here."""
         self.gate_after.discard(target.page)
+        self.gate_signing = target.page.url
         if how == "fill":
             target.fill(text, timeout=timeout)
         elif how == "enter":
@@ -4802,7 +4803,7 @@ class Grabber:
         row = [self.canon(strip_frag(page_url)), label[:100], held[0][:300]]
         if not any(r[:2] == row[:2] for r in rows):
             rows.append(row)
-            log(f"  '{label[:50]}' asked the site to change something: that was stopped")
+            log(f"  '{label[:50]}' wanted to send something to the site: that was stopped")
 
     def guarded_click(self, page, ctx, locator, wait_ms, strict=False, least=250):
         """Press a button to see what it gives. Returns (stopped requests, browser downloads, new tabs)."""
@@ -4818,6 +4819,8 @@ class Grabber:
                 waited += 100
                 if self.intercepted or len(self.pending_dl) > before_dl:
                     page.wait_for_timeout(300)
+                    if not self.pending_dl[before_dl:] and all(x[1] != "GET" for x in self.intercepted):
+                        page.wait_for_timeout(500)    # it first tells the site something: the file comes after
                     break
                 # nothing asked for since the press, no new tab, same address: it did nothing more
                 if (w is not None and waited >= least and not self.loading(page) and w[1][0] < clicked
@@ -10824,7 +10827,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         section("Files waiting for the next run" + (" (download allowance)" if self.limit_hit else ""),
                 [f"{self.item_name(it)} ({it.get('url') or 'button'})" for it in waiting], len(waiting))
         held = self.stats.get("held") or []
-        section("Buttons that tried to change something on your account (stopped, nothing was changed)",
+        section("Buttons that wanted to send something to the site (stopped, so nothing on your account changed)",
                 [f"'{label}' on {pg}" for pg, label, _ in held], len(held))
         section("Protected videos (only the site's owner can provide these)",
                 [f"{it.get('url')} (on {it.get('page')})" for it in protected], len(protected))
@@ -11131,7 +11134,7 @@ def _per_agent(name):
 
 for _name in ("responses", "harvested", "page_rows", "page_seen", "page_src_saved", "drop", "click_mark",
               "pending_dl", "dialog_msgs", "intercepted", "guard_page", "guard_strict", "current_page", "hls_children", "gate_ctx",
-              "gate_after", "gate_look", "gate_take", "gate_held", "gate_said", "own_posts"):
+              "gate_after", "gate_look", "gate_take", "gate_held", "gate_said", "own_posts", "gate_signing"):
     setattr(Grabber, _name, _per_agent(_name))
 
 
