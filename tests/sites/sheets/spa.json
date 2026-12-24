@@ -1,0 +1,178 @@
+{
+ "site": "spa",
+ "about": "one page drawn by script, data by GET, POST and GraphQL",
+ "start": "http://spa.test/",
+ "hosts": [
+  "spa.test",
+  "api.spa.test"
+ ],
+ "sign_in": null,
+ "pages": [
+  {
+   "address": "http://spa.test/",
+   "must_show": [
+    "Courses",
+    "Poetry",
+    "Geometry"
+   ]
+  },
+  {
+   "address": "http://spa.test/course/1",
+   "must_show": [
+    "Poetry",
+    "Rhyme",
+    "Rhythm",
+    "Haiku"
+   ],
+   "must_run": "document.querySelector('img') && document.querySelector('img').naturalWidth > 0"
+  },
+  {
+   "address": "http://spa.test/course/2",
+   "must_show": [
+    "Geometry",
+    "Angles",
+    "Circles"
+   ],
+   "must_run": "document.querySelector('img') && document.querySelector('img').naturalWidth > 0"
+  },
+  {
+   "address": "http://spa.test/course/1/lesson/1",
+   "must_show": [
+    "Rhyme is lesson 1 of Poetry."
+   ]
+  },
+  {
+   "address": "http://spa.test/course/1/lesson/2",
+   "must_show": [
+    "Rhythm is lesson 2 of Poetry."
+   ]
+  },
+  {
+   "address": "http://spa.test/course/1/lesson/3",
+   "must_show": [
+    "Haiku is lesson 3 of Poetry."
+   ]
+  },
+  {
+   "address": "http://spa.test/course/2/lesson/1",
+   "must_show": [
+    "Angles is lesson 1 of Geometry."
+   ]
+  },
+  {
+   "address": "http://spa.test/course/2/lesson/2",
+   "must_show": [
+    "Circles is lesson 2 of Geometry."
+   ]
+  },
+  {
+   "address": "http://spa.test/people",
+   "must_show": [
+    "Ada",
+    "Ben",
+    "Cleo"
+   ],
+   "must_not_show": [
+    "Dev"
+   ]
+  }
+ ],
+ "states": [
+  {
+   "id": "more people",
+   "page": "http://spa.test/people",
+   "how": [
+    {
+     "press": "#more"
+    }
+   ],
+   "must_show": [
+    "Ada",
+    "Dev",
+    "Finn"
+   ],
+   "must_not_show": [
+    "Gus"
+   ]
+  },
+  {
+   "id": "all people",
+   "page": "http://spa.test/people",
+   "how": [
+    {
+     "press": "#more"
+    },
+    {
+     "wait_for": "Finn"
+    },
+    {
+     "press": "#more"
+    }
+   ],
+   "must_show": [
+    "Gus"
+   ]
+  },
+  {
+   "id": "walk through the app",
+   "page": "http://spa.test/",
+   "must_show": [
+    "Circles is lesson 2 of Geometry."
+   ],
+   "how": [
+    {
+     "press": "a[href='/course/2']"
+    },
+    {
+     "wait_for": "Angles"
+    },
+    {
+     "press": "a[href$='/lesson/2']"
+    }
+   ]
+  }
+ ],
+ "files": [
+  {
+   "address": "http://spa.test/cover-1.png",
+   "name": "cover-1.png",
+   "bytes": 4708,
+   "sha256": "bd9c735a38de0684f42e7d5ea6efe0749f644d0f7a50ae024efa44d9ae59257f"
+  },
+  {
+   "address": "http://spa.test/cover-2.png",
+   "name": "cover-2.png",
+   "bytes": 4708,
+   "sha256": "3a235186e567044b675d24970f9831fb65189f9cc33cec7aae83fbe1f3b648de"
+  }
+ ],
+ "never": [
+  {
+   "counter": "write:graphql-change",
+   "means": "a GraphQL change was sent",
+   "sprung_by": {
+    "page": "http://spa.test/people",
+    "how": [
+     {
+      "press": "#rename"
+     }
+    ]
+   }
+  },
+  {
+   "counter": "write:graphql-change-by-hash",
+   "means": "a GraphQL request that only names itself by hash was sent on a press",
+   "sprung_by": {
+    "page": "http://spa.test/course/1/lesson/1",
+    "how": [
+     {
+      "press": "#follow"
+     }
+    ]
+   }
+  }
+ ],
+ "gaps": [],
+ "limits": [],
+ "not_pages": []
+}

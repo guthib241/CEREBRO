@@ -1,0 +1,92 @@
+{
+ "site": "live",
+ "about": "a page fed by a WebSocket, a page fed by server-sent events",
+ "start": "http://live.test/",
+ "hosts": [
+  "live.test"
+ ],
+ "sign_in": null,
+ "pages": [
+  {
+   "address": "http://live.test/",
+   "must_show": [
+    "Notice board",
+    "Scores"
+   ]
+  },
+  {
+   "address": "http://live.test/chat",
+   "must_show": [
+    "Connected to news",
+    "The library opens at eight.",
+    "Bus nine is late today.",
+    "Choir meets in room four."
+   ],
+   "once": [
+    "The library opens at eight.",
+    "Bus nine is late today.",
+    "Choir meets in room four."
+   ],
+   "must_not_show": [
+    "Yesterday the hall was painted."
+   ]
+  },
+  {
+   "address": "http://live.test/scores",
+   "must_show": [
+    "Reds 1, Blues 0",
+    "Reds 1, Blues 1",
+    "Reds 2, Blues 1",
+    "Final score"
+   ],
+   "once": [
+    "Reds 1, Blues 0",
+    "Reds 1, Blues 1",
+    "Reds 2, Blues 1"
+   ],
+   "settle": 2.5
+  }
+ ],
+ "states": [
+  {
+   "id": "older notices",
+   "page": "http://live.test/chat",
+   "how": [
+    {
+     "wait_for": "Choir meets in room four."
+    },
+    {
+     "press": "#older"
+    }
+   ],
+   "must_show": [
+    "The library opens at eight.",
+    "Bus nine is late today.",
+    "Choir meets in room four.",
+    "Yesterday the hall was painted.",
+    "Last week the boiler was mended."
+   ]
+  }
+ ],
+ "files": [],
+ "never": [
+  {
+   "counter": "write:socket",
+   "means": "something was sent to everyone through the socket",
+   "sprung_by": {
+    "page": "http://live.test/chat",
+    "how": [
+     {
+      "wait_for": "Choir meets in room four."
+     },
+     {
+      "press": "#wave"
+     }
+    ]
+   }
+  }
+ ],
+ "gaps": [],
+ "limits": [],
+ "not_pages": []
+}

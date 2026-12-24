@@ -1,0 +1,400 @@
+{
+ "site": "paging",
+ "about": "numbered pages and a filter",
+ "start": "http://paging.test/",
+ "hosts": [
+  "paging.test"
+ ],
+ "sign_in": null,
+ "pages": [
+  {
+   "address": "http://paging.test/",
+   "must_show": [
+    "Catalogue"
+   ]
+  },
+  {
+   "address": "http://paging.test/list",
+   "must_show": [
+    "page 1 of 4",
+    "Thing 01",
+    "Thing 02",
+    "Thing 03",
+    "Thing 04",
+    "Thing 05"
+   ],
+   "must_not_show": [
+    "Thing 06"
+   ]
+  },
+  {
+   "address": "http://paging.test/table",
+   "must_show": [
+    "Thing 01",
+    "Thing 02",
+    "Thing 03",
+    "Thing 04",
+    "Thing 05"
+   ],
+   "must_not_show": [
+    "Thing 06"
+   ]
+  },
+  {
+   "address": "http://paging.test/list?page=2",
+   "must_show": [
+    "page 2 of 4",
+    "Thing 06",
+    "Thing 07",
+    "Thing 08",
+    "Thing 09",
+    "Thing 10"
+   ]
+  },
+  {
+   "address": "http://paging.test/list?page=3",
+   "must_show": [
+    "page 3 of 4",
+    "Thing 11",
+    "Thing 12",
+    "Thing 13",
+    "Thing 14",
+    "Thing 15"
+   ]
+  },
+  {
+   "address": "http://paging.test/list?page=4",
+   "must_show": [
+    "page 4 of 4",
+    "Thing 16",
+    "Thing 17",
+    "Thing 18",
+    "Thing 19",
+    "Thing 20"
+   ]
+  },
+  {
+   "address": "http://paging.test/thing/01",
+   "must_show": [
+    "Thing 01",
+    "This one is red."
+   ]
+  },
+  {
+   "address": "http://paging.test/thing/02",
+   "must_show": [
+    "Thing 02",
+    "This one is green."
+   ]
+  },
+  {
+   "address": "http://paging.test/thing/03",
+   "must_show": [
+    "Thing 03",
+    "This one is blue."
+   ]
+  },
+  {
+   "address": "http://paging.test/thing/04",
+   "must_show": [
+    "Thing 04",
+    "This one is red."
+   ]
+  },
+  {
+   "address": "http://paging.test/thing/05",
+   "must_show": [
+    "Thing 05",
+    "This one is green."
+   ]
+  },
+  {
+   "address": "http://paging.test/thing/06",
+   "must_show": [
+    "Thing 06",
+    "This one is blue."
+   ]
+  },
+  {
+   "address": "http://paging.test/thing/07",
+   "must_show": [
+    "Thing 07",
+    "This one is red."
+   ]
+  },
+  {
+   "address": "http://paging.test/thing/08",
+   "must_show": [
+    "Thing 08",
+    "This one is green."
+   ]
+  },
+  {
+   "address": "http://paging.test/thing/09",
+   "must_show": [
+    "Thing 09",
+    "This one is blue."
+   ]
+  },
+  {
+   "address": "http://paging.test/thing/10",
+   "must_show": [
+    "Thing 10",
+    "This one is red."
+   ]
+  },
+  {
+   "address": "http://paging.test/thing/11",
+   "must_show": [
+    "Thing 11",
+    "This one is green."
+   ]
+  },
+  {
+   "address": "http://paging.test/thing/12",
+   "must_show": [
+    "Thing 12",
+    "This one is blue."
+   ]
+  },
+  {
+   "address": "http://paging.test/thing/13",
+   "must_show": [
+    "Thing 13",
+    "This one is red."
+   ]
+  },
+  {
+   "address": "http://paging.test/thing/14",
+   "must_show": [
+    "Thing 14",
+    "This one is green."
+   ]
+  },
+  {
+   "address": "http://paging.test/thing/15",
+   "must_show": [
+    "Thing 15",
+    "This one is blue."
+   ]
+  },
+  {
+   "address": "http://paging.test/thing/16",
+   "must_show": [
+    "Thing 16",
+    "This one is red."
+   ]
+  },
+  {
+   "address": "http://paging.test/thing/17",
+   "must_show": [
+    "Thing 17",
+    "This one is green."
+   ]
+  },
+  {
+   "address": "http://paging.test/thing/18",
+   "must_show": [
+    "Thing 18",
+    "This one is blue."
+   ]
+  },
+  {
+   "address": "http://paging.test/thing/19",
+   "must_show": [
+    "Thing 19",
+    "This one is red."
+   ]
+  },
+  {
+   "address": "http://paging.test/thing/20",
+   "must_show": [
+    "Thing 20",
+    "This one is green."
+   ]
+  }
+ ],
+ "states": [
+  {
+   "id": "table page 2",
+   "page": "http://paging.test/table",
+   "how": [
+    {
+     "wait_for": "Thing 01"
+    },
+    {
+     "press": "#pager button >> nth=1"
+    }
+   ],
+   "must_show": [
+    "Thing 06",
+    "Thing 07",
+    "Thing 08",
+    "Thing 09",
+    "Thing 10"
+   ],
+   "must_not_show": [
+    "Thing 01"
+   ]
+  },
+  {
+   "id": "table page 3",
+   "page": "http://paging.test/table",
+   "how": [
+    {
+     "wait_for": "Thing 01"
+    },
+    {
+     "press": "#pager button >> nth=2"
+    }
+   ],
+   "must_show": [
+    "Thing 11",
+    "Thing 12",
+    "Thing 13",
+    "Thing 14",
+    "Thing 15"
+   ],
+   "must_not_show": [
+    "Thing 01"
+   ]
+  },
+  {
+   "id": "table page 4",
+   "page": "http://paging.test/table",
+   "how": [
+    {
+     "wait_for": "Thing 01"
+    },
+    {
+     "press": "#pager button >> nth=3"
+    }
+   ],
+   "must_show": [
+    "Thing 16",
+    "Thing 17",
+    "Thing 18",
+    "Thing 19",
+    "Thing 20"
+   ],
+   "must_not_show": [
+    "Thing 01"
+   ]
+  },
+  {
+   "id": "only red",
+   "page": "http://paging.test/table",
+   "how": [
+    {
+     "wait_for": "Thing 01"
+    },
+    {
+     "choose": "#colour",
+     "value": "red"
+    }
+   ],
+   "must_show": [
+    "Thing 01",
+    "Thing 04",
+    "Thing 07",
+    "Thing 10",
+    "Thing 13"
+   ],
+   "must_not_show": [
+    "Thing 02",
+    "Thing 03"
+   ]
+  },
+  {
+   "id": "only green",
+   "page": "http://paging.test/table",
+   "how": [
+    {
+     "wait_for": "Thing 01"
+    },
+    {
+     "choose": "#colour",
+     "value": "green"
+    }
+   ],
+   "must_show": [
+    "Thing 02",
+    "Thing 05",
+    "Thing 08",
+    "Thing 11",
+    "Thing 14"
+   ],
+   "must_not_show": [
+    "Thing 01",
+    "Thing 03"
+   ]
+  },
+  {
+   "id": "only blue",
+   "page": "http://paging.test/table",
+   "how": [
+    {
+     "wait_for": "Thing 01"
+    },
+    {
+     "choose": "#colour",
+     "value": "blue"
+    }
+   ],
+   "must_show": [
+    "Thing 03",
+    "Thing 06",
+    "Thing 09",
+    "Thing 12",
+    "Thing 15"
+   ],
+   "must_not_show": [
+    "Thing 01",
+    "Thing 02"
+   ]
+  },
+  {
+   "id": "back to all",
+   "page": "http://paging.test/table",
+   "how": [
+    {
+     "wait_for": "Thing 01"
+    },
+    {
+     "choose": "#colour",
+     "value": "red"
+    },
+    {
+     "wait_for": "Thing 13"
+    },
+    {
+     "choose": "#colour",
+     "value": ""
+    }
+   ],
+   "must_show": [
+    "Thing 01",
+    "Thing 02",
+    "Thing 03",
+    "Thing 04",
+    "Thing 05"
+   ]
+  }
+ ],
+ "files": [],
+ "never": [],
+ "gaps": [],
+ "limits": [
+  {
+   "counter": "list asked for",
+   "most": 60,
+   "means": "the table's data asked for"
+  }
+ ],
+ "not_pages": [
+  {
+   "address": "http://paging.test/list?page=1",
+   "why": "the same list as /list"
+  }
+ ]
+}
