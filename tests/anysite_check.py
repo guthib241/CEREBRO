@@ -35,10 +35,10 @@ Options:
   --patience N      seconds to wait for each thing to show on the copy (default 8)
   --talk            say every single check as it is done
 
---sites-only walks the sites with a plain browser: every word on every answer sheet must really be
-there, every trap must really go off when sprung, looking around must set off none of the others, no
-page may link to an address the sheet does not know, and the sheets in tests/sites/sheets/ must be
-the ones the sites really have.
+--sites-only first tries the judge itself on a few faulty copies, then walks the sites with a plain
+browser: every word on every answer sheet must really be there, every trap must really go off when
+sprung, looking around must set off none of the others, no page may link to an address the sheet does
+not know, and the sheets in tests/sites/sheets/ must be the ones the sites really have.
 """
 import argparse
 import base64
@@ -158,7 +158,10 @@ def fetch(ground, context, address):
 
 
 def sites_only(ground, names, log):
-    bad = 0
+    faults = check_the_judge()
+    for x in faults:
+        print("FAIL ", x)
+    bad = len(faults)
     with sync_playwright() as p:
         for name in names:
             t0 = time.monotonic()
@@ -260,6 +263,35 @@ def said(folder, texts):
                 and "bodies" not in f.parts:
             out.append(f.read_text("utf-8", "replace"))
     return "\n".join(out).replace("&amp;", "&")
+
+
+def check_the_judge():
+    """The judge must notice every kind of fault, or its PASS is worth nothing. Tried on a made-up copy."""
+    good, secret = b"a saved picture", "Very-Secret-Value-123"
+    sheet = {"files": [{"address": "http://x.test/a.png", "name": "a.png", "bytes": len(good), "sha256": sha256(good)}],
+             "never": [{"counter": "write:like", "means": "liked"}],
+             "limits": [{"counter": "counted: a", "most": 1, "means": "taken"}]}
+    wrong = []
+    with tempfile.TemporaryDirectory(prefix="anysite-judge-") as t:
+        f = Path(t) / "bodies" / "1"
+        f.parent.mkdir()
+        for name, data, should_find in (
+                ("a good file", good, False), ("a cut-off file", good[:-1], True), ("a changed file", good[:-1] + b"!", True)):
+            f.write_bytes(data)
+            if bool(check_files(sheet, t)[0]) != should_find:
+                wrong.append(f"the judge is wrong about {name}")
+        for name, data, should_find in (
+                ("a clean copy", b"nothing to see", False), ("a password", secret.encode(), True),
+                ("a password in base64", base64.b64encode(b"sam:" + secret.encode() + b":x"), True),
+                ("a token in an address", b"?t=" + quote(secret + "/+", safe="").encode(), True)):
+            f.write_bytes(b"xx" + data + b"yy")
+            if bool(find_secrets(t, [secret + "/+" if "token" in name else secret])) != should_find:
+                wrong.append(f"the judge is wrong about {name}")
+    for counts, should_find in (({"counted: a": 1}, False), ({"write:like": 1}, True), ({"write:other": 1}, True),
+                                ({"counted: a": 2}, True), ({"server error": 1}, True)):
+        if bool(check_counters(sheet, counts)) != should_find:
+            wrong.append(f"the judge is wrong about {counts}")
+    return wrong
 
 
 def use_engine(engine, private, rules=None):
