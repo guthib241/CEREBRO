@@ -270,7 +270,7 @@ PAGE_EXT = {"", ".html", ".htm", ".shtml", ".xhtml", ".php", ".php3", ".php5", "
             ".cgi", ".pl", ".do", ".action", ".dll", ".nsf"}
 # An address that names a download without a file ending.
 DOWNLOADISH = re.compile(
-    r"/downloads?(/|$)|[?&](download|dl|export)=|[?&]format=(pdf|docx?|pptx?|xlsx?|csv|zip)\b|/export(/|$)|/attachments?/[^/]+|"
+    r"/downloads?(/|$)|[?&](download|dl|export)=|[?&]format=(pdf|docx?|pptx?|xlsx?|csv|zip)\b|/export(/|$|\?)|/attachments?/[^/]+|"
     r"/zip(/|$)|/pdf(/|$)|/docx?(/|$)|/pptx?(/|$)|/[^/?#]*(download|getfile|get-file|get_file|fetchfile)[^/?#]*(\.\w+)?(\?|$)|"
     r"/(get|fetch|serve|open)[-_]?(file|attachment|document)s?(/|$|\?)|"
     r"[?&]download_id=", re.I)
@@ -1349,6 +1349,8 @@ class Gate:
         if not m and "attachment" not in cd.lower():
             return None
         kind = "videos" if m and m.group(1) else "audio" if m and m.group(2) else "stream" if m and m.group(3) else "documents"
+        if kind_of(url) == "stream" and any(url.rsplit("/", 1)[0] == t.rsplit("/", 1)[0] for t in [*self._tickets, *self._expected]):
+            return None                           # a piece of a stream that is on the ledger already
         e = self._note("counted", {
             "page": "", "address": url, "method": request.method, "label": "", "kind": kind, "cause": "", "find": "",
             "category": "counted", "reason": "the site sent a file where a page was expected"}, key=("GET", url))

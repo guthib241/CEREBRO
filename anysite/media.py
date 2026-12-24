@@ -101,7 +101,7 @@ PROTECTED = "This video is copy-protected (DRM). It can't be saved."
 # ------------------------------------------------------------------------------------ the name of a file
 
 _SIGNS = re.compile(r"^(x-(amz|goog|oss|ms|cos)-.*|.*signature|sig|hmac|hdnts|hdnea|policy|key-pair-id)$", re.I)
-_SIGNED_PATH = re.compile(r"/[^/]*(?:hmac|sig|signature)=[0-9a-zA-Z_%-]{16,}[^/]*(?=/)")
+_SIGNED_PATH = re.compile(r"/(?:hdn\w+=)?(?:exp|st)=\d+~[^?]*?hmac=[0-9a-f]{16,}(?=/)|/[^/]*(?:hmac|sig|signature)=[0-9a-zA-Z_%-]{16,}[^/]*(?=/)")
 _ANY_NAME = re.compile(r"^(file|download|document|doc|video|audio|media|index|master|playlist|manifest|stream|get|view|open|serve|"
                        r"fetch)?$", re.I)
 
@@ -1067,7 +1067,7 @@ class Media:
             for f in inputs:
                 words += (["-allowed_extensions", "ALL", "-protocol_whitelist", "file,crypto,data"] if f.suffix == ".m3u8" else []) + ["-i", f.name]
             for i in range(len(inputs)):
-                words += ["-map", f"{i}:v?" if len(inputs) > 1 and i == 0 else f"{i}"]
+                words += ["-map", str(i) if len(inputs) == 1 else f"{i}:{'v' if i == 0 else 'a'}?"]
             r = subprocess.run(words + ["-c", "copy", "-movflags", "+faststart", out.name], cwd=work, capture_output=True, text=True, timeout=3600)
             if r.returncode or not out.is_file() or not out.stat().st_size:
                 raise RuntimeError(r.stderr.strip().split("\n")[-1][:150] or "ffmpeg failed")
