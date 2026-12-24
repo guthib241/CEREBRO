@@ -39,6 +39,7 @@ Run `python cerebro.py --help` for all options. See README.md.
 
 import argparse
 import base64
+import contextlib
 import csv
 import getpass
 import hashlib
@@ -64,7 +65,6 @@ import time
 import uuid
 from collections import Counter, deque
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from contextlib import contextmanager
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import parse_qs, parse_qsl, quote, unquote, urldefrag, urlencode, urljoin, urlparse
@@ -1503,7 +1503,7 @@ def run_tool(cmd, **kw):
             raise
 
 
-@contextmanager
+@contextlib.contextmanager
 def lanes(n, name):
     """A few downloads side by side. When the run is stopping (or an error ends the step), what
     still waits for its turn is dropped and what is on its way stops - it is done next time."""
@@ -2434,6 +2434,8 @@ class Grabber:
         s = {}
         if self.state_file.exists() and not self.a.restart:
             s = json.loads(self.state_file.read_text("utf-8"))
+        old_version = bool(s) and "phase" not in s
+        self.phase = s.get("phase", "map")
         other = saved_site(s)
         if other and other not in self.allowed_hosts:
             log(f"The folder {self.out} already holds the copy of another website ({other}), and each "
@@ -2441,8 +2443,6 @@ class Grabber:
                 f"(--out FOLDER). If it is the same website under a new address, add --also-host {other}. "
                 "To give up the progress of the old copy and use this folder anyway, add --restart.")
             sys.exit(1)
-        old_version = bool(s) and "phase" not in s
-        self.phase = s.get("phase", "map")
         self.queue = s.get("queue", [[self.start, None, 0]]) if not old_version else [[self.start, None, 0]]
         self.seen = set(s.get("seen", [self.start])) if not old_version else {self.start}
         self.pages = s.get("pages", []) if not old_version else []
