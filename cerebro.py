@@ -879,14 +879,45 @@ def file_key(url):
     return url
 
 
-TOKEN_PART = re.compile(r"(token|expires?|exp|hdnts|hmac|sig|signature|policy|acl|auth|validfrom|validto)[=_~:]", re.I)
+# A part of a stream's address that is only its token: 'exp=17~hmac=ab', 'token:ab', 'token_<long code>'
+# (never a name like 'policy_intro.m3u8' or 'science_exp_1').
+_TOKEN_WORD = r"(?:token|expires?|exp|hdnts|hdntl|hdnea|hmac|sig|signature|policy|acl|auth|validfrom|validto)"
+TOKEN_PART = re.compile(rf"{_TOKEN_WORD}=|^{_TOKEN_WORD}[~:]|^{_TOKEN_WORD}_(?=[a-z]*\d)[a-z0-9]{{16,}}$|"
+                        r"^(?:exp|expires?)_\d{10,13}$", re.I)
+# The same after the '?': names that sign a link, end it, or count the visit - they don't name the video.
+STREAM_TOKEN_NAME = re.compile(
+    r"token|sign|auth|expir|hmac|session|nonce|hdn(ts|tl|ea)|valid(from|to|until)|secure|"
+    r"^(exp|et|st|tok|sid|hash|md5|ticket|acl|ip|t|ts|time|timestamp|_|cb|r|rnd|rand|random|nocache|"
+    r"cache_?(bust(er)?|id)?|_hls_.*|uid|user|cors|referrer|origin)$", re.I)
+
+
+def stream_query(url):
+    """What the part after the '?' says about WHICH streamed video it is, without the tokens."""
+    keep = []
+    for k, v in parse_qsl(urlparse(url or "").query, keep_blank_values=True):
+        if STREAM_TOKEN_NAME.search(k) or SIGNING_PARAM.match(k) or TRACKING_PARAMS.match(k):
+            continue
+        if not re.search(r"id$|video|media|asset|file|clip|lesson|name|path|url|src", k, re.I) \
+                and re.fullmatch(r"[12]\d{9}(\d{3})?|[\w+/=%.~-]{24,}", v or k):
+            continue                                 # a time or a long code under a name of its own: a token
+        keep.append((k, v))
+    return sorted(keep)
 
 
 def stream_key(url):
     """The same streamed video (.m3u8 / .mpd), even when its link's token changes on every visit."""
     p = urlparse(url or "")
     parts = [x for x in p.path.split("/") if x and not TOKEN_PART.search(x)]
-    return "stream:" + p.netloc.lower() + "/" + "/".join(parts)
+    q = stream_query(url)
+    return "stream:" + p.netloc.lower() + "/" + "/".join(parts) + ("?" + urlencode(q) if q else "")
+
+
+def same_stream(a, b):
+    """Two links to one streamed video: the same address, where one may only say more after the '?'."""
+    if stream_key(a).split("?")[0] != stream_key(b).split("?")[0]:
+        return False
+    qa, qb = set(stream_query(a)), set(stream_query(b))
+    return qa <= qb or qb <= qa
 
 
 def place_in_players(txt, rels, captions=None):
@@ -969,11 +1000,16 @@ def video_id(url):
     if "youtu" in host:
         if q.get("v"):
             return q["v"][0]
-        m = re.search(r"/(?:embed|shorts|live|v)/([\w-]{6,})", path) or re.search(r"^/([\w-]{6,})$", path)
+        m = re.search(r"/(?:embed|shorts|live|v)/([\w-]{6,})", path) or (
+            re.search(r"^/([\w-]{6,})$", path) if "youtu.be" in host else None)   # (youtube.com/<word> is a channel)
+        return m.group(1) if m and m.group(1).lower() not in ("videoseries", "live_stream", "playlist") else ""
+    if "vimeo" in host:                              # (the number of a showcase, a channel ... is not a video's)
+        m = re.search(r"/videos?/(\d{5,})", path) or re.search(r"/(\d{5,})", re.sub(
+            r"/(?:showcase|album|channels|groups|folders?|projects?|user)/[^/]+", "", path))
         return m.group(1) if m else ""
-    if "vimeo" in host:
-        m = re.search(r"/(\d{5,})", path)
-        return m.group(1) if m else ""
+    if re.search(r"/(?:folders?|playlists?|channels?|projects?|showcase)/", path) \
+            and not re.search(r"/(?:medias|iframe|videos?)/", path):
+        return ""                                    # a list of videos, not one
     m = re.findall(r"/(?:medias|iframe|embed|share|video|videos|v)/([\w-]{5,})", path)
     m = [x for x in m if x not in ("iframe", "embed", "video", "videos", "medias", "share")]
     if m:
@@ -986,6 +1022,14 @@ def video_id(url):
     # a bare player address (".../embed/iframe", as a page's script holds it before adding the id) has no video
     return "" if last.lower() in ("iframe", "embed", "video", "videos", "medias", "share", "player", "watch", "v",
                                   "plugin", "playlist") else last
+
+
+def player_key(url):
+    """One name for a video of Vimeo, YouTube ..., whichever of the service's addresses it came from."""
+    host = (urlparse(url or "").netloc or "").lower()
+    service = "youtube" if "youtu" in host else "wistia" if is_wistia(url) else \
+        host.split(".")[-2] if host.count(".") else ""
+    return "player:" + service + ":" + (video_id(url) or url or "")
 
 
 def _plain(text):
@@ -2391,6 +2435,9 @@ class Grabber:
                   if it.get("how") == "player" and it.get("status") != "saved" and not video_id(it.get("url"))]:
             self.items.pop(k, None)
         self.outside = SafeDict(s.get("outside", {}))  # outside websites: domain -> links
+        for e in s.get("embeds", []):                  # (a list of videos an earlier version took for one)
+            if is_player(e.get("embed")) and not video_id(e.get("embed")):
+                self.add_embed(e.get("page"), e["embed"])
         self.explored = set(s.get("explored", []))
         self.decks_done = SafeDict(s.get("decks_done", {}))
         self.flags = SafeDict(s.get("flags", {}))
@@ -2655,10 +2702,13 @@ class Grabber:
 
     def add_embed(self, page_url, link, title=""):
         key = (page_url, link)
+        if link and is_player(link) and not video_id(link):  # a player address with no video in it
+            if urlparse(link).path.rstrip("/").rsplit("/", 1)[-1].lower() not in (
+                    "", "iframe", "embed", "video", "videos", "medias", "share", "player", "watch", "v", "iframe_api"):
+                self.add_outside(link, page_url, title)      # a channel, a list of videos: another website's page
+            return
         with self.qlock:
             if not link or key in self.embed_keys:
-                return
-            if is_player(link) and not video_id(link):       # a player address with no video in it
                 return
             self.embed_keys.add(key)
             self.embeds.append({"page": page_url, "embed": link, "title": (title or "").strip()[:200]})
@@ -3640,12 +3690,17 @@ class Grabber:
             iid = file_key(n)
             if (kind or kind_of(n)) == "stream":
                 iid = stream_key(n)
-                if iid in self.hls_children:     # one quality of a video already on the list
-                    return None
+                if iid in self.hls_children or iid.split("?")[0] in self.hls_children:
+                    return None                  # one quality of a video already on the list
                 if file_key(n) in self.items:    # listed by an older version
                     iid = file_key(n)
-                elif iid in self.items and self.items[iid]["status"] != "saved":
-                    self.items[iid]["url"] = n   # the newest link: its token is the freshest
+                else:
+                    if iid not in self.items:    # listed with more or less after its '?', or by an older version
+                        iid = next((k for k, x in self.items.items() if x.get("kind") == "stream"
+                                    and x.get("url") and same_stream(x["url"], n)), iid)
+                    old = self.items.get(iid)
+                    if old and old["status"] != "saved" and set(stream_query(old["url"])) <= set(stream_query(n)):
+                        old["url"] = n           # the newest link: its token is the freshest
         if not iid:
             return None
         it = self.items.get(iid)
@@ -3866,9 +3921,15 @@ class Grabber:
         if not name:
             name = unquote(urlparse(url).path.rsplit("/", 1)[-1])
         stem, ext = os.path.splitext(name)
-        if not ext or len(ext) > 6:
+        if ext.lower() not in DOC_EXT | IMG_EXT | VID_EXT | AUD_EXT and (not ext or len(ext) > 6):
             ct = resp.headers.get("content-type", "").split(";")[0].strip()
-            ext = mimetypes.guess_extension(ct) or ext or ""
+            guess = mimetypes.guess_extension(ct) or ""
+            if ext and re.fullmatch(r"\.[A-Za-z0-9]{1,12}", ext) and guess in ("", ".bin", ".zip", ".xml", ".txt"):
+                pass                             # a program's own kind of file: the name knows it best
+            elif guess:
+                if re.fullmatch(r"\.[\w ,'-]+", ext):
+                    stem = name                  # ('2. The great fire': the dot was part of the name)
+                ext = guess
         if (not stem or stem.lower() in ("download", "file", "index", "export")) and label and len(label) > 3:
             stem = label
         return safe_name(stem or "file", 90) + ext.lower()
@@ -3927,8 +3988,9 @@ class Grabber:
             tries += 1
             NET.ready()
             h = dict(headers)
-            if tmp is not None and done:
+            if tmp is not None and done and not encoded:
                 h["Range"] = f"bytes={done}-"
+                h["Accept-Encoding"] = "identity"          # the rest of the same bytes, not packed
             try:
                 r = self.http.get(url, headers=h, stream=True, timeout=(20, 120), allow_redirects=True)
             except requests.RequestException as e:
@@ -3954,8 +4016,13 @@ class Grabber:
                 if (r.status_code >= 500 or r.status_code in (408, 425)) and tries < (3 if r.status_code == 500 else 6):
                     time.sleep(min(30.0, 2.0 * tries * tries))   # the site is busy for a moment
                     continue
-                if r.status_code == 416 and tmp is not None and done:
-                    break                                   # nothing left to send: it's all here
+                if r.status_code == 416 and "Range" in h:
+                    m = re.search(r"/(\d+)\s*$", r.headers.get("content-range", ""))
+                    if done == (size or (int(m.group(1)) if m else -1)):
+                        break                               # nothing left to send: it's all here
+                    if tries < 9:
+                        done = 0                            # not the whole file: once again from the start
+                        continue
                 if r.status_code >= 400:
                     if tmp is not None:
                         tmp.unlink(missing_ok=True)
@@ -3978,9 +4045,11 @@ class Grabber:
                                 f"{urlparse(alt).netloc}, where the same file is")
                             return res
                     raise RuntimeError(f"HTTP {r.status_code}")
-                if tmp is None:                             # the first answer: what is it?
+                if r.status_code != 206 or tmp is None:     # an answer from the start: what is it?
                     ct = r.headers.get("content-type", "")
                     if ct.startswith(("text/html", "application/xhtml")):
+                        if tmp is not None:
+                            tmp.unlink(missing_ok=True)
                         body = self.peek(r)
                         short = len(re.sub(r"<[^>]+>|\s+", "", body)) < 4000
                         msg = self.limit_message(body) if (kind_of(url) or short) else None
@@ -3988,12 +4057,13 @@ class Grabber:
                             self.on_limit(f'the site says "{msg}"')
                             raise LimitReached()
                         raise NotAFile("the site sent a web page instead of the file")
+                    size = int(r.headers.get("content-length") or 0)
+                    encoded = bool(r.headers.get("content-encoding"))
+                if tmp is None:
                     real = kind_of(r.url, ct) or kind_of(url, ct) or kind or "documents"
                     if real == "stream":
                         r.close()
                         return self.download_stream(url, folder, page_url)
-                    size = int(r.headers.get("content-length") or 0)
-                    encoded = bool(r.headers.get("content-encoding"))
                     name = self.pick_name(r.url, r, label, real)
                     tmp = self.tmp_path(name)
                     mode = "wb"
@@ -6441,6 +6511,21 @@ class Grabber:
         return FrameView(page, fr), old
 
     def capture_genially(self, page, ctx, it, folder):
+        """One browser at a time on a Genially presentation: the same one may be on several pages."""
+        fsrc = (it.get("deck") or {}).get("frame") or ""
+        key = normalize(fsrc) or fsrc
+        with self.lock:                              # (kept in memory only: a stopped run leaves no mark)
+            busy = self.__dict__.setdefault("_genially_busy", set())
+            if key in busy:
+                raise RuntimeError("the same presentation is being saved from another page - next round")
+            busy.add(key)
+        try:
+            return self.capture_genially_once(page, ctx, it, folder)
+        finally:
+            with self.lock:
+                busy.discard(key)
+
+    def capture_genially_once(self, page, ctx, it, folder):
         """Step 3 for a Genially presentation: make it fill the lesson page (as the site's own
         full-screen button does - it runs where the site allows it) and go through it with its own
         buttons from 'Page 1 of N' to the last page. If it won't run there, it is opened on its own."""
@@ -6929,7 +7014,7 @@ class Grabber:
                         kid = m.group(1)
                     if kid and not kid.startswith("#"):
                         k = stream_key(urljoin(u, kid))
-                        if k != stream_key(u):
+                        if k not in (stream_key(u), stream_key(u).split("?")[0]):
                             self.hls_children.add(k)
             elif "#EXTINF" not in body:
                 return
@@ -6947,7 +7032,8 @@ class Grabber:
             for r in reversed(self.responses[mark:]):
                 try:
                     u = r.url
-                    if u.startswith("http") and r.status < 400 and it["id"] in (stream_key(u), file_key(normalize(u) or "")):
+                    if u.startswith("http") and r.status < 400 and (
+                            it["id"] in (stream_key(u), file_key(normalize(u) or "")) or same_stream(u, it.get("url"))):
                         return u
                 except Exception:  # noqa: BLE001
                     continue
@@ -8579,7 +8665,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
     @staticmethod
     def download_order(it):
         cat = category(it)
-        if cat == "ZIP packs" or re.search(r"\bpack\b|all resources", it.get("label") or "", re.I):
+        if (it.get("kind") == "documents" and Grabber.is_pack(it)) or cat == "ZIP packs" or re.search(r"\bpack\b|all resources", it.get("label") or "", re.I):
             return 0
         if cat in DOC_CATS:
             return 1
@@ -8962,6 +9048,11 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
             it = self.items.get(iid)
             if it is not None and not f.done() and self.download_order(it) == 0:
                 pack_pages |= set(it.get("pages") or []) | {it.get("page")}
+        later = set()                                 # pages whose pack needs a browser: it comes in step 3
+        for it in self.items.values():
+            if it["status"] == "listed" and it["kind"] == "documents" and self.download_order(it) == 0 \
+                    and (it["id"] in self.early_busy or not self.http_ok(it)):
+                later |= set(it.get("pages") or []) | {it.get("page")}
         cands = [it for it in self.items.values()
                  if it["status"] == "listed" and it["id"] not in self.early_busy and self.http_ok(it)
                  and ((it.get("page") in self.page_index and it.get("page") not in busy)
@@ -8971,7 +9062,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
             pages = set(it.get("pages") or []) | {it.get("page")}
             if self.download_order(it) == 0:
                 pack_pages |= pages
-            elif pages & pack_pages:
+            elif pages & pack_pages or (it["kind"] == "documents" and pages & later):
                 continue
             self.dl_total += 1
             self.early_busy[it["id"]] = self.early_pool.submit(self.http_job, it)
@@ -8999,11 +9090,35 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                  "is", "be", "as", "from", "this", "that", "your", "you", "pdf", "doc", "docx", "ppt",
                  "pptx", "xls", "xlsx", "zip", "file", "download", "print", "copy", "version", "icon"}
 
+    # Words around a file's name that say nothing about which file it is ...
+    PACK_FILLER = {"view", "open", "click", "here", "get", "save", "preview", "resource", "resources", "kb", "mb", "gb"}
+    # ... and words that always do: 'Worksheet answers' is never 'Worksheet'
+    PACK_TELLING = {"answer", "answers", "solution", "solutions", "key", "mark", "teacher", "teachers", "pupil", "pupils",
+                    "learner", "learners", "student", "students", "blank", "editable", "colour", "color", "support",
+                    "extension", "challenge", "easier", "harder", "higher", "lower"}
+
     @classmethod
     def name_tokens(cls, s):
         s = unquote(s or "").lower()
         s = re.sub(r"\.(pdf|docx?|pptx?|xlsx?|zip|rtf|odt|txt|png|jpe?g)$", "", s)
         return [t for t in re.findall(r"[a-z0-9]+", s) if t not in cls.PACK_STOP]
+
+    @classmethod
+    def names_file(cls, said, words, about):
+        """Do the words on the page name this file of a pack? 2: word for word. 1: one of them only
+        adds words about the lesson or the pack itself (about). 0: no, or it may be another file."""
+        said, words = set(said) - cls.PACK_FILLER, set(words) - cls.PACK_FILLER
+        if not said or not words:
+            return 0
+        if said == words:
+            return 2
+        rest = said ^ words
+        if not (said < words or words < said) or rest & cls.PACK_TELLING or not rest <= about \
+                or not (said & words) - about:
+            return 0
+        if any(w.isdigit() for w in rest) and not rest & {"lesson", "unit", "week", "year", "chapter", "module", "topic", "term"}:
+            return 0                                      # 'Worksheet 2' is not 'Worksheet'
+        return 1
 
     @staticmethod
     def is_pack(it):
@@ -9031,51 +9146,89 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                 cache[path] = []
         return cache[path]
 
+    def pack_print(self, path, entry):
+        """A packed file's own fingerprint, to know the same file when two packs hold it."""
+        try:
+            with zipfile.ZipFile(self.out / path) as zf:
+                z = zf.getinfo(entry)
+                return z.CRC, z.file_size
+        except Exception:  # noqa: BLE001
+            return path, entry
+
     def take_from_pack(self, it, folder):
         """'Download all resources' already gave this file: take it from that ZIP instead of
         downloading it again (one download for the whole section). Only when the file's name,
         or the line its button sits on, clearly names one file in the pack."""
         pages = set(it.get("pages") or []) | {it.get("page")}
-        used = {tuple(x["from_pack"]) for x in self.items.values() if x.get("from_pack")}
-        texts = set(self.name_tokens(it.get("label")))
-        for v in it.get("vias") or []:
-            texts |= set(self.name_tokens(v.get("row") or v.get("label")))
-        own = self.name_tokens(it.get("name") or unquote(urlparse(it.get("url") or "").path.rsplit("/", 1)[-1]))
+
+        def label_words(t):                               # (without a file's size: 'Worksheet 1.2 MB')
+            return self.name_tokens(re.sub(r"\b\d+([.,]\d+)?\s*([kmg]b|bytes)\b", " ", t or "", flags=re.I))
+        label = " ".join([it.get("label") or ""] + [v.get("row") or "" for v in it.get("vias") or []])
+        said = [label_words(it.get("label"))]             # the button's own words; without any, its line's
+        if not set(said[0]) - self.PACK_FILLER:
+            said = [label_words(v.get("row") or v.get("label")) for v in it.get("vias") or []]
+        fname = it.get("name") or unquote(urlparse(it.get("url") or "").path.rsplit("/", 1)[-1])
+        own = self.name_tokens(fname)
+        # a real file name in the link has the last word: it must be the pack's file too
+        # (not a script's name, and not a code like '8f3a9c.pdf')
+        telling = os.path.splitext(fname)[1].lower() not in (
+            "", ".php", ".asp", ".aspx", ".html", ".htm", ".jsp", ".cfm", ".ashx", ".do") \
+            and any(re.fullmatch(r"[a-z]{3,}", w) for w in own)
         ext = self.item_ext(it)
-        best = None
+        formats = {m[:3] for m in re.findall(r"\b(pdf|docx?|pptx?|xlsx?)\b", label.lower())}
+        fits = []
         for p in self.items.values():
             pp = p.get("path") or ""
             if p["status"] != "saved" or not pp.lower().endswith(".zip"):
                 continue
             if not pages & (set(p.get("pages") or []) | {p.get("page")}):
                 continue
+            about = set(self.name_tokens(p.get("label"))) | set(self.name_tokens(Path(pp).name))
+            for u in pages:
+                about |= set(self.name_tokens((getattr(self, "page_index", None) or {}).get(u, {}).get("title")))
             for entry in self.pack_listing(pp):
-                if (p["id"], entry) in used:
-                    continue
                 base = entry.rsplit("/", 1)[-1]
                 e_ext = os.path.splitext(base.lower())[1].lstrip(".")
-                if ext and e_ext and ext != e_ext:
+                if e_ext and (ext != e_ext if ext else formats and e_ext[:3] not in formats):
                     continue                          # another format: another file
                 words = self.name_tokens(base)
                 if not words:
                     continue
-                if own and own == words:
-                    score = 3.0
+                loose = {"print", "copy", "version"}      # (left out of the words, but they may tell files apart)
+                raw = [set(re.findall(r"[a-z]+", unquote(x).lower())) & loose for x in (fname, base)]
+                if own and own == words and raw[0] == raw[1]:
+                    score = 3
+                elif telling and (raw[0] != raw[1] or not self.names_file(own, words, about)):
+                    score = 0
                 elif len(words) >= 2 or len(words[0]) >= 7:
-                    cover = sum(1 for w in words if w in texts) / len(words)
-                    score = 1 + cover if cover >= 0.8 else 0
+                    score = max([self.names_file(x, words, about) for x in said] or [0])
                 else:
                     score = 0
-                if score and (best is None or score > best[0]):
-                    best = (score, p, entry, base)
-        if not best:
-            return None
-        _, p, entry, base = best
-        tmp = self.tmp_path(base)
-        with zipfile.ZipFile(self.out / p["path"]) as zf, zf.open(entry) as src, open(tmp, "wb") as dst:
-            shutil.copyfileobj(src, dst)
-        info = self.register_file(tmp, folder, "documents", safe_name(base, 120), it["page"])
-        it["from_pack"] = [p["id"], entry]
+                if score:
+                    fits.append((score, p, entry, base))
+        fits = [f for f in fits if f[0] == max(x[0] for x in fits)]
+        if len(fits) > 1 and len({self.pack_print(f[1]["path"], f[2]) for f in fits}) > 1:
+            return None                                   # two files fit equally well: no guessing
+        with self.lock:                                   # one file of a pack is given to one item only
+            used = {tuple(x["from_pack"]) for x in self.items.values() if x.get("from_pack") and x is not it}
+            best = next((f for f in fits if (f[1]["id"], f[2]) not in used), None)
+            if not best:
+                return None
+            _, p, entry, base = best
+            it["from_pack"] = [p["id"], entry]
+        tmp, info = self.tmp_path(base), None
+        try:
+            try:
+                with zipfile.ZipFile(self.out / p["path"]) as zf, zf.open(entry) as src, open(tmp, "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+            except Exception as e:  # noqa: BLE001 - locked with a password, damaged ...: the site has it too
+                log(f"  ({base} can't be taken out of {Path(p['path']).name}: {str(e)[:100]} - downloading it instead)")
+                return None
+            info = self.register_file(tmp, folder, "documents", safe_name(base, 120), it["page"])
+        finally:
+            if info is None:                              # not taken: the file in the pack is free again
+                tmp.unlink(missing_ok=True)
+                it.pop("from_pack", None)
         info["pack"] = Path(p["path"]).name
         self.stats["from_pack"] = self.stats.get("from_pack", 0) + 1
         return info
@@ -9777,22 +9930,29 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
 
     def player_items(self):
         """One file on the list for each video that plays from Vimeo, YouTube ... (once per video)."""
-        out, seen = [], set()
+        out, seen, have = [], set(), {}
+        for it in sorted((x for x in self.items.values() if x.get("how") == "player" and x.get("url")),
+                         key=lambda x: x.get("status") != "saved"):
+            key = player_key(it["url"])
+            first = have.setdefault(key, it)
+            if first is not it and it.get("status") != "saved":    # an earlier version listed it twice
+                first["pages"] += [p for p in it.get("pages") or [] if p not in first["pages"]]
+                with self.qlock:
+                    self.items.pop(it["id"], None)
         for e in self.embeds:
             u = e["embed"]
             if not is_player(u) or ext_of(u) in SEGMENT_EXT:
                 continue
-            vid = video_id(u)
-            key = "player:" + (urlparse(u).netloc.split(".")[-2] if urlparse(u).netloc.count(".") else "") + ":" + (vid or u)
+            key = player_key(u)
             pe = self.page_index.get(e["page"], {})
             page = pe.get("same_as") or e["page"]
             with self.qlock:
-                it = self.items.get(key)
+                it = have.get(key) or self.items.get(key)
                 if it is None:
                     it = {"id": key, "url": u, "kind": "videos", "how": "player", "page": page, "pages": [page],
                           "label": (e.get("title") or "").strip()[:200], "name": "", "size": 0, "status": "listed",
                           "path": "", "why": "", "tries": 0}
-                    self.items[key] = it
+                    self.items[key] = have[key] = it
                 elif page not in it["pages"]:
                     it["pages"].append(page)
             if key not in seen:
@@ -9891,10 +10051,17 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         it["tries"] = it.get("tries", 0) + 1
         work = self.tmp_dir / f"player-{uuid.uuid4().hex[:8]}"
         work.mkdir(parents=True, exist_ok=True)
+        many = []
+
+        def one_only(info, *, incomplete=False):     # the address turned out to be a list of videos
+            if max(info.get("n_entries") or 0, info.get("playlist_count") or 0) > 1:
+                many.append(1)
+                return "one of a list of videos"
+            return None
         opts = {
             "outtmpl": str(work / "%(id)s.%(ext)s"), "quiet": True, "no_warnings": True, "noprogress": True,
             "logger": _Quiet(),
-            "noplaylist": True, "retries": 10, "fragment_retries": 10, "concurrent_fragment_downloads": 4,
+            "noplaylist": True, "playlist_items": "1:2", "match_filter": one_only, "retries": 10, "fragment_retries": 10, "concurrent_fragment_downloads": 4,
             "http_headers": {"Referer": it["page"] or self.start, "User-Agent": self.user_agent},
             "format": self.video_format(),
             "merge_output_format": "mp4", **self.caption_opts(),
@@ -9935,6 +10102,9 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                         continue
                     raise
             vids = [f for f in work.iterdir() if f.suffix.lower() in VID_EXT | AUD_EXT]
+            if many:
+                it["tries"] = max(it["tries"], 9)             # no point asking again
+                raise RuntimeError("the link leads to a list of videos, not to one video")
             if not vids:
                 raise RuntimeError("the player sent no video file")
             v = max(vids, key=lambda f: f.stat().st_size)
@@ -9958,14 +10128,14 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
             it["status"] = "protected" if msg.startswith("protected") else "failed"
             it["why"] = msg[:300]
             low = msg.lower()
-            plain = ("it is copy-protected (DRM)" if it["status"] == "protected" or "drm" in low
+            plain = (msg if many else "it is copy-protected (DRM)" if it["status"] == "protected" or "drm" in low
                      else "the player wants a sign-in or the video is private" if re.search(r"login|private|password|log in|sign in", low)
                      else "the player could not be reached (connection)" if re.search(r"connect|proxy|timed? ?out|resolve|network|unreachable", low)
                      else "the video was removed or is not available" if re.search(r"404|not found|unavailable|removed", low)
                      else "the player refused (details in the log file)")
             what = it.get("label") if (it.get("label") or "(").strip()[:1] not in "(" else f"video {video_id(it['url'])}"
             log(f"  video not saved - {plain}: {what}" + ("  (it will be tried again next run)"
-                                                          if it["status"] == "failed" else ""))
+                                                          if it["status"] == "failed" and not many else ""))
             if LOG_FILE:
                 try:
                     with open(LOG_FILE, "a", encoding="utf-8") as f:
@@ -10029,6 +10199,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         saved = {video_id(it["url"]): self.out / it["path"] for it in self.items.values()
                  if it.get("how") == "player" and it["status"] == "saved" and it.get("path")
                  and (self.out / it["path"]).exists()}
+        saved.pop("", None)                      # (a list of videos an earlier version took for one)
         if not (files or saved) or not players or not self.offline.exists():
             if players:
                 log(f"  {len(players)} video(s) play online only (Vimeo, YouTube ...). Have them as files? Put "
