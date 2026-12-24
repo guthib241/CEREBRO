@@ -39,6 +39,7 @@ Run `python cerebro.py --help` for all options. See README.md.
 
 import argparse
 import base64
+import contextlib
 import csv
 import getpass
 import hashlib
@@ -52,6 +53,7 @@ import mimetypes
 import queue as queue_mod
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -66,6 +68,11 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import parse_qs, parse_qsl, quote, unquote, urldefrag, urlencode, urljoin, urlparse
+
+if sys.version_info < (3, 9):           # an older one would fail half way, at the end of mapping
+    sys.exit("This computer's Python is too old for CEREBRO (it is version %d.%d).\n"
+             "Get the newest one from https://www.python.org/downloads/ and start CEREBRO again.\n"
+             "Everything saved so far is kept." % sys.version_info[:2])
 
 import requests
 from playwright.sync_api import TimeoutError as PWTimeout
@@ -1163,7 +1170,10 @@ NET_HINTS = [
      "the internet connection dropped"),
     (r"ERR_CONNECTION_(REFUSED|RESET|CLOSED|TIMED_OUT)|ERR_TIMED_OUT|Timeout \d+ms exceeded",
      "the site didn't answer in time"),
-    (r"ERR_SSL_PROTOCOL_ERROR|ERR_CERT_",
+    (r"CERTIFICATE_VERIFY_FAILED|certificate verify failed",
+     "the site's security certificate couldn't be checked - often because a school or office network looks "
+     "into secure connections, so try another network (home, or a phone's hotspot)"),
+    (r"ERR_SSL_PROTOCOL_ERROR|ERR_CERT_|SSLError\(",
      "the site's secure connection didn't work - check whether its address starts with http:// or https://"),
     (r"Target page, context or browser has been closed|browser has been closed|has been disconnected",
      "the browser window closed or crashed"),
@@ -1197,6 +1207,14 @@ def is_transient(e):
     return bool(TRANSIENT.search(f"{e.__class__.__name__}: {e}"))
 
 
+def secure_refused(e):
+    """The site answered, but Python won't accept its secure connection: a certificate it can't check
+    (a school or office network that looks into secure connections, or a site set up badly), or a very
+    old kind of security. Waiting doesn't help. A connection that broke off meanwhile is not this."""
+    return isinstance(e, requests.exceptions.SSLError) and not re.search(
+        r"\bEOF\b|reset|closed|aborted|timed? ?out", str(e).rsplit("Caused by", 1)[-1], re.I)
+
+
 class Net:
     """The internet connection. When it drops, every agent waits here until it is back,
     then carries on with the page or file it was on - nothing is skipped because of it."""
@@ -1214,8 +1232,8 @@ class Net:
         try:
             requests.head(url, timeout=8, allow_redirects=False, headers={"User-Agent": "Mozilla/5.0"})
             return True                  # any answer at all: the connection works
-        except requests.RequestException:
-            return False
+        except requests.RequestException as e:
+            return secure_refused(e)     # that is an answer too: it is not the connection
 
     def wait(self):
         """After an error that may be the connection: if the site can't be reached, wait
@@ -1230,9 +1248,9 @@ class Net:
             self.up.clear()
         self.drops += 1
         since = time.monotonic()
-        log("The internet connection dropped. Every agent waits for it to come back - nothing is skipped.")
         pause = 2.0
-        try:
+        try:                                 # (stopping can happen inside log() too: always let the others go on)
+            log("The internet connection dropped. Every agent waits for it to come back - nothing is skipped.")
             while not self.reachable(self.probe):
                 waited = how_long(time.monotonic() - since) if time.monotonic() - since >= 60 else \
                     f"{int(time.monotonic() - since)} s"
@@ -1277,8 +1295,24 @@ class Disk:
         self.ok.set()
 
     def watch(self, *drives):
-        """(folder, bytes it must keep free) pairs."""
-        self.drives = [(Path(p), need) for p, need in drives]
+        """(folder, bytes it must keep free) pairs. On a small drive (a USB stick, a temp folder kept
+        in memory) that is a tenth of it at most: it could never have more free than it holds."""
+        self.drives = []
+        for p, need in drives:
+            try:
+                need = min(need, shutil.disk_usage(p).total // 10 or need)
+            except OSError:
+                pass
+            self.drives.append((Path(p), need))
+
+    @staticmethod
+    def place(p):
+        """The drive in words the user can find: its letter on Windows, else the folder on it."""
+        return f"the drive {p.anchor}" if p.drive else f"the drive with the folder {p}"
+
+    @staticmethod
+    def amount(n):
+        return f"{n / 1e9:.1f} GB" if n >= 1e9 else f"{n / 1e6:.0f} MB"
 
     def low(self):
         for p, need in self.drives:
@@ -1304,13 +1338,12 @@ class Disk:
                 return
             self.ok.clear()
         p, free, need = hit
-        where = p.anchor or str(p)
-        log(f"The drive {where} is almost full: {free / 1e9:.1f} GB free, CEREBRO keeps at least "
-            f"{need / 1e9:.0f} GB free there. Every agent waits - free some space on {where} (empty the "
-            "Recycle Bin, move big files) and it carries on by itself. Nothing is skipped.")
-        try:
+        try:                                 # (stopping can happen inside log() too: always let the others go on)
+            log(f"T{self.place(p)[1:]} is almost full: {self.amount(free)} free, CEREBRO keeps at least "
+                f"{self.amount(need)} free there. Every agent waits - free some space on that drive (empty the "
+                "Recycle Bin or Trash, move big files) and it carries on by itself. Nothing is skipped.")
             while True:
-                STATUS.show(f"WAITING for space on {where} ({free / 1e9:.1f} GB free)")
+                STATUS.show(f"WAITING for space on {self.place(p)} ({self.amount(free)} free)")
                 end = time.monotonic() + 15
                 while time.monotonic() < end:
                     STOP.check()
@@ -1319,7 +1352,6 @@ class Disk:
                 if not hit:
                     break
                 p, free, need = hit
-                where = p.anchor or str(p)
         finally:
             STATUS.done()
             self.ok.set()
@@ -3932,7 +3964,7 @@ class Grabber:
             try:
                 r = self.http.get(url, headers=h, stream=True, timeout=(20, 120), allow_redirects=True)
             except requests.RequestException as e:
-                if tries >= 7:
+                if tries >= 7 or secure_refused(e):     # (trying again doesn't change a certificate)
                     if tmp is not None:
                         tmp.unlink(missing_ok=True)
                     raise RuntimeError(plain_error(e)) from e
@@ -7171,8 +7203,8 @@ class Grabber:
                 try:
                     r = self.http.get(url, headers={"Referer": referer, "User-Agent": self.user_agent},
                                       timeout=(6, 30) if quick else (20, 180))
-                except requests.RequestException:
-                    if attempt == tries_n:
+                except requests.RequestException as e:
+                    if attempt == tries_n or secure_refused(e):
                         raise
                     NET.wait()
                     time.sleep(attempt * 1.5)
@@ -7313,16 +7345,18 @@ class Grabber:
             f'<p style="font:15px -apple-system,BlinkMacSystemFont,\'Segoe UI\',system-ui,sans-serif;'
             f'margin:40vh 0 0;text-align:center;color:#6e6e73">Opening the offline copy&hellip; '
             f'<a href="{target}">click here if it does not open</a>.</p>', "utf-8")
-        (self.out / "Open website offline (Windows).bat").write_text(
+        # (bytes: both files keep their own kind of line ends, whichever computer writes them)
+        bat = target.replace("%", "%%")          # in a .bat a single % starts a variable
+        (self.out / "Open website offline (Windows).bat").write_bytes((
             '@echo off\r\ncd /d "%~dp0"\r\n'
-            f'start "" "http://localhost:8800/{target}"\r\n'
+            f'start "" "http://localhost:8800/{bat}"\r\n'
             'echo Offline website running. Close this window to stop it.\r\n'
-            'python -m http.server 8800 --bind 127.0.0.1\r\n', "utf-8")
+            'python -m http.server 8800 --bind 127.0.0.1\r\n').encode("utf-8"))
         sh = self.out / "Open website offline (Mac-Linux).command"
-        sh.write_text('#!/usr/bin/env bash\ncd "$(dirname "$0")"\n'
-                      f'( sleep 1; open "http://localhost:8800/{target}" 2>/dev/null || '
-                      f'xdg-open "http://localhost:8800/{target}" ) &\n'
-                      'python3 -m http.server 8800 --bind 127.0.0.1\n', "utf-8")
+        sh.write_bytes(('#!/usr/bin/env bash\ncd "$(dirname "$0")"\n'
+                        f'( sleep 1; open "http://localhost:8800/{target}" 2>/dev/null || '
+                        f'xdg-open "http://localhost:8800/{target}" ) &\n'
+                        'python3 -m http.server 8800 --bind 127.0.0.1\n').encode("utf-8"))
         try:
             sh.chmod(0o755)
         except Exception:  # noqa: BLE001
@@ -8444,13 +8478,60 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
                          pg.get("title", ""), it.get("page") or "", where, it["status"], it["id"]])
         order = {c: i for i, c in enumerate(CATEGORY_ORDER)}
         rows.sort(key=lambda r: (order.get(r[0], 99), r[5], str(r[1]).lower()))
-        with open(self.out / "LIST.csv", "w", newline="", encoding="utf-8-sig") as f:
+        with self.excel_file("LIST.csv") as f:
             w = csv.writer(f)
             w.writerow(["No", "Type", "File name", "Size (MB)", "How it was found", "Page title",
                         "Page", "Link or button", "Status", "ID"])
             for i, r in enumerate(rows, 1):
                 w.writerow([i] + r)
+        self.mark_not_in_list()
         self.write_summary_html(final)
+
+    @contextlib.contextmanager
+    def excel_file(self, name):
+        """Write one of the lists that open in Excel. While Excel has such a file open, Windows lets
+        nobody else write to it: the new list then goes next to it, as '... (new).csv'. The old file
+        stays whole until the new one is complete."""
+        text = io.StringIO(newline="")
+        yield text
+        new = f"{Path(name).stem} (new).csv"
+        self.csv_stuck = [x for x in getattr(self, "csv_stuck", []) if x not in (name, new)]
+        for n in (name, new):
+            part = self.out / (n + ".part")
+            try:
+                part.write_bytes(text.getvalue().encode("utf-8-sig"))
+                part.replace(self.out / n)
+            except OSError as e:
+                why = e.strerror or str(e)
+                self.csv_stuck.append(n)
+                with contextlib.suppress(OSError):
+                    part.unlink()
+                continue
+            if n == name:
+                try:
+                    (self.out / new).unlink(missing_ok=True)     # an older run's stand-in: no longer needed
+                except OSError:
+                    self.csv_stuck.append(new)
+            else:
+                log(f"{name} couldn't be written ({why}) - it is probably open in Excel. The new list is in "
+                    f"'{new}' instead. Close {name} in Excel; the next run writes it again.")
+            return
+        log(f"{name} couldn't be written ({why}) - close it if it is open in Excel. The next run writes it "
+            "again; the website and its files are not affected.")
+
+    def mark_not_in_list(self):
+        """A LIST.csv that couldn't be renewed doesn't have the newest files in it: note which, so
+        they are not taken for rows you deleted."""
+        for n in ("LIST.csv", "LIST (new).csv"):
+            ids = (self.list_ids(n) or set()) if n in self.csv_stuck else None
+            for it in self.items.values():
+                gone = [x for x in it.get("not_in") or [] if x != n]
+                if ids is not None and it["id"] not in ids:
+                    gone.append(n)
+                if gone:
+                    it["not_in"] = gone
+                else:
+                    it.pop("not_in", None)
 
     def write_summary_html(self, final):
         cats = self.summary()
@@ -8550,30 +8631,38 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
             input()
 
     def apply_list_edits(self):
-        """Rows you deleted from LIST.csv are not downloaded."""
-        f = self.out / "LIST.csv"
+        """Rows you deleted from LIST.csv (or from the 'LIST (new).csv' next to it) are not downloaded."""
+        n = 0
+        for name in ("LIST.csv", "LIST (new).csv"):
+            keep = self.list_ids(name)
+            if keep is None:
+                continue
+            for it in self.items.values():
+                if it["status"] in ("listed", "failed") and it["id"] not in keep and not it.get("late") \
+                        and name not in (it.get("not_in") or []):
+                    it["status"], it["why"] = "skipped", "removed from LIST.csv by you"
+                    n += 1
+        if n:
+            log(f"Leaving out {n} file(s) you removed from LIST.csv.")
+
+    def list_ids(self, name):
+        """The IDs in a list as it is on disk now (None: there is no such list, or it has no IDs)."""
+        f = self.out / name
         if not f.exists():
-            return
+            return None
         try:
             with open(f, newline="", encoding="utf-8-sig") as fh:
                 rows = list(csv.reader(fh))
         except Exception:  # noqa: BLE001
-            return
+            return None
         if len(rows) < 2:
-            return
+            return None
         head = [h.strip().lower() for h in rows[0]]
         if "id" not in head:
-            log("LIST.csv has no ID column any more - downloading everything on the list.")
-            return
+            log(f"{name} has no ID column any more - downloading everything on the list.")
+            return None
         col = head.index("id")
-        keep = {r[col] for r in rows[1:] if len(r) > col and r[col]}
-        n = 0
-        for it in self.items.values():
-            if it["status"] in ("listed", "failed") and it["id"] not in keep and not it.get("late"):
-                it["status"], it["why"] = "skipped", "removed from LIST.csv by you"
-                n += 1
-        if n:
-            log(f"Leaving out {n} file(s) you removed from LIST.csv.")
+        return {r[col] for r in rows[1:] if len(r) > col and r[col]}
 
     # ---------- step 3: DOWNLOAD ----------
     @staticmethod
@@ -10126,7 +10215,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
             inside += len(names)
             rows += [[p, i.filename, round(i.file_size / 1e6, 3)] for i in names]
         if rows:
-            with open(self.out / "ZIP_CONTENTS.csv", "w", newline="", encoding="utf-8-sig") as f:
+            with self.excel_file("ZIP_CONTENTS.csv") as f:
                 w = csv.writer(f)
                 w.writerow(["zip_pack", "file_inside", "size_MB"])
                 w.writerows(rows)
@@ -10206,11 +10295,25 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                                 "NOT complete yet - see COMPLETENESS_CHECK.md, then run again."))
 
     def write_reports(self):
+        """Every report by itself: one that can't be written doesn't hold up the others."""
         STATUS.done()
-        self.write_checklist(final=True)
-        self.todo = self.write_todo()
-        self.zip_contents()
-        self.write_list(final=True)
+        self.one_report("CHECKLIST.html", lambda: self.write_checklist(final=True))
+        self.todo = self.one_report("TO DO BY HAND.html", self.write_todo)
+        self.one_report("ZIP_CONTENTS.csv", self.zip_contents)
+        self.one_report("LIST.csv", lambda: self.write_list(final=True))
+        self.one_report("INDEX.md", self.write_index)
+        self.one_report("NOT_SAVED.md", self.write_not_saved)
+
+    @staticmethod
+    def one_report(name, write):
+        try:
+            return write()
+        except Exception as e:  # noqa: BLE001
+            log(f"(couldn't write {name}: {plain_error(e)} - the other reports are still written)")
+            log_error(e)
+            return None
+
+    def write_index(self):
         counts = {}
         for it in self.items.values():
             if it["status"] not in ("not-a-file", "skipped") and it.get("page"):
@@ -10256,13 +10359,13 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         for it in self.items.values():
             if it["status"] == "saved" and it.get("path"):
                 by_path.setdefault(it["path"], it)
-        with open(self.out / "files_manifest.csv", "w", newline="", encoding="utf-8-sig") as f:
+        with self.excel_file("files_manifest.csv") as f:
             w = csv.writer(f)
             w.writerow(["type", "saved_as", "size_MB", "found_on_page", "page_title", "original_link"])
             for path, it in sorted(by_path.items()):
                 w.writerow([category(it), path, round((it.get("size") or 0) / 1e6, 2), it.get("page") or "",
                             self.page_index.get(it.get("page") or "", {}).get("title", ""), it.get("url") or ""])
-        with open(self.out / "streamed_videos.csv", "w", newline="", encoding="utf-8-sig") as f:
+        with self.excel_file("streamed_videos.csv") as f:
             w = csv.writer(f)
             w.writerow(["page_title", "page", "video_title", "video_link", "video_id", "save_your_file_as",
                         "in_the_offline_site"])
@@ -10280,12 +10383,11 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                                 e["title"], e["embed"], vid, f"{vid}.mp4" if vid else "",
                                 f"yes: {mine.name}" if mine else f"yes: {got[vid]}" if vid in got
                                 else "no - online only"])
-        with open(self.out / "outside_websites.csv", "w", newline="", encoding="utf-8-sig") as f:
+        with self.excel_file("outside_websites.csv") as f:
             w = csv.writer(f)
             w.writerow(["website", "number_of_links", "example_links", "found_on_pages"])
             for d, v in sorted(self.outside.items(), key=lambda kv: -len(kv[1]["links"])):
                 w.writerow([d, len(v["links"]), " ".join(v["links"][:3]), " ".join(v["pages"][:3])])
-        self.write_not_saved()
 
     def problems(self):
         """Everything that didn't get saved, by what went wrong."""
@@ -10367,7 +10469,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         section("Protected videos (only the site's owner can provide these)",
                 [f"{it.get('url')} (on {it.get('page')})" for it in protected], len(protected))
         (self.out / "NOT_SAVED.md").write_text("\n".join(rep), "utf-8")
-        with open(self.out / "NOT_SAVED.csv", "w", newline="", encoding="utf-8-sig") as f:
+        with self.excel_file("NOT_SAVED.csv") as f:
             w = csv.writer(f)
             w.writerow(["what", "address", "found_on_page", "reason", "tries"])
             for x in pages_bad:
@@ -10580,7 +10682,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                             self.write_launchers()
                         self.check_status("Writing the checklist and the reports")
                         self.write_reports()
-                        self.completeness_check()
+                        self.one_report("COMPLETENESS_CHECK.md", self.completeness_check)
                         STATUS.done()
                     self.save_state()
                 except KeyboardInterrupt:
@@ -10677,6 +10779,16 @@ def _clean(text):
     return (text or "").strip().strip('"').strip("'").strip()
 
 
+def typed_folder(text):
+    """A folder as typed, pasted or dragged into the window. The Mac's Terminal writes a dragged
+    folder with a backslash before each space ('My\\ Drive'): those are taken out."""
+    text = _clean(text)
+    if os.name != "nt" and "\\" in text and not Path(text).expanduser().exists():
+        with contextlib.suppress(ValueError):          # (a quote on its own: leave it as it was typed)
+            text = " ".join(shlex.split(text)) or text
+    return text
+
+
 def _ask(prompt):
     try:
         return input(prompt)
@@ -10736,7 +10848,7 @@ def ask_url(prompt, required, default=None):
 def ask_folder(prompt, default):
     while True:
         q = LOOK.ask(prompt, f"Press Enter for {default}") if LOOK.on else f"{prompt}\n   [just Enter = {default}]\n   > "
-        a = _clean(_ask(q)) or default
+        a = typed_folder(_ask(q)) or default
         p = Path(os.path.expandvars(os.path.expanduser(a)))
         try:
             p.mkdir(parents=True, exist_ok=True)
@@ -11095,7 +11207,9 @@ def add_videos_only(args):
         if not sys.stdin.isatty():
             sys.exit(f"No CEREBRO copy in {out}. Give the backup folder with --out.")
         given = input(_say("Drag your backup folder (the one with OPEN WEBSITE OFFLINE.html) here and press Enter: "))
-        out = Path(given.strip().strip('"').strip("'")).expanduser().resolve()
+        out = Path(typed_folder(given) or ".").expanduser().resolve()
+        if not (out / "_agent_state" / "progress.json").exists():
+            print(_say(f"There is no CEREBRO copy in {out} - try again."))
     s = json.loads((out / "_agent_state" / "progress.json").read_text("utf-8"))
     args.out = str(out)
     args.url = args.url or s.get("start_url") or (s.get("pages") or [{}])[0].get("url")
