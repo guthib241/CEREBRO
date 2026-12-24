@@ -1552,7 +1552,9 @@ def wistia_pick(assets, max_h=None):
     good = made or orig
     if not good:
         return None
-    fit = [a for a in good if not max_h or (a.get("height") or 0) <= max_h] or good
+    fit = [a for a in good if not max_h or (a.get("height") or 0) <= max_h]
+    if not fit:                                      # every one is taller than you asked for: the smallest
+        return min(good, key=lambda a: (a.get("height") or 0, a.get("size") or 0))
     return max(fit, key=lambda a: (a.get("height") or 0, a.get("size") or 0))
 
 
@@ -2149,6 +2151,39 @@ class KapowAgent(SiteAgent):
       return i;
     }"""
 
+    def pm_close(self, page, j, base, opened):
+        """Close what icon j opened: Escape first, and the icon once more only while it is still open
+        (where Escape closes it already, one more press would open it again). True when it's closed."""
+        g = self.g
+        words = lambda st: set(g.state_key(st)[0])
+        own = words(opened) - words(base)            # the words that came with it
+        seen = img_diff(opened[2], base[2])
+
+        def closed():
+            now = g.slide_state(page, page.main_frame, full=True)
+            if not now:
+                return False
+            if own:
+                return not own <= words(now)
+            return g.same_slide(now, base) and (seen < 0.02 or img_diff(now[2], base[2]) < seen / 2)
+        if not own and seen < 0.02 and g.same_slide(opened, base):
+            return True                              # nothing opened
+        icon = f'[data-cb-pmov="{j}"]'
+        for how in ("escape", "icon", "script"):
+            try:
+                if how == "escape":
+                    page.keyboard.press("Escape")
+                elif how == "icon":
+                    page.locator(icon).first.click(timeout=2000)
+                else:                                # (what is open may lie over its own icon)
+                    page.evaluate("(s) => { const e = document.querySelector(s); if (e) e.click(); }", icon)
+            except Exception:  # noqa: BLE001
+                continue
+            page.wait_for_timeout(400)
+            if closed():
+                return True
+        return False
+
     def capture_pm(self, page, ctx, it, folder):
         g = self.g
         url = it["page"]
@@ -2195,9 +2230,10 @@ class KapowAgent(SiteAgent):
                         shot = page.screenshot(type="jpeg", quality=88)
                         name = page.locator(f'[data-cb-pmov="{j}"]').first.get_attribute("alt") or ""
                         ex.append(("", "", shot, name.replace(" icon", "")))
-                        page.keyboard.press("Escape")
-                        page.locator(f'[data-cb-pmov="{j}"]').first.click(timeout=2000)
-                        page.wait_for_timeout(400)
+                        opened = g.slide_state(page, page.main_frame, full=True)
+                        if opened and not self.pm_close(page, j, st, opened):
+                            log(f"  '{name}' stayed open - the slides after it may show it")
+                            break
                     except Exception:  # noqa: BLE001
                         continue
             extras.append(ex)
@@ -5057,37 +5093,55 @@ class Grabber:
       return out;
     }"""
 
-    API_NEXT_JS = r"""() => {
-      try { if (window.Reveal && Reveal.next) { Reveal.next(); return 'reveal'; } } catch (e) {}
-      for (const el of document.querySelectorAll('.swiper, .swiper-container')) { if (el.swiper) { el.swiper.slideNext(); return 'swiper'; } }
-      try { const $ = window.jQuery; if ($ && $.fn && $.fn.slick) { const s = $('.slick-initialized'); if (s.length) { s.first().slick('slickNext'); return 'slick'; } } } catch (e) {}
-      for (const el of document.querySelectorAll('.splide')) { if (el.splide) { el.splide.go('>'); return 'splide'; } }
-      try { if (window.Flickity) { const el = document.querySelector('.flickity-enabled'); const f = el && Flickity.data(el); if (f) { f.next(); return 'flickity'; } } } catch (e) {}
+    # Which slider on the page is the presentation: the element marked as the presentation itself, the
+    # biggest slider in it, or the one it sits in. Any other ('Related lessons', pupils' work) is not.
+    SLIDER_OF_JS = r"""
+      const root = document.querySelector('[data-sg-slides]') || document.querySelector('[data-sg-deckbox]');
+      const size = (e) => { const r = e.getBoundingClientRect();
+        return r.width > 20 && r.height > 20 && getComputedStyle(e).visibility !== 'hidden' ? r.width * r.height : 0; };
+      const near = (e) => !root ? (size(e) ? 1 : 0) : e === root ? 3 : root.contains(e) ? (size(e) ? 2 : 0) : e.contains(root) ? 1 : 0;
+      const sliders = (sel) => { const all = [...document.querySelectorAll(sel)].filter(near);
+        return root ? all.sort((a, b) => near(b) - near(a) || size(b) - size(a)) : all; };
+      const revealed = () => { const e = document.querySelector('.reveal'); return !e || !root || near(e) > 0; };
+"""
+
+    API_NEXT_JS = r"""() => {""" + SLIDER_OF_JS + r"""
+      try { if (revealed() && window.Reveal && Reveal.next) { Reveal.next(); return 'reveal'; } } catch (e) {}
+      for (const el of sliders('.swiper, .swiper-container')) { if (el.swiper) { el.swiper.slideNext(); return 'swiper'; } }
+      try { const $ = window.jQuery; if ($ && $.fn && $.fn.slick) { const s = $(sliders('.slick-initialized')[0] || []); if (s.length) { s.slick('slickNext'); return 'slick'; } } } catch (e) {}
+      for (const el of sliders('.splide')) { if (el.splide) { el.splide.go('>'); return 'splide'; } }
+      try { if (window.Flickity) { const el = sliders('.flickity-enabled')[0]; const f = el && Flickity.data(el); if (f) { f.next(); return 'flickity'; } } } catch (e) {}
       try { if (window.impress) { impress().next(); return 'impress'; } } catch (e) {}
       return null;
     }"""
 
     # What the slider's own library says: how many slides, and how many it shows at once. Several side by
     # side (pupils' work, testimonials, logos) is a picture slider, not a presentation.
-    SLIDE_INFO_JS = r"""() => {
+    SLIDE_INFO_JS = r"""() => {""" + SLIDER_OF_JS + r"""
       const out = {total: null, perView: null, lib: null};
       const vis = (e) => { const r = e.getBoundingClientRect(); const st = getComputedStyle(e);
         return r.width > 20 && r.height > 20 && st.visibility !== 'hidden' && st.display !== 'none' && +st.opacity > 0.05; };
-      try { if (window.Reveal && Reveal.getTotalSlides) { out.total = Reveal.getTotalSlides(); out.perView = 1; out.lib = 'reveal'; return out; } } catch (e) {}
-      for (const el of document.querySelectorAll('.swiper, .swiper-container')) if (el.swiper) {
+      try { if (revealed() && window.Reveal && Reveal.getTotalSlides) { out.total = Reveal.getTotalSlides(); out.perView = 1; out.lib = 'reveal';
+        // points that come up one by one: each is a press of its own (those with the same number come together)
+        const steps = new Map();
+        document.querySelectorAll('.reveal .slides .fragment').forEach((e, i) => { const s = e.closest('section');
+          if (!steps.has(s)) steps.set(s, new Set());
+          steps.get(s).add(e.getAttribute('data-fragment-index') || 'n' + i); });
+        steps.forEach((s) => { out.total += s.size; });
+        return out; } } catch (e) {}
+      for (const el of sliders('.swiper, .swiper-container')) if (el.swiper) {
         const sw = el.swiper; out.lib = 'swiper';
         out.total = [...sw.slides].filter((x) => !x.classList.contains('swiper-slide-duplicate')).length;
         out.perView = sw.params && +sw.params.slidesPerView || null; return out; }
-      try { const $ = window.jQuery; if ($ && $.fn && $.fn.slick) { const s = $('.slick-initialized').first();
+      try { const $ = window.jQuery; if ($ && $.fn && $.fn.slick) { const s = $(sliders('.slick-initialized')[0] || []);
         if (s.length) { const k = s.slick('getSlick'); out.lib = 'slick'; out.total = k.slideCount; out.perView = k.options.slidesToShow; return out; } } } catch (e) {}
-      for (const el of document.querySelectorAll('.splide')) if (el.splide) {
+      for (const el of sliders('.splide')) if (el.splide) {
         out.lib = 'splide'; out.total = el.splide.length; out.perView = +el.splide.options.perPage || 1; return out; }
-      try { if (window.Flickity) { const el = document.querySelector('.flickity-enabled'); const f = el && Flickity.data(el);
+      try { if (window.Flickity) { const el = sliders('.flickity-enabled')[0]; const f = el && Flickity.data(el);
         if (f) { out.lib = 'flickity'; out.total = f.cells.length; return out; } } } catch (e) {}
-      try { const $ = window.jQuery; const o = $ && $('.owl-carousel').first().data('owl.carousel');
+      try { const $ = window.jQuery; const o = $ && $(sliders('.owl-carousel')[0] || []).data('owl.carousel');
         if (o) { out.lib = 'owl'; out.total = o._items.length; out.perView = o.settings.items; return out; } } catch (e) {}
       // no library to ask: count the slider's items that are side by side right now
-      const root = document.querySelector('[data-sg-slides]') || document.querySelector('[data-sg-deckbox]');
       if (root) {
         const items = [...root.querySelectorAll('.slick-slide:not(.slick-cloned), .swiper-slide:not(.swiper-slide-duplicate), '
           + '.splide__slide:not(.splide__slide--clone), .carousel-item, .glide__slide:not(.glide__slide--clone), .flickity-cell, '
@@ -5896,6 +5950,37 @@ class Grabber:
             last = s
             page.wait_for_timeout(110)
 
+    # Controls that turned out to open another page: marked, so they are neither pressed again nor
+    # made part of a set of tabs. names: what they say (null: only the one control marked `at`).
+    LIVE_LEAVES_JS = r"""([names, at]) => {
+      if (at) { const e = document.querySelector('[data-cbc="' + at + '"]'); if (e) e.setAttribute('data-cbc', 'x:0'); return; }
+      const want = new Set(names);
+      const lab = e => ((e.innerText || '').trim() || e.getAttribute('aria-label') || e.getAttribute('title') || '').replace(/\s+/g, ' ').trim();
+      for (const e of document.body.getElementsByTagName('*'))
+        if ((e.textContent || '').length < 300 && want.has(lab(e).slice(0, 60))) e.setAttribute('data-cbc', 'x:0');
+    }"""
+
+    @staticmethod
+    def live_on(page):
+        """Is the page being recorded still the same one? (Leaving it, or loading it again, ends that.)"""
+        try:
+            return bool(page.evaluate("() => !!window.__cb"))
+        except Exception:  # noqa: BLE001
+            return False
+
+    def live_again(self, page, url, depth, leaves):
+        """A control took the browser to another page: what was recorded went with the old page. The
+        recording starts anew on the page as it is loaded now, without the controls that leave it."""
+        try:
+            if not self.same_page(page.url, url):
+                self.back_to(page, url)
+            self.load_everything(page, url, depth)
+        except Exception:  # noqa: BLE001
+            pass
+        page.evaluate(self.LIVE_JS)
+        page.evaluate(self.LIVE_LEAVES_JS, [leaves, None])
+        return page.evaluate(self.LIVE_FIND_JS) or []
+
     def record_live_parts(self, page, url, depth):
         try:
             page.evaluate(self.LIVE_JS)
@@ -5905,6 +5990,8 @@ class Grabber:
             return None
         end = time.monotonic() + max(10, self.a.live_budget)
         kept, queue = 0, list(groups)
+        same = lambda x: x.get("of") or [x["kind"], list(x.get("labels") or []), x["g"] if x["kind"] == "cycle" else ""]
+        leaves, good, bad, again = [], [], [], 0     # controls that leave the page; groups that worked; not
         while queue:
             grp = queue.pop(0)
             res = False
@@ -5913,18 +6000,40 @@ class Grabber:
                     res = self.record_group(page, url, depth, grp, end)
                 except Exception as e:  # noqa: BLE001
                     if "another page" in str(e):
-                        log(f"  '{(grp.get('labels') or [''])[0][:40]}' goes to another page - noted as a page")
+                        log(f"  '{(grp.get('left') or grp.get('labels') or [''])[0][:40]}' goes to another page - noted as a page")
                     res = False
+                    if not self.live_on(page):       # the page was loaded again: so does the recording
+                        leaves += [x for x in grp.get("left") or grp.get("labels") or [] if x]
+                        if grp["kind"] not in ("set", "toggle"):     # (a slider, numbered pages: by itself)
+                            bad.append(same(grp))
+                        again += 1
+                        try:
+                            queue = self.live_again(page, url, depth, leaves) if again <= 4 else []
+                        except Exception:  # noqa: BLE001
+                            queue = []
+                        queue = [x for x in queue if same(x) not in bad
+                                 and (again < 4 or same(x) in good)]     # (enough of those: only what worked before)
+                        kept, end = 0, max(end, time.monotonic() + max(10, self.a.live_budget) / 2)
+                        continue
+                    try:                             # still here: as it was before this one
+                        page.evaluate("(g) => window.__cb.restore(g)", grp["g"])
+                    except Exception:  # noqa: BLE001
+                        pass
             if isinstance(res, list):          # not tabs after all: each one opens its own part
-                queue = res + queue
+                queue = [dict(x, of=same(grp)) for x in res] + queue
                 continue
             if res:
                 kept += 1
+                good.append(same(grp))
             else:
                 try:
                     page.evaluate("(g) => window.__cb.drop(g)", grp["g"])
                 except Exception:  # noqa: BLE001
                     pass
+        try:
+            page.evaluate("() => window.__cb && window.__cb.drop('x')")
+        except Exception:  # noqa: BLE001
+            pass
         if not kept:
             return None
         try:
@@ -5958,6 +6067,15 @@ class Grabber:
             self.note_wistia(page, url)
             self.record_found(self.collect(self.link_frames(page)), url, depth)
 
+        def part(sub):                         # a set of tabs or a section inside this one
+            try:
+                return self.record_group(page, url, depth, sub, end)
+            except Exception:  # noqa: BLE001
+                if not self.live_on(page):
+                    grp["left"] = sub.get("left") or sub.get("labels")
+                    raise
+                return False
+
         ev("([g, kind]) => window.__cb.begin(g, kind)", [g, kind])
         if kind == "toggle":
             if not press("t"):
@@ -5974,7 +6092,16 @@ class Grabber:
             for k in range(grp["n"]):
                 if time.monotonic() > end:
                     break
-                if not press(str(k)):
+                try:
+                    if not press(str(k)):
+                        continue
+                except RuntimeError as e:          # this one opens another page: the others may still be tabs
+                    name = [str((grp.get("labels") or [""] * (k + 1))[k])]
+                    if "another page" not in str(e) or not self.live_on(page):
+                        grp["left"] = name
+                        raise
+                    log(f"  '{name[0][:40]}' goes to another page - noted as a page")
+                    ev(self.LIVE_LEAVES_JS, [None, f"{g}:{k}"])
                     continue
                 r = rec(str(k))
                 ids = set(r.get("ids") or [])
@@ -5992,17 +6119,10 @@ class Grabber:
                         except Exception:  # noqa: BLE001
                             inner = []
                         for sub in inner:
-                            ok = False
-                            try:
-                                ok = self.record_group(page, url, depth, sub, end)
-                            except Exception:  # noqa: BLE001
-                                ok = False
+                            ok = part(sub)
                             if isinstance(ok, list):
                                 for t in ok:
-                                    try:
-                                        self.record_group(page, url, depth, t, end)
-                                    except Exception:  # noqa: BLE001
-                                        pass
+                                    part(t)
                             elif not ok:
                                 ev("(g) => window.__cb.drop(g)", sub["g"])
                 elif k0 is None:
@@ -6230,18 +6350,23 @@ class Grabber:
         return False
 
     def g_back(self, pg, n):
-        """Back to page n after a button went elsewhere."""
-        for _ in range(6):
+        """Back to page n after a button went elsewhere, however far that was."""
+        stuck = 0
+        for _ in range(2 * max(6, int(self.g_state(pg).get("total") or 0))):
             st = self.g_state(pg)
             if st.get("n") == n:
                 return True
+            if stuck >= 3:                           # its buttons don't take it anywhere
+                return False
             spots = pg.evaluate(self.GENIALLY_SPOTS_JS) or []
             want = "prev" if st.get("n", 0) > n else "next"
-            s = next((x for x in spots if x["kind"] == want), None)
+            s = next((x for x in spots if x["kind"] == "goto" and x.get("page") == n), None) \
+                or next((x for x in spots if x["kind"] == want), None) \
+                or next((x for x in spots if x["kind"] == "first" or x["kind"] == "goto" and x.get("page") == 1), None)
             if not s:
                 return False
             cur = st.get("n")
-            self.g_press(pg, s["i"], lambda: self.g_state(pg).get("n") != cur)
+            stuck = 0 if self.g_press(pg, s["i"], lambda: self.g_state(pg).get("n") != cur) else stuck + 1
         return self.g_state(pg).get("n") == n
 
     def g_extras(self, pg, p, spots):
@@ -6508,7 +6633,14 @@ class Grabber:
                     spots = pg.evaluate(self.GENIALLY_SPOTS_JS) or []
                 except Exception:  # noqa: BLE001
                     spots = []
+                if it.get("pages_only"):             # its other buttons led it away before: only its pages
+                    spots = [s for s in spots if s["kind"] in ("next", "prev", "first", "link", "goto")]
                 ex, out = self.g_extras(pg, p, spots)
+                here = st.get("n")                   # still on the page it was on, or back on it?
+                if here and self.g_state(pg).get("n") != here and not self.g_back(pg, here):
+                    it["pages_only"] = True
+                    raise RuntimeError(f"a button on page {p} of the presentation led away from it, and there was "
+                                       "no way back - next time only its pages are saved, without pressing such buttons")
                 extras.append(ex)
                 pages.append(out)
                 if p >= total:
@@ -6545,7 +6677,7 @@ class Grabber:
         self.decks_done[url].append(f"genially:{key}")
         own = f"g:{key}"                                 # its own folder, whenever and however often saved
         res = self.write_slides(slides, folder, url, title, deck, extras, it, inline=True, dir_key=own)
-        d = self.deck_dir(folder, url, own, title)
+        d = self.deck_dir(folder, url, own, title, it)
         view = []
         for p, out in enumerate(pages, 1):
             spots = []
@@ -6675,7 +6807,26 @@ class Grabber:
             return None
         return short_hash("\n".join(words) + "\n" + media, 16)
 
-    def deck_dir(self, folder, url, deck, title):
+    def old_deck_dir(self, url, base, it):
+        """The folder an older version (it went by the presentation's place on the page) saved this
+        presentation in: where its file is, not just one with the same title - two presentations on
+        a page may share a title."""
+        olds = [rel for rel, owner in self.flags["deck_dirs"].items()
+                if owner.startswith(f"{url}|") and owner[len(url) + 1:].isdigit()]
+        def home(x):
+            return os.path.normcase(str(Path(x["path"]).parent)) if x and x.get("path") else None
+        for rel in olds:
+            if home(it) == os.path.normcase(rel):
+                return rel
+        if it is None:
+            taken = set()
+        elif it.get("path"):
+            return None                              # it is elsewhere: none of these is its own
+        else:                                        # not saved yet: never one that holds another
+            taken = {home(x) for x in list(self.items.values()) if x is not it and x.get("kind") == "slides"}
+        return next((rel for rel in olds if Path(rel).name == base.name and os.path.normcase(rel) not in taken), None)
+
+    def deck_dir(self, folder, url, deck, title, it=None):
         """Files/Slides/<the page's place>/<presentation title>/ - one folder per presentation."""
         key = f"{url}|{deck}"
         dirs = self.flags.setdefault("deck_dirs", {})
@@ -6685,10 +6836,10 @@ class Grabber:
         base = self.fit(self.type_dir(folder, "slides", "") / safe_name(title or "Presentation", 60),
                         self.max_path - 60)
         if str(deck).startswith("g:"):                   # saved by an older version, keyed by its place
-            for rel, owner in list(dirs.items()):        # on the page: the same folder, taken over
-                if owner.startswith(f"{url}|") and owner[len(url) + 1:].isdigit() and Path(rel).name == base.name:
-                    dirs[rel] = key
-                    return self.out / rel
+            rel = self.old_deck_dir(url, base, it)       # on the page: the same folder, taken over
+            if rel:
+                dirs[rel] = key
+                return self.out / rel
         d, n = base, 2
         while str(d.relative_to(self.out)) in dirs:
             d = base.with_name(f"{base.name} ({n})")
@@ -6700,7 +6851,7 @@ class Grabber:
         """Every slide as a picture (plus what its interactive elements show), all the text, one
         PDF of everything, and an offline viewer that the presentation's own buttons open."""
         extras = extras or [[] for _ in slides]
-        d = self.deck_dir(folder, url, dir_key or deck, title)
+        d = self.deck_dir(folder, url, dir_key or deck, title, it)
         d.mkdir(parents=True, exist_ok=True)
         pictures, labels = [], []
         n_extra = sum(len(x) for x in extras)
