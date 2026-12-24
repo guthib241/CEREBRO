@@ -2850,6 +2850,11 @@ class Grabber:
             self.explored = {k for k in self.explored if not k.startswith(u + "|")}
             if not any(q[0] == u for q in self.queue):
                 self.queue.append([u, e.get("parent"), e.get("depth", 1)])
+            for it in self.items.values():       # its presentations' viewer goes into the new folder too
+                if self.is_slide(it) and it.get("page") == u and it.get("status") == "saved" \
+                        and (it.get("deck") or {}).get("kind") != "genially":
+                    it["status"], it["tries"] = "listed", 0
+                    self.decks_done.pop(u, None)
         if again:
             log(f"{len(again)} page(s) with nearly the same name were saved over each other by an earlier "
                 "version: they are visited again, each into its own folder.")

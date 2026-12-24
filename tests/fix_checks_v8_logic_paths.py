@@ -124,6 +124,9 @@ def names():
     g.seen.add(waiting)
     g.queue = [[waiting, None, 1]]
     g.explored = {LONG + "1|BUTTON|More|x", alone + "|BUTTON|More|x"}
+    for n, (u, kind) in enumerate(((LONG + "1", "slides"), (alone, "slides"), (LONG + "1", "documents"))):
+        g.items[str(n)] = {"id": str(n), "url": None, "kind": kind, "how": "button", "page": u, "pages": [u],
+                           "label": "", "status": "saved", "path": "x", "tries": 1}
     g.flags.pop("old_names", None)
     g.save_state()
     was = c.safe_name(alone.rsplit("/", 1)[-1], 60)
@@ -135,6 +138,8 @@ def names():
     check({q[0] for q in g.queue} == {waiting, LONG + "1", LONG + "2"} and LONG + "1" not in g.page_index
           and alone in g.page_index, "two pages it saved over each other are visited again (only those)")
     check(g.explored == {alone + "|BUTTON|More|x"}, "... and their buttons are tried again")
+    check([g.items[k]["status"] for k in "012"] == ["listed", "saved", "saved"],
+          "... their presentations get their place in the new folder; no file is downloaded again")
     here_ = str(g.offline_dir(SITE))
     old = "blog/" + c.safe_name(waiting.rsplit("/", 1)[-1], 60) + "/index.html"
     check(g.fix_ref(old, here_, SITE, {}, g.page_addresses()) == waiting,
