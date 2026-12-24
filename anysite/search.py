@@ -173,6 +173,15 @@ def note_page(store, page, address="", once=False):
     got = _read(page)
     if got is None:
         return False
+    # A site that only changes the part after the # shows the old view for a moment: read it again.
+    same = got[1] and store.one("SELECT 1 FROM search_texts WHERE kind='page' AND address<>? AND substr(address, 1, ?)=? AND text=?", (
+        store.redact(address), len(address.split("#")[0]), address.split("#")[0], store.redact("\n".join(got[1]))))
+    for _ in range(4 if same else 0):
+        quiet(page.wait_for_timeout, 250)
+        again = _read(page)
+        if again and again[1] != got[1]:
+            got = again
+            break
     title, lines, found = got
     _keep(store, "page", address, title, "", 0, "", lines)
     _keep_links(store, address, found)

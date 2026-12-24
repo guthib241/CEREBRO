@@ -73,6 +73,7 @@ GROUPS = {
     "unopened": ("Links that were never opened", "These were seen on a page of the site and nobody went there."),
     "other": ("Not saved", "Something went wrong with these."),
 }
+_BY_ITSELF = "Something the page asks for by itself"
 _PERIOD = {"day": "day", "week": "week", "month": "month"}
 
 
@@ -800,9 +801,9 @@ def _html(facts):
     out.append("<h2>Needs the live site</h2>")
     if controls:
         out.append("<p class=sub>These could change something in your account (send, delete, sign out, mark as done), so they were never "
-                   "pressed. They do nothing in the copy. Use the real site for them.</p>")
+                   "used. They do nothing in the copy. Use the real site for them.</p>")
         out.append(table(["What", "Where", "Why it was left alone"], [
-            [e(g["label"]) or e(g["address"]), place(g["pages"][0]) + (f"<small>and {_n(len(g['pages']) - 1, 'more page')}</small>" if len(g["pages"]) > 1 else "")
+            [e(g["label"]) or f"{_BY_ITSELF}<small>{e(g['address'])}</small>", place(g["pages"][0]) + (f"<small>and {_n(len(g['pages']) - 1, 'more page')}</small>" if len(g["pages"]) > 1 else "")
              if g["pages"] else "", e(g["why"])] for g in controls]))
     else:
         out.append("<p>Nothing was held back.</p>")
@@ -843,7 +844,7 @@ def _csv(facts):
     for x in facts["estimate"]["files"]:
         row("Still to download", x["kind"], x["label"] or search.file_name(x["address"]), x["address"], x["page"], mb(x["size"]), "", "")
     for x in facts["needs_live"]:
-        row("Needs the live site", "Control or link" if x["label"] else "Request", x["label"], x["address"], x["page"], "", x["why"], x["times"])
+        row("Needs the live site", "Control or link" if x["label"] else "Request", x["label"] or _BY_ITSELF, x["address"], x["page"], "", x["why"], x["times"])
     for x in facts["personal"]["mine"]:
         for address in x["pages"]:
             row("Personal data", x["what"], x["masked"], address, "", "", "It can be read on this page.", "")

@@ -1,6 +1,7 @@
 """Checks of the search and the report of the any-site engine (anysite/search.py, anysite/report.py).
 
-    python tests/anysite_search_check.py [--quick] [--port N] [--keep]      --quick: without the browser part
+    python tests/anysite_search_check.py [--quick] [--port N] [--sites plain,soft] [--keep]
+    --quick: without the browser part
 
 The browser part records some of the made-up sites in tests/sites/ on this computer, then searches the
 copies, reads the reports and opens the search panel with the network cut. Nothing on the internet is contacted.
@@ -27,6 +28,7 @@ from anysite.gate import Ledger  # noqa: E402
 from anysite.store import Store  # noqa: E402
 
 fails = []
+SITES = sys.argv[sys.argv.index("--sites") + 1].split(",") if "--sites" in sys.argv else ["plain", "soft", "downloads", "hidden", "strict"]
 
 
 def check(ok, what, more=""):
@@ -135,6 +137,10 @@ check(len(r) == 1 and r[0]["kind"] == "page", "words spread over a page and its 
 p.url = S + "/b"
 check(search.note_press(s, p, "Go", 9) and s.one("SELECT count(*) FROM search_texts WHERE kind='page'") == 2, "a press that leads elsewhere is a page")
 check([(x["address"], x["label"]) for x in search.links(s)] == [(S + "/b", "Next")], "links are kept once")
+p.url, p.wait_for_timeout = S + "/b#/two", lambda ms: p.now.update(text="Second view")
+search.note_page(s, p)
+check([r["address"] for r in search.search(s, "second view")] == [S + "/b#/two"], "a view that is a moment late is read when it is there")
+p.url = S + "/b"
 SECRET = "Zq8-kT5_vN2wLr7Xy4Bp"
 p.now["text"] = f"Your key is {SECRET} today"
 search.note_page(s, p)
@@ -240,6 +246,11 @@ def record(playwright, ground, name, folder):
             rec = Recorder(context, store, gate)
             p = context.new_page()
 
+            def go(address):
+                gate.leave(p)
+                p.goto("about:blank")              # a new part after the # alone would not load the page again
+                p.goto(address, wait_until="load")
+
             def sign_in():
                 door = sheet["sign_in"]
                 p.goto(door["login_url"])
@@ -254,8 +265,7 @@ def record(playwright, ground, name, folder):
             for address in dict.fromkeys([x["address"] for x in sheet["pages"]] + [x["page"] for x in sheet["states"]] +
                                          ([x["address"] for x in sheet["gaps"]] if name != "plain" else [])):
                 for _ in range(3):
-                    gate.leave(p)
-                    p.goto(address, wait_until="load")
+                    go(address)
                     rec.wait_quiet(p)
                     if "session has expired" in p.inner_text("body"):
                         sign_in()
@@ -281,8 +291,7 @@ def record(playwright, ground, name, folder):
                     except Exception:
                         rec.press_done(number, "", "failed")
                     if p.url != address:
-                        gate.leave(p)
-                        p.goto(address, wait_until="load")
+                        go(address)
                         rec.wait_quiet(p)
             rec.close()
             context.close()
@@ -310,7 +319,7 @@ def browser_part(port):
 
     with Ground(port=port) as ground, sync_playwright() as pw:
         os.environ["CEREBRO_HOST_RULES"] = ground.rules
-        for name in ("plain", "soft", "downloads", "hidden", "strict"):
+        for name in SITES:
             print(f"The site {name}")
             folder = work / name
             site = record(pw, ground, name, folder)
@@ -404,6 +413,23 @@ def panel_part(pw, folder, sheet, launch_browser, context_options, answer_from_s
             except Exception as e:
                 ok = str(e).split("\n")[0]
             check(ok is True, "Enter opens the best place", (ok, p.url, wanted["open"]))
+            if sheet["site"] == "hidden":          # the player can take over, to repeat the press that showed a text
+                context = browser.new_context(**context_options(store))
+                answer_from_store(context, store)
+                taken = []
+                search.install_panel(context, store, on_open=lambda page, r: taken.append((page, r["state"], r["press"])))
+                q = context.new_page()
+                q.goto(sheet["start"], wait_until="load")
+                q.evaluate("() => { const f = document.createElement('iframe'); f.srcdoc = '<input autofocus>'; document.body.append(f); }")
+                q.wait_for_timeout(500)
+                q.frames[-1].locator("input").press("Control+Shift+F")
+                q.wait_for_timeout(300)
+                check(q.evaluate("document.activeElement.localName") == "cerebro-search", "the key works from inside a frame too")
+                q.keyboard.type("Bring a ruler")
+                q.wait_for_timeout(700)
+                q.keyboard.press("Enter")
+                q.wait_for_timeout(300)
+                check(len(taken) == 1 and taken[0][0] == q and taken[0][2] and q.url == sheet["start"], "the player is told which press to repeat", taken)
             check(not trouble and len(replay.misses) == before, "without an error in the page or a request of its own", (trouble, replay.misses[before:]))
         finally:
             browser.close()
@@ -412,6 +438,8 @@ def panel_part(pw, folder, sheet, launch_browser, context_options, answer_from_s
 def look_at_the_report(pw):
     browser = pw.chromium.launch(executable_path=os.environ.get("CEREBRO_BROWSER") or None)
     for name, more in (("plain", {}), ("downloads", {"color_scheme": "dark"}), ("soft", {"viewport": {"width": 390, "height": 800}})):
+        if name not in SITES:
+            continue
         p = browser.new_page(**more)
         asked = []
         p.on("request", lambda r: asked.append(r.url) if r.url.startswith("http") else None)
