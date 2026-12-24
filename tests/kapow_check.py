@@ -32,7 +32,7 @@ runpy.run_path(s, run_name="__main__")
 ''')
 if out.exists():
     subprocess.run(["rm", "-rf", str(out), str(out) + "-private"])
-env = dict(os.environ, PYTHONPATH=str(here / "fake_ytdlp") + os.pathsep + os.environ.get("PYTHONPATH", ""), SITE_USER="teacher@example.com", SITE_PASS="secret", NO_COLOR="1", NO_PROXY="127.0.0.1,localhost", no_proxy="127.0.0.1,localhost",
+env = dict(os.environ, PYTHONPATH=os.pathsep.join(filter(None, [str(here / "no_internet"), str(here / "fake_ytdlp"), os.environ.get("PYTHONPATH")])), SITE_USER="teacher@example.com", SITE_PASS="secret", NO_COLOR="1", NO_PROXY="127.0.0.1,localhost", no_proxy="127.0.0.1,localhost",
            PYTHONUNBUFFERED="1", CEREBRO_PRIVATE_DIR=str(out) + "-private",
            CEREBRO_WISTIA_HOST=f"http://127.0.0.1:{port}/wistia",
            CEREBRO_KAPOW_SISTERS=f"localhost:{port},127.0.0.1:{port}")

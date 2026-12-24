@@ -52,7 +52,7 @@ check(lessons and all(src in "".join(p.read_text() for p in lessons) for src in 
       f"the saved lessons point at the online presentations again ({len(lessons)} lessons)")
 
 launcher = Path(tempfile.gettempdir()) / "cerebro_kapow_launch.py"     # written by kapow_check.py
-env = dict(os.environ, PYTHONPATH=str(here / "fake_ytdlp") + os.pathsep + os.environ.get("PYTHONPATH", ""),
+env = dict(os.environ, PYTHONPATH=os.pathsep.join(filter(None, [str(here / "no_internet"), str(here / "fake_ytdlp"), os.environ.get("PYTHONPATH")])),
            SITE_USER="teacher@example.com", SITE_PASS="secret", NO_COLOR="1", NO_PROXY="127.0.0.1,localhost",
            no_proxy="127.0.0.1,localhost", PYTHONUNBUFFERED="1", CEREBRO_PRIVATE_DIR=str(out) + "-private",
            CEREBRO_WISTIA_HOST=f"http://127.0.0.1:{port}/wistia", CEREBRO_KAPOW_SISTERS=f"localhost:{port},127.0.0.1:{port}")

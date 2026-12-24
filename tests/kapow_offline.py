@@ -7,7 +7,9 @@ presentation mode, 'Show all' and the numbered result pages must work exactly as
 import sys
 from pathlib import Path
 
-from playwright.sync_api import sync_playwright
+sys.path.insert(0, str(Path(__file__).resolve().parent / "no_internet"))
+import no_internet  # noqa: E402,F401 - neither this test nor its browser can leave this computer
+from playwright.sync_api import sync_playwright  # noqa: E402
 
 out = Path(sys.argv[1] if len(sys.argv) > 1 else "/tmp/kapow-out").resolve()
 off = out / "offline"

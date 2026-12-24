@@ -14,14 +14,21 @@ What it has (each one went wrong on a real site once):
     dropped (like the internet going away); --fail: that share (%) of pages, files and pictures
     answer 503 the first time; --cut: that share of files stop half way the first time
   - --mbps: everything shares one connection of that speed (like home Wi-Fi)
+  - a Vimeo film and a Wistia film in every lesson, under the players' real addresses. They are made
+    up too: tests/check.py makes the browser ask THIS server for those addresses, so nothing ever
+    comes from Vimeo or Wistia. The films are tiny (under 1 KB) but really play.
 """
 import argparse
+import base64
 import hashlib
 import io
+import json
 import re
+import ssl
 import subprocess
 from pathlib import Path
 import random
+import socket
 import threading
 import time
 import uuid
@@ -132,6 +139,50 @@ def head(title):
 FOOT = """</main><footer><img src="/wp-content/uploads/2023/05/footer-logo.svg" alt=""><a href="/missing-1">Help</a>
 <a href="/old-page-1">Old resources</a></footer></body></html>"""
 
+
+# A film of one second, 32 x 18 dots (VP9 in an .mp4: every browser plays it)
+TINY_MP4 = base64.b64decode("""
+AAAAHGZ0eXBpc29tAAACAGlzb21pc28ybXA0MQAAAvZtb292AAAAbG12aGQAAAAAAAAAAAAAAAAAAAPoAAAD6AABAAABAAAAAAAA
+AAAAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAACRXRy
+YWsAAABcdGtoZAAAAAMAAAAAAAAAAAAAAAEAAAAAAAAD6AAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAA
+AAAAAAAAAEAAAAAAIAAAABIAAAAAACRlZHRzAAAAHGVsc3QAAAAAAAAAAQAAA+gAAAAAAAEAAAAAAb1tZGlhAAAAIG1kaGQAAAAA
+AAAAAAAAAAAAAEAAAABAAFXEAAAAAAAtaGRscgAAAAAAAAAAdmlkZQAAAAAAAAAAAAAAAFZpZGVvSGFuZGxlcgAAAAFobWluZgAA
+ABR2bWhkAAAAAQAAAAAAAAAAAAAAJGRpbmYAAAAcZHJlZgAAAAAAAAABAAAADHVybCAAAAABAAABKHN0YmwAAACoc3RzZAAAAAAA
+AAABAAAAmHZwMDkAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAIAASAEgAAABIAAAAAAAAAAEPTGF2YyBsaWJ2cHgtdnA5AAAAAAAA
+AAAAAAAAAAAAAAAY//8AAAAUdnBjQwEAAAAACoICAgIAAAAAAApmaWVsAQAAAAAQcGFzcAAAAAEAAAABAAAAFGJ0cnQAAAAAAAAT
+iAAAAaAAAAAYc3R0cwAAAAAAAAABAAAAAgAAIAAAAAAUc3RzcwAAAAAAAAABAAAAAQAAABxzdHNjAAAAAAAAAAEAAAABAAAAAgAA
+AAEAAAAcc3RzegAAAAAAAAAAAAAAAgAAACUAAAAPAAAAFHN0Y28AAAAAAAAAAQAAAyIAAAA9dWR0YQAAADVtZXRhAAAAAAAAACFo
+ZGxyAAAAAAAAAABtZGlyYXBwbAAAAAAAAAAAAAAAAAhpbHN0AAAACGZyZWUAAAA8bWRhdIJJg0IAAfABFgA4JBwYQgAAMGAAABDf
+97F/////2VEf//8EAACGAECSnABJQAADIAAAQ0A=""")
+VIDEO_STATS = {"vimeo": 0, "wistia": 0, "refused": 0}
+
+
+def tiny_video(vid):
+    """The tiny film, a different file for every video (its id sits in a part players skip)."""
+    tag = (vid * 8).encode()
+    return TINY_MP4 + (len(tag) + 8).to_bytes(4, "big") + b"free" + tag
+
+
+def wistia_media(vid):
+    """Wistia's description of a video, as its own script fetches it: the first upload, two .mp4 sizes, a still."""
+    d = f"http://127.0.0.1:{A.port}/wistia/deliveries/{vid}"
+    return {"media": {"hashedId": vid, "name": f"Teacher film {vid}", "assets": [
+        {"type": "original", "url": d + "-orig.bin", "container": "mov", "width": 3840, "height": 2160, "size": 9000},
+        {"type": "hd_mp4_video", "url": d + "-1080.bin", "container": "mp4", "width": 1920, "height": 1080, "size": 900},
+        {"type": "md_mp4_video", "url": d + "-720.bin", "container": "mp4", "width": 1280, "height": 720, "size": 800},
+        {"type": "still_image", "url": d + ".jpg", "width": 1920, "height": 1080}]}}
+
+
+# Enough of hls.js for the test when the real one isn't in /tmp/hlsjs: it asks for the list of
+# qualities, one quality's list of pieces and its first piece, as a player does.
+TINY_HLS_JS = b"""function Hls(){}
+Hls.isSupported=function(){return true};
+Hls.prototype.attachMedia=function(){};
+Hls.prototype.loadSource=function(u){
+  var line=function(t){return t.split('\\n').filter(function(l){return l&&l[0]!='#'})[0]};
+  fetch(u).then(function(r){return r.text()}).then(function(t){var v=new URL(line(t),new URL(u,location.href));
+    return fetch(v).then(function(r){return r.text()}).then(function(p){return fetch(new URL(line(p),v))})}).catch(function(){});
+};"""
 
 HLS_LOCK = threading.Lock()
 SESS, LOGINS, LOGOUTS = {}, [0], [0]
@@ -360,6 +411,43 @@ class H(BaseHTTPRequestHandler):
     def do_HEAD(self):
         self.do_GET()
 
+    def video_player(self, path):
+        """Vimeo's and Wistia's servers, as the page's players and CEREBRO see them. As on the real
+        ones, the films are only for the site they are embedded on (the referrer)."""
+        cors = {"Access-Control-Allow-Origin": "*"}
+        from_site = (self.headers.get("Referer") or "").startswith(f"http://127.0.0.1:{A.port}/")
+        m = re.match(r"^/video/(\d+)$", path)                                 # Vimeo's player
+        if m:
+            return self.send(200, f"""<!doctype html><title>Film {m.group(1)}</title><body style="margin:0;background:#000">
+<video src="/film/{m.group(1)}.mp4" controls muted style="width:100%;height:100%"></video></body>""")
+        m = re.match(r"^/(vimeo-files|film)/(\d+)\.mp4$", path)                # ...and its film
+        if m:
+            if m.group(1) == "vimeo-files" and not from_site:
+                VIDEO_STATS["refused"] += 1
+                return self.send(403, "not on this website", "text/plain")
+            VIDEO_STATS["vimeo"] += m.group(1) == "vimeo-files" and self.command == "GET"
+            return self.send(200, tiny_video(m.group(2)), "video/mp4")
+        m = re.match(r"^(?:/wistia)?/embed/medias/(\w+)\.(jsonp?)$", path)       # Wistia's list of a video's files
+        if m:
+            text = json.dumps(wistia_media(m.group(1)))
+            if m.group(2) == "jsonp":
+                return self.send(200, f'window["wistiajsonp-/embed/medias/{m.group(1)}.jsonp"] = {text};',
+                                 "application/javascript", cors)
+            if not from_site:
+                VIDEO_STATS["refused"] += 1
+                return self.send(403, '{"error":"not allowed on this website"}', "application/json", cors)
+            return self.send(200, text, "application/json", cors)
+        m = re.match(r"^/wistia/deliveries/(\w+-(?:1080|720|orig))\.bin$", path)
+        if m:
+            VIDEO_STATS["wistia"] += self.command == "GET"
+            return self.send(200, tiny_video(m.group(1)), "application/octet-stream", cors)
+        m = re.match(r"^/wistia/embed/captions/(\w+)\.(json|vtt)$", path)
+        if m and m.group(2) == "json":
+            return self.send(200, '{"captions":[{"language":"eng"}]}', "application/json", cors)
+        if m:
+            return self.send(200, f"WEBVTT\n\n00:00.000 --> 00:01.000\nFilm {m.group(1)}\n", "text/vtt", cors)
+        return self.send(404, "no", "text/plain", cors)
+
     def do_POST(self):
         n = int(self.headers.get("Content-Length") or 0)
         self.rfile.read(n)
@@ -385,6 +473,8 @@ class H(BaseHTTPRequestHandler):
             return
         u = urlparse(self.path)
         path, q = u.path, parse_qs(u.query)
+        if re.search(r"vimeo|wistia", self.headers.get("Host") or "") or path.startswith(("/wistia/", "/vimeo-files/")):
+            return self.video_player(path)
         if path.startswith("/wp-content/"):
             if self.command == "GET" and unlucky(path, A.fail) and self.first_time(path):
                 return self.send(503, "busy")
@@ -407,7 +497,8 @@ class H(BaseHTTPRequestHandler):
         if path.startswith(("/premium/", "/wp-admin")):       # never open to this account
             return self.send(302, b"", headers={"Location": "/login?redirect_to=" + quote(path)})
         if path == "/_stats":
-            return self.send(200, f"logins={LOGINS[0]} logouts={LOGOUTS[0]}", "text/plain")
+            return self.send(200, f"logins={LOGINS[0]} logouts={LOGOUTS[0]} " + " ".join(
+                f"{k}={v}" for k, v in VIDEO_STATS.items()), "text/plain")
         if not self.logged_in():
             return self.send(302, b"", headers={"Location": "/login"})
         if not path.startswith(("/file-download.php", "/media/", "/api/", "/static/")):
@@ -435,7 +526,8 @@ class H(BaseHTTPRequestHandler):
             cut = self.command == "GET" and len(body) > 100000 and unlucky("cut" + fid, A.cut) and self.first_time("cut" + fid)
             return self.send(200, body, "application/octet-stream", hdr, cut=cut)
         if path == "/static/hls.min.js":
-            return self.send(200, Path("/tmp/hlsjs/package/dist/hls.min.js").read_bytes(), "application/javascript")
+            real = Path("/tmp/hlsjs/package/dist/hls.min.js")
+            return self.send(200, real.read_bytes() if real.exists() else TINY_HLS_JS, "application/javascript")
         m = re.match(r"^/(?:media/hls/(\w+)/master\.m3u8|api/stream/(\w+))$", path)
         if m:
             vid = m.group(1) or m.group(2)
@@ -496,8 +588,21 @@ class H(BaseHTTPRequestHandler):
         return self.send(404, NOT_FOUND)
 
 
+class Server(ThreadingHTTPServer):
+    """http, and on the same port https for the video players' addresses (which are https on real
+    pages) - with a made-up certificate that the test's browser is told to accept."""
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(Path(__file__).resolve().parent / "no_internet" / "players.pem")
+
+    def finish_request(self, request, address):
+        if request.recv(1, socket.MSG_PEEK) != b"\x16":          # (the first byte of a secure connection)
+            return super().finish_request(request, address)
+        with self.tls.wrap_socket(request, server_side=True) as secure:
+            super().finish_request(secure, address)
+
+
 ThreadingHTTPServer.daemon_threads = True
 ThreadingHTTPServer.handle_error = lambda self, request, address: None   # dropped connections: on purpose
 print(f"{len(FILES)} files, {sum(s for _, s in FILES.values()) / 1e6:.1f} MB, "
       f"{len(SUBJECTS) * (1 + A.units * (1 + A.lessons)) + 1} pages", flush=True)
-ThreadingHTTPServer(("127.0.0.1", A.port), H).serve_forever()
+Server(("127.0.0.1", A.port), H).serve_forever()

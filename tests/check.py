@@ -9,6 +9,10 @@ folder, then counts what matters:
     were, and links that go to the live site although that page was saved
   - how many copies of the 'Page not found' and account pages were saved
   - whether the login ended up inside the copy
+  - the lessons' videos saved, and any address outside this computer the program asked for
+
+Nothing comes from the internet: tests/no_internet cuts the program and its browser off from it, and
+the fake site plays the part of the video players (see tests/README.md).
 
 The three runs in the README's speed table:
   python tests/check.py --site "--subjects 2 --units 2 --lessons 4" -- --agents 2
@@ -50,6 +54,10 @@ server = subprocess.Popen([sys.executable, str(HERE / "fake_site.py"), str(port)
 print(server.stdout.readline().strip())
 time.sleep(0.5)
 base = f"http://127.0.0.1:{port}"
+env.update(PYTHONPATH=os.pathsep.join(filter(None, [str(HERE / "no_internet"), str(HERE / "fake_ytdlp"),
+                                                       env.get("PYTHONPATH")])),
+           CEREBRO_WISTIA_HOST=f"{base}/wistia", CEREBRO_TEST_VIDEOS=base, CEREBRO_TEST_PLAYERS=f"127.0.0.1:{port}",
+           CEREBRO_TEST_OUTSIDE=str(work / "outside.log"))
 cmd = [sys.executable, str(prog), f"{base}/dashboard", "--out", str(out), "--auto-login",
        "--login-url", f"{base}/login", "--headless", "--no-screenshots"] + extra
 t0 = time.monotonic()
@@ -81,10 +89,14 @@ for f in html:
             elif not (f.parent / unquote(v.split("#")[0].split("?")[0])).exists():
                 dead += 1
 text = [f.read_text("utf-8", errors="replace") for f in html]
+films = [it for it in state["items"].values() if it.get("how") == "player"]
+outside = (work / "outside.log").read_text().split("\n")[:-1] if (work / "outside.log").exists() else []
 print(json.dumps({
     "seconds": round(took, 1),
     "pages saved": len(saved_pages),
     "files saved": sum(1 for it in state["items"].values() if it["status"] == "saved"),
+    "videos saved (Vimeo and Wistia players)": f"{sum(it['status'] == 'saved' for it in films)} of {len(films)}",
+    "addresses outside this computer asked for": sorted(set(outside)),
     "links that lead nowhere": dead,
     "'/wp-content/...' style links left": root_rel,
     "links to the live site although the page was saved": live,

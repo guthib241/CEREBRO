@@ -9,6 +9,8 @@ from pathlib import Path
 
 here = Path(__file__).resolve().parent
 prog = Path(sys.argv[1] if len(sys.argv) > 1 else here.parent / "cerebro.py").resolve()
+sys.path.insert(0, str(here / "no_internet"))
+import no_internet  # noqa: E402,F401 - nothing here can leave this computer
 sys.argv = [str(prog)]
 spec = importlib.util.spec_from_file_location("cerebro", prog)
 c = importlib.util.module_from_spec(spec)
@@ -81,8 +83,11 @@ check(k.alt_urls("https://www.kapowinternational.com/subjects/art-design/") == [
 
 # free space: a drive that is low is noticed (and one with room is not)
 d = c.Disk()
-d.watch(("/", 10**18))
+real_usage = c.shutil.disk_usage
+c.shutil.disk_usage = lambda p: type(real_usage("/"))(10**12, 10**12 - 10**9, 10**9)      # 1 GB free of 1,000 GB
+d.watch(("/", 3 * 10**9))
 check(d.low() is not None, "a drive without enough free space is noticed")
+c.shutil.disk_usage = real_usage
 d.watch(("/", 0))
 check(d.low() is None, "...and one with room is not")
 
