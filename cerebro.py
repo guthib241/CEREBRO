@@ -48,6 +48,7 @@ import gzip
 import html as htmllib
 import io
 import json
+import logging
 import mimetypes
 import queue as queue_mod
 import os
@@ -63,6 +64,7 @@ import time
 import uuid
 from collections import Counter, deque
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import contextmanager
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import parse_qs, parse_qsl, quote, unquote, urldefrag, urlencode, urljoin, urlparse
@@ -1480,6 +1482,43 @@ class BrowserGone(Exception):
     """The browser window closed or crashed: start it again and carry on from there."""
 
 
+class TabCrashed(BrowserGone):
+    """Only the tab died (a very heavy page, too little memory): a new tab in the same browser does."""
+
+
+def run_tool(cmd, **kw):
+    """Like subprocess.run, but a run that is stopping doesn't wait for the tool to finish."""
+    kw["stdout"] = kw["stderr"] = subprocess.PIPE
+    kw.pop("capture_output", None)
+    with subprocess.Popen(cmd, **kw) as p:
+        try:
+            while True:
+                try:
+                    out, err = p.communicate(timeout=0.5)
+                    return subprocess.CompletedProcess(cmd, p.returncode, out, err)
+                except subprocess.TimeoutExpired:
+                    STOP.check()
+        except BaseException:
+            p.kill()
+            raise
+
+
+@contextmanager
+def lanes(n, name):
+    """A few downloads side by side. When the run is stopping (or an error ends the step), what
+    still waits for its turn is dropped and what is on its way stops - it is done next time."""
+    pool, ok = ThreadPoolExecutor(max_workers=n, thread_name_prefix=name), False
+    try:
+        yield pool
+        ok = True
+    finally:
+        if not ok:
+            STOP.halt.set()
+        pool.shutdown(wait=True, cancel_futures=not ok)
+        if not ok:
+            STOP.halt.clear()
+
+
 # Tests only: a stand-in for Wistia's servers (e.g. http://127.0.0.1:8765/wistia).
 WISTIA_HOST = os.environ.get("CEREBRO_WISTIA_HOST", "").rstrip("/")
 
@@ -1786,6 +1825,32 @@ def _browser_busy():
         return False
 
 
+def never_wait_for_a_dead_helper():
+    """Playwright works the browser through a helper program. When that one dies (a tab that
+    crashes at a bad moment can take it along), Playwright's next call would wait for its answer
+    for ever. With this the call says so instead, and the browser is started again."""
+    try:
+        import greenlet
+        from playwright._impl._greenlets import MainGreenlet
+    except ImportError:
+        return
+
+    def switch(self, *a, **k):
+        if self.dead and sys._getframe(1).f_code.co_name != "stop_sync":     # (closing it is fine)
+            logging.getLogger("asyncio").setLevel(logging.CRITICAL)    # (no pages of leftovers in the window)
+            raise BrowserGone("the browser's helper program stopped")
+        return greenlet.greenlet.switch(self, *a, **k)
+    MainGreenlet.switch = switch
+
+
+never_wait_for_a_dead_helper()
+
+
+def helper_died(thing):
+    """Is Playwright's helper program behind this page (or browser) gone?"""
+    return bool(getattr(getattr(thing, "_dispatcher_fiber", None), "dead", False))
+
+
 class Stopper:
     """Ctrl+C. If the browser is busy at that moment, stopping waits for its answer (a second
     or two) - stopping in the middle of it broke the connection, and the program then hung
@@ -1794,6 +1859,7 @@ class Stopper:
     def __init__(self):
         self.pending, self.asked_at = False, 0.0
         self.halt = threading.Event()       # set: every agent stops after what it is doing
+        self.left = set()                   # agents nobody waits for any more: they stop for good
 
     def install(self):
         try:
@@ -1814,12 +1880,40 @@ class Stopper:
         """Stop here if Ctrl+C was pressed while the browser was busy. The other agents stop
         here too once the run is stopping."""
         if threading.current_thread() is not threading.main_thread():
-            if self.halt.is_set() and not _browser_busy():
+            if self.stopping() and not _browser_busy():
                 raise KeyboardInterrupt
             return
         if self.pending and not _browser_busy():
             self.pending = False
             raise KeyboardInterrupt
+
+    def left_behind(self):
+        """Is this an agent that was still stuck in something when its step ended? The run went
+        on without it, so it may not take another page or save the progress any more."""
+        return threading.current_thread() in self.left
+
+    def stopping(self):
+        return self.halt.is_set() or self.left_behind()
+
+    def sleep(self, seconds):
+        """Wait, but not past a stop."""
+        end = time.monotonic() + seconds
+        while True:
+            self.check()
+            left = end - time.monotonic()
+            if left <= 0:
+                return
+            time.sleep(min(left, 0.25))
+
+    def end_agents(self, threads, ok):
+        """A step with several agents is over: wait for them (when stopping, half a minute at
+        most). One that is stuck longer - a site that doesn't answer - is left behind: it stops
+        at its next step, whatever the run does meanwhile."""
+        end = time.monotonic() + 30
+        for t in threads:
+            t.join(timeout=None if ok else max(0.1, end - time.monotonic()))
+        self.left.update(t for t in threads if t.is_alive())
+        self.halt.clear()
 
 
 STOP = Stopper()
@@ -2340,23 +2434,20 @@ class Grabber:
         s = {}
         if self.state_file.exists() and not self.a.restart:
             s = json.loads(self.state_file.read_text("utf-8"))
+        other = saved_site(s)
+        if other and other not in self.allowed_hosts:
+            log(f"The folder {self.out} already holds the copy of another website ({other}), and each "
+                f"website needs its own folder. Nothing was changed. To copy {self.host}, choose another folder "
+                f"(--out FOLDER). If it is the same website under a new address, add --also-host {other}. "
+                "To give up the progress of the old copy and use this folder anyway, add --restart.")
+            sys.exit(1)
         old_version = bool(s) and "phase" not in s
         self.phase = s.get("phase", "map")
         self.queue = s.get("queue", [[self.start, None, 0]]) if not old_version else [[self.start, None, 0]]
         self.seen = set(s.get("seen", [self.start])) if not old_version else {self.start}
         self.pages = s.get("pages", []) if not old_version else []
         self.items = SafeDict(s.get("items", {}))     # everything found: id -> file record
-        wrapped = 0
-        for it in self.items.values():                 # listed by an earlier version through a
-            u = it.get("url")                          # download script: the real file instead
-            if u and it.get("status") != "saved":
-                real = unwrap_download(u)
-                if real != u:
-                    it["url"] = normalize(real) or real
-                    if it.get("status") == "failed":
-                        it["status"] = "listed"
-                        it.pop("why", None)
-                    wrapped += 1
+        wrapped = self.unwrap_items()
         if wrapped:
             log(f"{wrapped} file(s) listed through a download script: the real files are fetched instead.")
         whole = sorted(it["url"] for it in self.items.values() if it.get("url") and it.get("status") == "saved")
@@ -2405,6 +2496,14 @@ class Grabber:
             self.migrate_old(s)
         elif s and s.get("mapper", 1) < MAPPER:
             self.remap()
+        cut = [p for p in self.pages if "snaps" in p and "tabfiles" not in p and not p.get("same_as")]
+        if cut:                                  # an earlier version noted these as done although the
+            half = {p["url"] for p in cut}       # run was cut off in the middle of them
+            self.pages = [p for p in self.pages if p["url"] not in half]
+            self.explored = self.explored_without(half)
+            queued = {q[0] for q in self.queue}
+            self.queue[:0] = [[p["url"], p.get("parent"), p.get("depth", 1)] for p in cut if p["url"] not in queued]
+            log(f"{len(cut)} page(s) weren't finished when an earlier run was cut off: they are done again.")
         self.page_index = SafeDict()
         for p in self.pages:
             self.page_index[p["url"]] = p
@@ -2442,6 +2541,46 @@ class Grabber:
                 log(f"{self.flags.pop('retry_pages')} page(s) that couldn't be opened last time are tried again.")
             log(f"It remembers what's done: those {len(self.pages)} pages and {saved_n} saved file(s) "
                 "won't be done again.")
+
+    def unwrap_items(self):
+        """Files an earlier version listed through a download script: the real file instead, under
+        its own address - so the same link on another page finds it on the list, and a file that
+        is saved already is never fetched again. Returns how many are still to get."""
+        def real_of(u):
+            real = unwrap_download(u) if (u or "").startswith("http") else u
+            return None if real == u else normalize(real) or real
+        order = {"saved": 0, "listed": 1, "failed": 2}
+        kept, moved, wrapped = SafeDict(), {}, 0
+        for k, it in self.items.items():
+            real, by_url = real_of(it.get("url")) or real_of(k), real_of(it.get("url"))
+            if real and it.get("url"):
+                moved[k] = file_key(real)
+                k = it["id"] = moved[k]
+                it["url"] = real
+                if by_url and it.get("status") != "saved":
+                    if it.get("status") == "failed":
+                        it["status"] = "listed"
+                        it.pop("why", None)
+                    wrapped += 1
+            old = kept.get(k)
+            if old is not None:                        # on the list twice: once is enough
+                if order.get(it.get("status"), 3) < order.get(old.get("status"), 3):
+                    kept[k] = it
+                    it, old = old, it                  # (old: the one that stays)
+                for f, most in (("pages", 30), ("vias", 20)):
+                    both = (old.get(f) or []) + [x for x in it.get(f) or [] if x not in (old.get(f) or [])]
+                    if both:
+                        old[f] = both[:most]
+                old["page"] = old.get("page") or it.get("page")
+                old["label"] = old.get("label") or it.get("label") or ""
+                continue
+            kept[k] = it
+        if moved:
+            self.items = kept
+            for it in kept.values():                   # (a file taken from a pack names its pack)
+                if it.get("from_pack"):
+                    it["from_pack"][0] = moved.get(it["from_pack"][0], it["from_pack"][0])
+        return wrapped
 
     def relayout(self):
         """An earlier version kept files next to each page (site/<page>/documents/ ...). Move
@@ -2602,30 +2741,50 @@ class Grabber:
                 "so step 3 doesn't spend time pressing them.")
         return n
 
+    def explored_without(self, urls):
+        """The buttons tried, without those of these pages: a page that is done again tries them again."""
+        mine = tuple(u + "|" for u in urls)
+        return {k for k in list(self.explored) if not k.startswith(mine)} if mine else self.explored
+
     def save_state(self):
         with self.io_lock:
             self._save_state()
 
     def _save_state(self):
         tmp = self.state_file.with_suffix(".tmp")
-        queue = [list(q) for q in list(self.queue)]
-        for u, job in list(self.working.items()):   # pages agents are on right now: done again next time
-            if u not in self.page_index and not any(q[0] == u for q in queue):
-                queue.insert(0, list(job))
+        with self.qlock:                             # all at one moment: a page is always somewhere in it
+            started = {p["url"] for p in self.pages if p.get("unfinished")}
+            pages = [p for p in self.pages if not p.get("unfinished")]
+            done = {u for p in pages if not p.get("same_as") for u in (p["url"], p.get("final"))}
+            again = [list(job) for job in self.working.values()]   # pages agents are on right now: done again
+            again += [[p["url"], p.get("parent"), p.get("depth", 1)] for p in pages     # next time - and so is
+                      if p.get("same_as") and p["same_as"] not in done]                 # one that is the same page
+            pages = [p for p in pages if not p.get("same_as") or p["same_as"] in done]
+            done |= {p["url"] for p in pages}
+            queue = [list(q) for q in self.queue]
+            queued = {q[0] for q in queue}
+            for job in again:
+                if job[0] not in done and job[0] not in queued:
+                    queue.insert(0, job)
+                    queued.add(job[0])
+            seen, skipped = sorted(self.seen), list(self.skipped)
         tmp.write_text(json.dumps({
-            "mapper": MAPPER, "start_url": self.start, "phase": self.phase, "queue": queue, "seen": sorted(self.seen),
-            "pages": self.pages, "items": self.items, "hashes": self.hashes, "assets": self.assets,
-            "skipped": self.skipped, "embeds": self.embeds, "outside": self.outside,
-            "explored": sorted(self.explored)[-200000:], "decks_done": self.decks_done,
+            "mapper": MAPPER, "start_url": self.start, "phase": self.phase, "queue": queue, "seen": seen,
+            "pages": pages, "items": self.items, "hashes": self.hashes, "assets": self.assets,
+            "skipped": skipped, "embeds": self.embeds, "outside": self.outside,
+            "explored": sorted(self.explored_without(started))[-200000:], "decks_done": self.decks_done,
             "flags": self.flags, "stats": self.stats, "prints": self.prints, "page_tries": self.page_tries,
             "allowance": {"period": self.period, "used": self.dl_used},
         }), "utf-8")
         tmp.replace(self.state_file)
+        self.a.restart = False                       # --restart: the fresh start is on disk, carry on from it
         self._saved_at, self._saved_used = time.monotonic(), self.dl_used
 
     def save_state_soon(self):
         """While mapping: save at most every 10 seconds, but at once after anything that used
         the download allowance. Stopping (Ctrl+C) or an error always saves everything."""
+        if STOP.left_behind():                       # the run went on without this agent
+            return
         if (self.dl_used != getattr(self, "_saved_used", None)
                 or time.monotonic() - getattr(self, "_saved_at", 0) >= 10):
             self.save_state()
@@ -4085,7 +4244,7 @@ class Grabber:
         if cookie:
             hdr += f"Cookie: {cookie}\r\n"
         log("  saving a video stream (this can take a while)")
-        p = subprocess.run([self.ffmpeg, "-y", "-loglevel", "error", "-headers", hdr,
+        p = run_tool([self.ffmpeg, "-y", "-loglevel", "error", "-headers", hdr,
                             "-i", url, "-c", "copy", "-bsf:a", "aac_adtstoasc", str(tmp)],
                            capture_output=True, text=True)
         if p.returncode != 0 or not tmp.exists():
@@ -4157,6 +4316,7 @@ class Grabber:
             "outtmpl": str(work / "video.%(ext)s"), "quiet": True, "no_warnings": True, "noprogress": True,
             "logger": _Quiet(), "noplaylist": True, "retries": 10, "fragment_retries": 10,
             "concurrent_fragment_downloads": 8,         # several pieces at once: much faster
+            "progress_hooks": [lambda d: STOP.check()],  # stopping: not after the whole video
             "http_headers": {"Referer": page_url or self.start, "User-Agent": self.user_agent},
             "format": self.video_format(), "merge_output_format": "mp4", **self.caption_opts(),
         }
@@ -7381,9 +7541,44 @@ class Grabber:
     @staticmethod
     def browser_gone(page):
         try:
-            return page.is_closed() or not page.context.browser.is_connected()
+            return helper_died(page) or page.is_closed() or not page.context.browser.is_connected()
         except Exception:  # noqa: BLE001
             return True
+
+    @staticmethod
+    def tab_crashed(page):
+        """Did the tab die (a very heavy page, too little memory) while its browser runs on? It
+        doesn't count as closed then, but nothing opens in it any more."""
+        if not getattr(page, "_sg_crashed", False):
+            for _ in range(2):                   # (the second one finds out if the helper program died)
+                try:
+                    page.wait_for_timeout(1)
+                    break
+                except Exception as e:  # noqa: BLE001
+                    if re.search(r"\b(Page|Target) crashed", str(e)):
+                        page._sg_crashed = True
+                        break
+        return getattr(page, "_sg_crashed", False)
+
+    def still_open(self, page):
+        """Raises when the tab or the browser died: what was read from it isn't complete."""
+        if self.tab_crashed(page):
+            raise TabCrashed("the page crashed its browser tab")
+        if self.browser_gone(page):
+            raise BrowserGone("the browser window closed or crashed")
+
+    def good_tab(self, page, ctx):
+        """The tab to work in: this one, or a new one in the same browser if it crashed."""
+        while getattr(page, "_sg_next", None) is not None:
+            page = page._sg_next
+        if self.tab_crashed(page):
+            page._sg_next = new = ctx.new_page()
+            try:
+                page.close()
+            except Exception:  # noqa: BLE001
+                pass
+            return new
+        return page
 
     def page_progress(self, pct=0, what=""):
         """One line in the window that keeps updating: all pages, and the page it is on (with
@@ -7641,8 +7836,9 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
         folder.mkdir(parents=True, exist_ok=True)
         entry = {"url": url, "title": title, "parent": parent, "depth": depth,
                  "folder": str(folder.relative_to(self.out)), "has_test": False,
-                 "slides": 0, "tabs": 0, "offline_files": [], "snaps": {}}
-        if final and final != url:
+                 "slides": 0, "tabs": 0, "offline_files": [], "snaps": {},
+                 "unfinished": True}             # until its last step is done: a run cut off before
+        if final and final != url:               # that does the page again
             entry["final"] = final               # the address it ended up on (a redirect)
         if fp:
             entry["print"] = fp
@@ -7822,6 +8018,8 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
         if quiz:
             self.write_quiz(quiz, folder, title, url)
             entry["has_test"] = True
+        self.still_open(page)                    # (it may have died on the way: then it isn't all here)
+        entry.pop("unfinished", None)
 
     FINGERPRINT_JS = r"""() => {
       const b = document.body;
@@ -7887,6 +8085,8 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
                 pass
             for k in [k for k, v in self.prints.items() if v == url]:
                 self.prints.pop(k, None)
+            for k in self.explored - self.explored_without({url}):
+                self.explored.discard(k)
             for a in [a for a in self.pages if a.get("same_as") == url]:
                 self.pages.remove(a)
                 self.page_index.pop(a["url"], None)
@@ -7894,9 +8094,12 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
                     self.queue.append([a["url"], a.get("parent"), a.get("depth", 1)])
 
     def requeue(self, url, parent, depth):
+        """Back to the front of the queue, and out of this agent's hands (in one go: a page in the
+        queue that still counts as in hand is passed over)."""
         with self.qlock:
             if url not in self.page_index and not any(q[0] == url for q in self.queue):
                 self.queue.insert(0, [url, parent, depth])
+            self.working.pop(url, None)
 
     def visit(self, page, ctx, url, parent, depth):
         self.responses.clear()
@@ -7914,9 +8117,10 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
                     if self.pending_dl:
                         self.link_was_file(url, parent)
                         return
+                self.still_open(page)
                 if is_transient(e) and attempt < 4:
                     NET.wait()                       # the connection: wait until it's back
-                    time.sleep(min(20.0, 2.0 * attempt * attempt))
+                    STOP.sleep(min(20.0, 2.0 * attempt * attempt))
                     continue
                 self.page_failed(url, parent, depth, msg)
                 return
@@ -7930,7 +8134,7 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
                     wait = min(int(ra), 120) if ra.isdigit() else min(30.0, 3.0 * attempt * attempt)
                     if status == 429:
                         NET.slow_down(wait)
-                    time.sleep(wait)
+                    STOP.sleep(wait)
                     continue
                 self.page_failed(url, parent, depth, f"HTTP {status} (the site had a problem)")
                 return
@@ -8022,12 +8226,13 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
             if not self.error_page(page):
                 break                       # the connection went while it was open: once it's back,
             NET.wait()                      # load the page again - the browser's error page is not it
-            time.sleep(2.0 * attempt)
+            STOP.sleep(2.0 * attempt)
             try:
                 page.goto(url, wait_until="domcontentloaded", timeout=90000)
                 self.settle(page)
                 self.load_everything(page, url, depth)
             except Exception as e:  # noqa: BLE001
+                self.still_open(page)
                 if attempt == 3 or not is_transient(e):
                     self.page_failed(url, parent, depth, str(e))
                     return
@@ -8055,9 +8260,11 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
         try:
             self.process_page(page, ctx, url, parent, depth, fp=fp, kind=kind)
         except KeyboardInterrupt:
+            self.drop_page(url)
             raise
         except Exception as e:  # noqa: BLE001
             self.drop_page(url)
+            self.still_open(page)
             if is_transient(e):
                 NET.wait()
                 self.page_failed(url, parent, depth, str(e))
@@ -8081,13 +8288,8 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
                 pass
             if threading.current_thread() is not threading.main_thread() and not (
                     self.a.auto_login and (CREDS.get("pw") or os.environ.get("SITE_PASS"))):
-                self.requeue(url, parent, depth)
                 raise SignInAgain("the site needs you to sign in again")
-            try:
-                self.login(page, again=True, back_to=url)
-            except SignInAgain:
-                self.requeue(url, parent, depth)
-                raise
+            self.login(page, again=True, back_to=url)     # (map_one puts the page back if that fails)
 
     def link_was_shown_file(self, resp, url, parent, ct):
         """A link we opened as a page was a file the browser showed (a PDF, a picture): keep
@@ -8247,9 +8449,7 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
                 self.stop_scouts()
             if early and not ok:
                 self.stop_early_downloads()         # stopping: files on their way stop too
-            for t in threads:
-                t.join(timeout=None if ok else 30)
-            STOP.halt.clear()
+            STOP.end_agents(threads, ok)
             if early and ok:
                 self.stop_early_downloads()
         if self.need_signin:
@@ -8261,6 +8461,7 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
         self.save_state()
 
     def map_loop(self, page, ctx):
+        page = self.good_tab(page, ctx)
         while True:
             job = self.next_page()
             if job is None:
@@ -8269,16 +8470,16 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
                 self.page_progress()
                 time.sleep(0.3)
                 continue
-            url, parent, depth = job
-            try:
+            url, parent, depth = job                 # (it is in self.working until map_one is through with it:
+            try:                                     # whatever is in there when the run stops is done next time)
                 self.map_one(page, ctx, url, parent, depth)
-            finally:
-                with self.qlock:
-                    self.working.pop(url, None)
+            except TabCrashed:
+                log("  The page crashed its browser tab - carrying on in a new one.")
+                page = self.good_tab(page, ctx)
 
     def next_page(self):
         with self.qlock:
-            if STOP.halt.is_set() or self.need_signin:
+            if STOP.stopping() or self.need_signin:
                 return None
             if self.a.max_pages and len(self.pages) >= self.a.max_pages:
                 if not self.working and not self.flags.get("max_pages_said"):
@@ -8286,11 +8487,13 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
                     log("Reached --max-pages limit.")
                 return None if not self.working else "wait"
             while self.queue:
-                url, parent, depth = self.queue.pop(0)
+                url, parent, depth = self.queue[0]
                 if url in self.page_index or url in self.working or (
                         self.a.max_depth is not None and depth > self.a.max_depth):
+                    self.queue.pop(0)
                     continue
-                self.working[url] = [url, parent, depth]
+                self.working[url] = [url, parent, depth]     # in hand first, then off the queue
+                self.queue.pop(0)
                 return url, parent, depth
             if self.working:
                 return "wait"
@@ -8308,25 +8511,34 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
         return "wait"
 
     def map_one(self, page, ctx, url, parent, depth):
-        self.current_page = url
-        known = len(self.pages) + len(self.queue) + len(self.working)
-        log(f"MAP {progress_bar(len(self.pages), known)}  page {len(self.pages) + 1} of {known} found so far"
-            f" · {len(self.items)} files found · {url}")
-        self.page_progress(5, "opening")
-        self.write_checklist()
-        before_files = len(self.items)
-        try:
+        try:                                   # from the first line on: the page is off the queue already
+            self.current_page = url
+            known = len(self.pages) + len(self.queue) + len(self.working)
+            log(f"MAP {progress_bar(len(self.pages), known)}  page {len(self.pages) + 1} of {known} found so far"
+                f" · {len(self.items)} files found · {url}")
+            self.page_progress(5, "opening")
+            self.write_checklist()
+            before_files = len(self.items)
             self.visit(page, ctx, url, parent, depth)
-        except BaseException:
-            self.drop_page(url)
-            self.requeue(url, parent, depth)
-            raise
-        if self.browser_gone(page):            # it closed or crashed on this page: do it again
+            self.still_open(page)              # it closed or crashed on this page: do it again
+        except BaseException as e:
             with self.qlock:
                 self.skipped[:] = [x for x in self.skipped if x.get("url") != url]
             self.drop_page(url)
-            self.requeue(url, parent, depth)
-            raise BrowserGone("the browser window closed or crashed")
+            if not isinstance(e, Exception) or isinstance(e, SignInAgain) or not self.tab_crashed(page):
+                self.requeue(url, parent, depth)
+                raise
+            crashes = self.__dict__.setdefault("tab_crashes", {})     # only the tab died: once more in a
+            crashes[url] = crashes.get(url, 0) + 1                    # new one, then the others go first
+            if crashes[url] < 2:
+                self.requeue(url, parent, depth)
+            else:
+                self.page_failed(url, parent, depth, "the page is too heavy: it crashed its browser tab every time")
+            with self.qlock:
+                self.working.pop(url, None)
+            raise TabCrashed("the page crashed its browser tab") from e
+        with self.qlock:                       # through with it: saved, or noted why not
+            self.working.pop(url, None)
         entry = self.page_index.get(url)
         if entry is not None and not entry.get("same_as") and entry["url"] == url:
             self.page_progress(100, "done")
@@ -8351,12 +8563,17 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
         self.save_state_soon()
 
     def agent_thread(self, k, job):
+        for _ in range(5):                         # (again only when the browser's helper program died)
+            if not self.agent_work(k, job):
+                return
+
+    def agent_work(self, k, job):
         """One more agent: its own (hidden) browser, signed in with the same login, taking
         pages (or files) from the same list as the others."""
         restarts = 0
         try:
             with sync_playwright() as pw:
-                while not STOP.halt.is_set():
+                while not STOP.stopping():
                     browser = None
                     try:
                         browser, ctx, page = self.open_browser(pw, True, str(self.session_file), self.user_agent)
@@ -8368,11 +8585,15 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
                     except KeyboardInterrupt:
                         return
                     except SignInAgain as e:
+                        if STOP.left_behind():
+                            return
                         self.need_signin = e
                         STOP.halt.set()
                         return
                     except Exception as e:  # noqa: BLE001  its browser crashed: a fresh one
                         log_error(e)
+                        if helper_died(pw):
+                            return True
                         restarts += 1
                         if restarts > 5:
                             log(f"(agent {k + 1} stopped: {plain_error(e)})")
@@ -8567,6 +8788,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
             return
         col = head.index("id")
         keep = {r[col] for r in rows[1:] if len(r) > col and r[col]}
+        keep |= {file_key(normalize(k) or k) for k in keep if k.startswith("http")}    # (see unwrap_items)
         n = 0
         for it in self.items.values():
             if it["status"] in ("listed", "failed") and it["id"] not in keep and not it.get("late"):
@@ -8783,7 +9005,8 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
             except Exception as e:  # noqa: BLE001
                 log_error(e)
                 return None
-        with ThreadPoolExecutor(max_workers=3, thread_name_prefix="stream") as ex:
+        page = self.good_tab(page, ctx)
+        with lanes(3, "stream") as ex:
             futs = []
             for it in todo:
                 STOP.check()
@@ -8797,6 +9020,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                     except Exception as e:  # noqa: BLE001
                         if self.browser_gone(page):
                             raise BrowserGone("the browser window closed or crashed") from e
+                        page = self.good_tab(page, ctx)
                 futs.append(ex.submit(get, it))
                 self.download_progress()
             for f, it in zip(futs, todo):
@@ -8852,9 +9076,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                 if not ok:
                     STOP.halt.set()                    # stopping: the downloads and agents stop too
                 pool.shutdown(wait=True, cancel_futures=not ok)
-                for t in threads:
-                    t.join(timeout=None if ok else 30)
-                STOP.halt.clear()
+                STOP.end_agents(threads, ok)
             if self.need_signin:                       # an agent was logged out and needs you
                 e, self.need_signin = self.need_signin, None
                 raise e
@@ -8880,6 +9102,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
 
     def browser_download_loop(self, page, ctx, until=None):
         """Files that need a browser: buttons to press, presentations to step through."""
+        page = self.good_tab(page, ctx)
         while True:
             STOP.check()
             try:
@@ -8895,6 +9118,11 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
             if it["status"] == "saved" or (self.limit_hit and it["kind"] != "images"):
                 continue
             self.download_item(it, page, ctx)
+            if self.tab_crashed(page):           # only its tab died: once more in a new one
+                if it["status"] != "saved" and it.get("tries", 0) < 2:
+                    it["status"], it["why"] = "listed", ""
+                    self.browser_q.appendleft(it)
+                page = self.good_tab(page, ctx)
             if self.browser_gone(page):
                 if it["status"] != "saved":      # not its fault: try it again after the restart
                     it["status"], it["why"] = "listed", ""
@@ -9817,7 +10045,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
             self.dl_total = getattr(self, "dl_done", 0) + len(todo)
         jar = self.cookie_jar()                  # the site's login, for players that check it
         try:
-            with ThreadPoolExecutor(max_workers=3, thread_name_prefix="player") as ex:
+            with lanes(3, "player") as ex:
                 list(ex.map(lambda it: self.one_player(yd, it, jar), todo))
         finally:
             if jar:
@@ -10523,6 +10751,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                 self.decks_catch_up()                # presentations on saved pages, not listed yet
             if getattr(self.a, "redo_slides", False):
                 self.redo_slides()
+                self.a.redo_slides = False           # once: not again when it carries on after an error
             if self.queue and self.phase != "map":
                 self.phase = "map"                   # pages still waiting: map them first
             if self.phase == "done" and any(it["status"] in ("listed", "failed") and it.get("tries", 0) < 3
@@ -10733,6 +10962,31 @@ def ask_url(prompt, required, default=None):
                    "https://www.yoursite.com/dashboard - try again."))
 
 
+def saved_site(s):
+    """The website a folder's saved progress is about ("" when it doesn't say)."""
+    first = next(iter(s.get("pages") or []), None)
+    u = s.get("start_url") or (first.get("url") if isinstance(first, dict) else "")
+    try:
+        return urlparse(u or "").netloc.lower()
+    except ValueError:
+        return ""
+
+
+def own_folder(url, out):
+    """Each website needs its own folder: ask again when this one holds another site's copy."""
+    host = urlparse(url or "").netloc.lower()
+    while True:
+        try:
+            f = Path(out).expanduser() / "_agent_state" / "progress.json"
+            other = saved_site(json.loads(f.read_text("utf-8")))
+        except (OSError, ValueError, AttributeError):
+            return out
+        if not other or re.sub(r"^www\.", "", other) == re.sub(r"^www\.", "", host):
+            return out
+        print(_say(f"That folder already holds the copy of another website ({other})."))
+        out = ask_folder("Another folder for this website", f"{out} - {safe_name(host, 60)}")
+
+
 def ask_folder(prompt, default):
     while True:
         q = LOOK.ask(prompt, f"Press Enter for {default}") if LOOK.on else f"{prompt}\n   [just Enter = {default}]\n   > "
@@ -10844,6 +11098,7 @@ def ask_questions(args):
                                    False, old_defaults.get("login_url") or None)
         ans["out"] = ask_folder("3. Folder to save everything in (inside your Google Drive is best)",
                                 old_defaults.get("out") or suggest_folder())
+        ans["out"] = own_folder(ans["url"], ans["out"])
         ans["max_downloads"] = ask_number("4. Download limit - how many files may you download per day?"
                                           " Type a number", old_defaults.get("max_downloads", 0))
         ans["review"] = ask_yes_no("5. Stop after making the list, so you can check it before downloading?"
@@ -11152,7 +11407,6 @@ def run_with_retries(args):
                 log("(If you closed the browser window yourself to stop, press Ctrl+C here.)")
             log(f"Everything so far is kept. Carrying on from where it stopped in 30 seconds "
                 f"(try {fails} of 5). Press Ctrl+C to stop instead.")
-            args.restart = False                             # never start over by itself
             args.relogin = args.relogin_auto = False
             try:
                 time.sleep(30)
