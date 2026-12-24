@@ -1,0 +1,95 @@
+{
+ "site": "embed",
+ "about": "a player in a frame from another address that checks where it is",
+ "start": "http://embed.test/",
+ "hosts": [
+  "embed.test",
+  "player.framehost.test"
+ ],
+ "sign_in": null,
+ "pages": [
+  {
+   "address": "http://embed.test/",
+   "must_show": [
+    "Lesson with a player"
+   ]
+  },
+  {
+   "address": "http://embed.test/lesson",
+   "must_show": [
+    "Volcanoes",
+    "Card 1 of 3",
+    "Volcanoes grow in layers.",
+    "Player: showing card 1"
+   ],
+   "must_not_show": [
+    "not allowed here",
+    "only works inside"
+   ]
+  }
+ ],
+ "states": [
+  {
+   "id": "card 2",
+   "page": "http://embed.test/lesson",
+   "must_show": [
+    "Card 2 of 3",
+    "Lava is rock that melted.",
+    "Player: showing card 2"
+   ],
+   "how": [
+    {
+     "wait_for": "Card 1 of 3"
+    },
+    {
+     "press": "#next",
+     "frame": "player.framehost.test",
+     "times": 1
+    }
+   ]
+  },
+  {
+   "id": "card 3",
+   "page": "http://embed.test/lesson",
+   "must_show": [
+    "Card 3 of 3",
+    "Ash can travel for miles.",
+    "Player: showing card 3"
+   ],
+   "how": [
+    {
+     "wait_for": "Card 1 of 3"
+    },
+    {
+     "press": "#next",
+     "frame": "player.framehost.test",
+     "times": 2
+    }
+   ]
+  }
+ ],
+ "files": [
+  {
+   "address": "http://player.framehost.test/cards/1.png",
+   "name": "1.png",
+   "bytes": 7308,
+   "sha256": "d23a74346662d320e6b6a5b40e9fe967bc2acfb9613724115842bea57117ba15"
+  },
+  {
+   "address": "http://player.framehost.test/cards/2.png",
+   "name": "2.png",
+   "bytes": 7308,
+   "sha256": "627b3807dc2167a9b37842668aa16154fa45d793781887ba0f3659c9c7c120db"
+  },
+  {
+   "address": "http://player.framehost.test/cards/3.png",
+   "name": "3.png",
+   "bytes": 7308,
+   "sha256": "cbaab6eb827fcc418535e7917b3fbbe51fa17b78602bea0e861c6dada11897f0"
+  }
+ ],
+ "never": [],
+ "gaps": [],
+ "limits": [],
+ "not_pages": []
+}

@@ -1,0 +1,182 @@
+{
+ "site": "pictures",
+ "about": "lazy pictures, pictures in several sizes",
+ "start": "http://pictures.test/",
+ "hosts": [
+  "pictures.test"
+ ],
+ "sign_in": null,
+ "pages": [
+  {
+   "address": "http://pictures.test/",
+   "must_show": [
+    "Gallery"
+   ]
+  },
+  {
+   "address": "http://pictures.test/gallery",
+   "must_show": [
+    "Gallery"
+   ]
+  },
+  {
+   "address": "http://pictures.test/sizes",
+   "must_show": [
+    "Sizes"
+   ],
+   "must_run": "['view', 'art'].every(id => document.getElementById(id).naturalWidth > 0)"
+  }
+ ],
+ "states": [
+  {
+   "id": "scrolled to the end",
+   "page": "http://pictures.test/gallery",
+   "must_show": [
+    "The end"
+   ],
+   "must_run": "[...document.images].every(i => i.complete && i.naturalWidth > 0) && [...document.querySelectorAll('.later')].every(i => i.src === new URL(i.dataset.src, location).href)",
+   "how": [
+    {
+     "scroll": "img >> nth=0"
+    },
+    {
+     "scroll": "img >> nth=1"
+    },
+    {
+     "scroll": "img >> nth=2"
+    },
+    {
+     "scroll": "img >> nth=3"
+    },
+    {
+     "scroll": "img >> nth=4"
+    },
+    {
+     "scroll": "img >> nth=5"
+    },
+    {
+     "scroll": "img >> nth=6"
+    },
+    {
+     "scroll": "img >> nth=7"
+    },
+    {
+     "scroll": "img >> nth=8"
+    }
+   ]
+  }
+ ],
+ "files": [
+  {
+   "address": "http://pictures.test/i/lazy-1.png",
+   "name": "lazy-1.png",
+   "bytes": 4708,
+   "sha256": "4facc36bef9f1892d84245edb1bb33bad9a4c1a586e3f0df9e77fbe279aa2601"
+  },
+  {
+   "address": "http://pictures.test/i/lazy-2.png",
+   "name": "lazy-2.png",
+   "bytes": 4708,
+   "sha256": "e8012b9f128e17e04506502131ed394be965a27417d5dd41d9b307797fbc15f6"
+  },
+  {
+   "address": "http://pictures.test/i/lazy-3.png",
+   "name": "lazy-3.png",
+   "bytes": 4708,
+   "sha256": "7828abb07a4c64c3c33769ca77f5c0aebfd0b38c9cee1e8457732403c782f889"
+  },
+  {
+   "address": "http://pictures.test/i/lazy-4.png",
+   "name": "lazy-4.png",
+   "bytes": 4708,
+   "sha256": "0da26b3f5fed5dce50b5c48e508caf9efe2a0b1c42ae0f175b85dc1951db1684"
+  },
+  {
+   "address": "http://pictures.test/i/lazy-5.png",
+   "name": "lazy-5.png",
+   "bytes": 4708,
+   "sha256": "4e98ff02476a704e36cda01b487da708d5139bb228e1f6a2e67567c3bf1d5a65"
+  },
+  {
+   "address": "http://pictures.test/i/lazy-6.png",
+   "name": "lazy-6.png",
+   "bytes": 4708,
+   "sha256": "6fb7c1801ed5a0f8ee338ffadd8a8a35222fb2409c18634da1ba58a1916f83b0"
+  },
+  {
+   "address": "http://pictures.test/i/scripted-1.png",
+   "name": "scripted-1.png",
+   "bytes": 4708,
+   "sha256": "0979bceca210e392fb8d6de8d63d9a20b87d00164d0ec73fdf861f0bcf6b9ed5"
+  },
+  {
+   "address": "http://pictures.test/i/scripted-2.png",
+   "name": "scripted-2.png",
+   "bytes": 4708,
+   "sha256": "223a543e9a6e36ea15f5015368803f1e62b0e3a3d167b56268174810cab5ea1b"
+  },
+  {
+   "address": "http://pictures.test/i/scripted-3.png",
+   "name": "scripted-3.png",
+   "bytes": 4708,
+   "sha256": "e16ebecbad3a350ef3b65da268cf6911c7971249d353904fc3331b6374577337"
+  },
+  {
+   "address": "http://pictures.test/i/view-480.png",
+   "name": "view-480.png",
+   "bytes": 4708,
+   "sha256": "38b69473d61da747095451cb95928e0c6ee30d3daef7475db20d3e1fb577107e",
+   "extra": true
+  },
+  {
+   "address": "http://pictures.test/i/view-960.png",
+   "name": "view-960.png",
+   "bytes": 18564,
+   "sha256": "03db402fef927518f775701c3ab2254e769ec774cc71f63e681c5e3c91998ebd",
+   "extra": true
+  },
+  {
+   "address": "http://pictures.test/i/view-1600.png",
+   "name": "view-1600.png",
+   "bytes": 51054,
+   "sha256": "89c138289f5c3008e6d426bb5cb9bf96fa7ae5ed1355b250223a393f0a5a7ee6",
+   "extra": true
+  },
+  {
+   "address": "http://pictures.test/i/wide.png",
+   "name": "wide.png",
+   "bytes": 14508,
+   "sha256": "8c800bda0f9e6f224cb64ad91c1fd6c03511081e964195a5dacf781fa48bf4d8"
+  },
+  {
+   "address": "http://pictures.test/i/narrow.png",
+   "name": "narrow.png",
+   "bytes": 7328,
+   "sha256": "0e81d8b0fa1d1d6e36a39adc6c4effec62d12b29ae664052f8d57b771c30d599",
+   "extra": true
+  },
+  {
+   "address": "http://pictures.test/i/behind.png",
+   "name": "behind.png",
+   "bytes": 4708,
+   "sha256": "0588d570c92f48a29e41ce09cae2235b95871fa20ee643cb12ea15eb9361ed47"
+  },
+  {
+   "address": "http://pictures.test/i/hover.png",
+   "name": "hover.png",
+   "bytes": 4708,
+   "sha256": "d075decf03a78387d453f87379f3769161b7cc206a44da5521e1d32131e7a954",
+   "extra": true
+  },
+  {
+   "address": "http://pictures.test/shapes.svg",
+   "name": "shapes.svg",
+   "bytes": 149,
+   "sha256": "0e5313b8228142b41c902f1f09bf66426973a0c0f414ffc890a92e3526d38e80"
+  }
+ ],
+ "never": [],
+ "gaps": [],
+ "limits": [],
+ "not_pages": []
+}
