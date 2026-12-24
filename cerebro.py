@@ -62,7 +62,7 @@ import threading
 import time
 import uuid
 from collections import Counter, deque
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import parse_qs, parse_qsl, quote, unquote, urldefrag, urlencode, urljoin, urlparse
@@ -2293,6 +2293,10 @@ class Grabber:
         self.file_lock = threading.Lock()   # putting a finished file in its place
         self.limit_hit = None       # why downloads stopped in this run, if they did
         self.working = {}            # pages the agents are on right now: url -> [url, parent, depth]
+        self.scouting = {}           # pages whose source is being read right now: url -> since when
+        self.scout_saving = 0        # files being saved from the answer the source reader got
+        self.trying = set()          # addresses being opened that may turn out to be a file
+        self.late_buttons = {}       # download buttons: how often waiting longer for a file was no use
         self.need_signin = None
         self.agent_count = max(1, args.agents or default_agents())
         NET.probe = f"{urlparse(self.start).scheme}://{self.host}/"
@@ -2710,7 +2714,8 @@ class Grabber:
             return False
         n = self.canon(n)
         with self.qlock:
-            if n in self.seen or n in self.page_index or not self.in_scope(n):
+            if (n in self.seen and not late) or n in self.page_index or not self.in_scope(n) \
+                    or (late and any(q[0] == n for q in self.queue)):
                 return False
             self.seen.add(n)
             self.queue.append([n, parent, depth])
@@ -3618,6 +3623,8 @@ class Grabber:
                 if k == "documents" and (re.search(r"json|xml|javascript|text/plain", ct)
                                          or ext_of(r.url) in (".json", ".xml")):
                     continue                    # background data: kept in source/ instead
+                if k == "documents" and r.request.resource_type != "media" and self.raw_data(r, ct):
+                    continue
                 fu = r.frame.url if r.frame else ""
                 if is_player(fu) or self.external(fu):
                     continue
@@ -3625,6 +3632,22 @@ class Grabber:
             except Exception:  # noqa: BLE001
                 continue
         return out
+
+    @staticmethod
+    def raw_data(r, ct):
+        """Plain binary data the page's own script loaded (a video's key, a saved state): no file.
+        It is one only if the site offers it as a file, or its address ends like one."""
+        ext = ext_of(r.url)
+        if ext != ".key" and "octet-stream" not in ct.lower():
+            return False
+        if r.request.method != "GET":
+            return True
+        if "attachment" in (r.headers.get("content-disposition") or "").lower():
+            return False
+        if ext == ".key":                       # a video's key is 16 bytes; a Keynote file is big
+            size = r.headers.get("content-length") or ""
+            return "keynote" not in ct.lower() and not (size.isdigit() and int(size) > 4096)
+        return ext not in DOC_EXT
 
     # ---------- the list: everything found, nothing downloaded yet ----------
     def add_item(self, url=None, kind=None, page=None, label="", how="link", iid=None, **extra):
@@ -3914,10 +3937,11 @@ class Grabber:
             (t0, b0), total = marks[0], marks[-1][1]
         return (total - b0) / (now - t0) if now - t0 >= 1 else 0.0
 
-    def download_file(self, url, kind, label, folder, page_url):
+    def download_file(self, url, kind, label, folder, page_url, first=None):
         """One file over HTTP, at the connection's full speed. If the connection drops in the
         middle, it waits for it to come back and carries on from where the file stopped; if the
-        site is busy (an error 5xx) or asks to slow down, it waits and tries again."""
+        site is busy (an error 5xx) or asks to slow down, it waits and tries again.
+        first: the site's answer, when it is here already - the site isn't asked again."""
         headers = {"Referer": page_url or self.start, "User-Agent": self.user_agent}
         tmp, done, size, encoded = None, 0, 0, False
         name = real = None
@@ -3930,7 +3954,8 @@ class Grabber:
             if tmp is not None and done:
                 h["Range"] = f"bytes={done}-"
             try:
-                r = self.http.get(url, headers=h, stream=True, timeout=(20, 120), allow_redirects=True)
+                r, first = first or self.http.get(url, headers=h, stream=True, timeout=(20, 120),
+                                                  allow_redirects=True), None
             except requests.RequestException as e:
                 if tries >= 7:
                     if tmp is not None:
@@ -4345,7 +4370,8 @@ class Grabber:
                 if filey:
                     self.intercepted.append((u, req.method, nav))
                 return route.abort()
-            if nav and strip_frag(u) != strip_frag(self.guard_page):
+            if nav and (req.method not in ("GET", "HEAD") or strip_frag(u) != strip_frag(self.guard_page)):
+                # (a form sent back to the page's own address is how some sites give their files)
                 self.intercepted.append((u, req.method, nav))
                 return route.fulfill(status=204, body="")     # no content: the page stays as it is
             if filey and not nav:
@@ -4358,9 +4384,12 @@ class Grabber:
             except Exception:  # noqa: BLE001
                 pass
 
-    def guarded_click(self, page, ctx, locator, wait_ms, strict=False, least=250):
+    def guarded_click(self, page, ctx, locator, wait_ms, strict=False, least=250, late=None):
         """Click with the guard on. Returns (intercepted requests, browser downloads, new tabs).
-        strict: also stop everything else the button sends except plain reads (icon-only buttons)."""
+        strict: also stop everything else the button sends except plain reads (icon-only buttons).
+        late: asked once when the press has done nothing so far; if it says yes, the guard stays
+        on for the whole wait_ms, for a file that starts on a timer."""
+        held = False
         self.guard_strict = strict
         self.intercepted = []
         self.guard_page = page.url
@@ -4378,14 +4407,21 @@ class Grabber:
                 if self.intercepted or len(self.pending_dl) > before_dl:
                     page.wait_for_timeout(300)
                     break
+                if held:
+                    continue
                 # nothing asked for since the press, no new tab, same address: it did nothing more
                 if (w is not None and waited >= least and not self.loading(page) and w[1][0] < clicked
                         and len(ctx.pages) == before_pages and page.url == self.guard_page):
-                    break
+                    held = bool(late and late())
+                    if not held:
+                        break
+                    continue
                 if w is not None and waited >= least + 100 and not self.loading(page) \
                         and time.monotonic() - w[1][0] > 0.3 \
                         and len(ctx.pages) == before_pages and page.url == self.guard_page:
-                    break
+                    held = bool(late and late())
+                    if not held:
+                        break
         finally:
             self.guard_strict = False
             try:
@@ -4488,12 +4524,29 @@ class Grabber:
                 via["row"] = row[:160]
             is_dl = bool(DL_LABEL.search(c["label"]))
             self.click_mark = len(self.responses)
+            waited = []
+
+            def may_start_late(c=c, prev=prev, waited=waited):
+                """Nothing yet: some sites start the file a moment after the press. Not worth the
+                wait when the button only opened a menu, or when buttons called this never did."""
+                if self.late_buttons.get(c["label"], 0) >= 3:
+                    return False
+                try:
+                    if any(x["key"] not in prev and self.wanted_button(x, tried) for x in page.evaluate(self.BTN_MARK_JS)):
+                        return False
+                except Exception:  # noqa: BLE001
+                    return False
+                waited.append(c["label"])
+                return True
             try:
                 got = self.guarded_click(page, ctx, page.locator(f'[data-sg-btn="{c["i"]}"]').first,
                                          4000 if is_dl else 1500, strict=bool(c.get("strict")),
-                                         least=700 if is_dl else 250)
+                                         least=700 if is_dl else 250, late=may_start_late if is_dl else None)
             except Exception:  # noqa: BLE001
                 continue
+            if waited:                   # remembered for the next buttons with this name
+                self.late_buttons[c["label"]] = (-1000 if got[0] or got[1] or got[2]
+                                                 else self.late_buttons.get(c["label"], 0) + 1)
             found += self.record_target(url, depth, via, *got)
             if not is_dl:            # a video window: note the player, list what it shows
                 self.note_players(page, url)
@@ -4732,8 +4785,13 @@ class Grabber:
           if (e.tagName === 'BUTTON' && e.closest('form') && (!e.getAttribute('type') || e.type === 'submit')) return false;
           return true; };
       const lab = e => [(e.innerText || '').trim().slice(0, 80), e.getAttribute('aria-label') || '', e.getAttribute('title') || ''].join(' ');
-      const RX = /\b(present|presentation mode|presenter mode|slide ?show|classroom mode|whiteboard mode|teach(ing)? mode|(view|play|start|launch|open|begin) (the )?(slides|presentation))\b/i;
+      // 'Present' as something to do ('Present', 'Present this lesson'), not 'Present perfect' or 'Past and present'
+      const VERB = /^\W*((view|open|play|teach|start|go|click|tap|press)\s*(and|&|to|\/|\+)\s*)?present(\s+(to|this|the|a|an|your|my|our|it|now|here|live|with|lessons?|slides?|decks?|presentation|mode)\b|\W*$)/i;
+      const presents = e => [e.innerText || '', e.getAttribute('aria-label') || '', e.getAttribute('title') || '']
+          .some(t => t.slice(0, 80).split('\n').some(x => VERB.test(x)));
+      const RX = /\b(presentation mode|presenter mode|slide ?show|classroom mode|whiteboard mode|teach(ing)? mode|(view|play|start|launch|open|begin) (the )?(slides|presentation))\b/i;
       const NOT = /download|\bpdf\b|pptx?|print|share|e-?mail|assign|edit|delete|remove|copy|full ?-?screen|interactive elements|hotspot/i;
+      const NEVER = new RegExp(__CLICK_SKIP__, 'i');   // never pressed: it does something to the account
       const START = /^\s*(get started|start|begin|let'?s (go|begin|start)|launch|open|view|play|go|enter)\b/i;
       const q = 'button, [role=button], a, [onclick]';
       const cands = [], used = new Set();
@@ -4748,7 +4806,7 @@ class Grabber:
         for (let d = 0; box && box !== document.body && d < 8; d++, box = box.parentElement) {
           for (const e of box.querySelectorAll(q)) {
             const t = (e.innerText || e.getAttribute('aria-label') || '').trim();
-            if (!used.has(e) && ok(e) && START.test(t) && !/back|previous|home|exit|close/i.test(t) && !NOT.test(lab(e))) { hit = e; break; }
+            if (!used.has(e) && ok(e) && START.test(t) && !/back|previous|home|exit|close/i.test(t) && !NOT.test(lab(e)) && !NEVER.test(lab(e))) { hit = e; break; }
           }
           if (hit || box.getBoundingClientRect().height > 2500) break;
         }
@@ -4768,7 +4826,7 @@ class Grabber:
       }
       // 2. buttons that open a presentation ('Present', 'Presentation mode', 'View slides')
       for (const e of document.querySelectorAll(q)) {
-        if (used.has(e) || !ok(e) || !RX.test(lab(e)) || NOT.test(lab(e))) continue;
+        if (used.has(e) || !ok(e) || !(RX.test(lab(e)) || presents(e)) || NOT.test(lab(e)) || NEVER.test(lab(e))) continue;
         if (cands.some(c => c.box && c.card.contains(e))) continue;     // part of a presentation found above
         used.add(e);
         cands.push({btn: e, box: null, card: e});
@@ -4800,7 +4858,7 @@ class Grabber:
         if (c.box) c.box.setAttribute('data-sg-deckbox', '1');
       }
       return {n: cands.length, ids, box: !!(c && c.box)};
-    }"""
+    }""".replace("__CLICK_SKIP__", json.dumps(CLICK_SKIP.pattern))
 
     START_MARK_JS = r"""() => {
       document.querySelectorAll('[data-sg-next]').forEach(e => e.removeAttribute('data-sg-next'));
@@ -6613,6 +6671,9 @@ class Grabber:
         opened = (it.get("deck") or {}).get("kind") == "button"
         if not slides or (len(slides) < 2 and not opened):
             raise NotAFile("no slides could be stepped through")
+        if len(slides) < 2 and not det:                  # pressed, but no presentation came up: a picture
+            why = "pressing it shows no presentation"    # of the page is no presentation, and costs nothing
+            raise NoFileButton(why) if it.get("tries", 0) >= 2 else NotAFile(why)
         ident = (slides[0][1] or slides[0][0])[:500]
         done = self.decks_done.setdefault(url, [])
         if ident in done:                                # saved before: don't count it again
@@ -7170,7 +7231,13 @@ class Grabber:
                 NET.ready()
                 try:
                     r = self.http.get(url, headers={"Referer": referer, "User-Agent": self.user_agent},
-                                      timeout=(6, 30) if quick else (20, 180))
+                                      timeout=(6, 30) if quick else (20, 180), stream=True)
+                    ct = r.headers.get("content-type", "").split(";")[0].strip().lower()
+                    if r.status_code < 400 and (ct == "text/html" or kind_of(url, ct) in COUNTED):
+                        r.close()                     # a page, a video, a document: none of it is loaded
+                        self.asset_fail.add(url)
+                        return None
+                    r.content                         # (read here, so a dropped connection is tried again)
                 except requests.RequestException:
                     if attempt == tries_n:
                         raise
@@ -7183,10 +7250,6 @@ class Grabber:
                 break
             if r.status_code >= 400:
                 raise RuntimeError(f"HTTP {r.status_code}")
-            ct = r.headers.get("content-type", "").split(";")[0].strip().lower()
-            if ct == "text/html" or kind_of(url, ct) in COUNTED:
-                self.asset_fail.add(url)
-                return None
             p = urlparse(url)
             stem, ext = os.path.splitext(safe_name(p.path.rsplit("/", 1)[-1] or "file", 60))
             if not ext or len(ext) > 6:
@@ -7902,6 +7965,8 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
         self.responses.clear()
         self.drop, self.click_mark = [], 0
         self.harvested, self.page_rows, self.page_seen, self.page_src_saved = 0, [], set(), False
+        if not self.may_open(url) and self.waits_for_allowance(url, parent):
+            return
         resp = None
         for attempt in range(1, 5):
             NET.ready()
@@ -7939,6 +8004,7 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
         if ct and not ct.startswith(("text/html", "application/xhtml", "text/plain")) and kind_of(url, ct):
             self.link_was_shown_file(resp, url, parent, ct)      # a PDF or picture the browser showed
             return
+        self.trying.discard(url)                     # it's a page
         self.settle(page)
         if self.looks_logged_out(page, url):         # this page shows a sign-in form
             if not self.start_shows_sign_in(page):   # ...but the login works: only this page asks
@@ -8126,11 +8192,68 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
             it["name"] = name
             try:
                 info = self.save_download(dl, folder, parent)
-                self.count_downloads(1)
+                if info["kind"] in COUNTED:
+                    self.count_downloads(1)
                 it.update(status="saved", path=info["path"], size=info["bytes"])
                 log(f"  that link was a file: saved {Path(info['path']).name}")
             except Exception as e:  # noqa: BLE001
                 it["why"] = str(e)[:200]
+
+    def may_open(self, url):
+        """May this address be opened, even if it turns out to be a file? Not when that file would
+        go over your download allowance (addresses being opened right now are counted too)."""
+        if (url == self.start or url in (getattr(self, "scouted", None) or ())
+                or ext_of(url) in (".html", ".htm", ".shtml", ".xhtml")
+                or (self.items.get(file_key(url)) or {}).get("status") == "not-a-file"):
+            return True                                   # surely a page
+        with self.lock:
+            if self.limit_hit or (self.a.max_downloads
+                                  and self.dl_used + len(self.trying - {url}) >= self.a.max_downloads):
+                return False
+            self.trying.add(url)
+            return True
+
+    @staticmethod
+    def file_answer(r, url):
+        """What kind of file the site's answer is, or None: a page (or something only the browser
+        can tell)."""
+        ct = r.headers.get("content-type", "")
+        if ct.startswith(("text/html", "application/xhtml")):
+            return None
+        kind = kind_of(url, ct)
+        if "attachment" in (r.headers.get("content-disposition") or "").lower():
+            return kind or "documents"
+        return None if ct.startswith("text/plain") else kind
+
+    def waits_for_allowance(self, url, parent):
+        """The download allowance is used up, and this link may be a file. Only the answer's first
+        lines are asked for, never the file: a page is visited, a file goes on the list and waits.
+        If the site won't say, it waits on the list too, and is visited later if it's a page.
+        True: it waits."""
+        kind = None
+        for attempt in range(1, 4):
+            NET.ready()
+            try:
+                r = self.http.head(url, headers={"Referer": parent or self.start, "User-Agent": self.user_agent},
+                                   timeout=(15, 60), allow_redirects=True)
+            except requests.RequestException:
+                NET.wait()
+                time.sleep(attempt)
+                continue
+            if r.status_code in (404, 410):
+                return False
+            if r.status_code < 400 and r.headers.get("content-type"):
+                kind = self.file_answer(r, url)
+                if kind not in COUNTED:
+                    return False
+            break
+        if kind:
+            it = self.add_item(url, kind, parent, how="page-download")
+        else:
+            it = self.add_item(url, "documents", parent, how="link", maybe_page=True)
+        if it is not None:
+            log("  this link " + ("is" if kind else "may be") + " a file - it waits for your next download allowance")
+        return it is not None or kind is not None
 
     # ---------- reading the source ahead of the browsers ----------
     def start_scouts(self):
@@ -8162,6 +8285,10 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
             if url in self.page_index or url in self.scouted or (
                     self.a.max_depth is not None and depth > self.a.max_depth):
                 continue
+            with self.qlock:
+                if url in self.working and url != self.start:
+                    continue                              # a browser is on it already: asked for once
+                self.scouting[url] = time.monotonic()
             try:
                 self.scout_one(url, depth)
             except KeyboardInterrupt:
@@ -8169,8 +8296,13 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
             except Exception as e:  # noqa: BLE001   (the browser visits the page anyway)
                 if is_transient(e):
                     NET.wait()
+            finally:
+                self.scouting.pop(url, None)
+                self.trying.discard(url)
 
     def scout_one(self, url, depth):
+        if not self.may_open(url):
+            return                                        # it could be a file: the browser looks, with care
         NET.ready()
         with self.http.get(url, headers={"Referer": self.start, "User-Agent": self.user_agent,
                                          "Accept": "text/html,application/xhtml+xml"},
@@ -8180,6 +8312,10 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
                 NET.slow_down(min(int(ra), 120) if ra.isdigit() else 20)
                 return
             ct = r.headers.get("content-type", "")
+            kind = self.file_answer(r, url) if r.status_code < 400 else None
+            if kind:
+                self.scout_found_file(r, url, kind)
+                return
             if r.status_code >= 400 or not ct.startswith(("text/html", "application/xhtml")):
                 return                                    # not a page: the browser finds out what it is
             if int(r.headers.get("content-length") or 0) > 8_000_000:
@@ -8200,6 +8336,49 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
         for fu, k in self.files_in_text([text], url):
             self.add_item(fu, k, url, how="data")
         self.scouted.add(url)
+
+    def scout_found_file(self, r, url, kind):
+        """The link isn't a page but a file, and the site is sending it now: it is saved from this
+        very answer (one download, counted), and no browser opens the address any more."""
+        iid, lane = file_key(url), Future()
+        busy = getattr(self, "early_busy", None)
+        with self.qlock:
+            if url in self.working:                       # a browser went ahead: it keeps the file
+                return
+            job = next((q for q in self.queue if q[0] == url), None)
+            parent = job[1] if job else None
+            known = self.items.get(iid)
+            if known and (known["status"] == "saved" or (busy is not None and iid in busy)):
+                it = None                                 # here already, or on its way
+            else:
+                if busy is not None:
+                    busy[iid] = lane                      # (the early downloads leave it alone)
+                it = self.add_item(url, kind, parent, how="page-download")
+            self.queue[:] = [q for q in self.queue if q[0] != url]
+            if it is None or it["kind"] == "stream":      # (a stream is saved at the end, like the others)
+                lane.set_result(None)
+                if busy is not None and busy.get(iid) is lane:
+                    del busy[iid]
+                return
+            self.scout_saving += 1
+        try:
+            if kind in COUNTED:                           # the site has counted it: so do we
+                self.count_downloads(1)
+            self.trying.discard(url)
+            folder = self.folder_for(parent) if parent else self.out / "site" / "_downloads"
+            info = self.download_file(url, kind, it.get("label", ""), folder, parent, first=r)
+            it.update(status="saved", path=info["path"], size=info["bytes"])
+            log(f"  that link was a file: saved {Path(info['path']).name}")
+        except SkipFile as e:
+            it.update(status="skipped", why=str(e))
+        except LimitReached:
+            pass
+        except Exception as e:  # noqa: BLE001   (step 3 gets it)
+            it["why"] = str(e)[:200]
+        finally:
+            lane.set_result(None)
+            with self.qlock:
+                self.scout_saving -= 1
 
     # ---------- step 1, with several agents side by side ----------
     def map_phase(self, page, ctx):
@@ -8284,15 +8463,22 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
                 if not self.working and not self.flags.get("max_pages_said"):
                     self.flags["max_pages_said"] = True
                     log("Reached --max-pages limit.")
-                return None if not self.working else "wait"
-            while self.queue:
-                url, parent, depth = self.queue.pop(0)
-                if url in self.page_index or url in self.working or (
-                        self.a.max_depth is not None and depth > self.a.max_depth):
-                    continue
-                self.working[url] = [url, parent, depth]
-                return url, parent, depth
-            if self.working:
+                return None if not self.working and not self.scout_saving else "wait"
+            held = []                        # its source is being read this moment: it may be a file,
+            try:                             # so the next page goes first (never held for long)
+                while self.queue:
+                    url, parent, depth = self.queue.pop(0)
+                    if url in self.page_index or url in self.working or (
+                            self.a.max_depth is not None and depth > self.a.max_depth):
+                        continue
+                    if url != self.start and time.monotonic() - self.scouting.get(url, -1e9) < 60:
+                        held.append([url, parent, depth])
+                        continue
+                    self.working[url] = [url, parent, depth]
+                    return url, parent, depth
+            finally:
+                self.queue[:0] = held
+            if self.working or held or self.scout_saving:
                 return "wait"
             # nothing left and nobody busy: one more go at the pages that couldn't be opened
             again = [x for x in self.skipped if x.get("type") == "page" and x["url"] not in self.page_index
@@ -8321,6 +8507,8 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
             self.drop_page(url)
             self.requeue(url, parent, depth)
             raise
+        finally:
+            self.trying.discard(url)
         if self.browser_gone(page):            # it closed or crashed on this page: do it again
             with self.qlock:
                 self.skipped[:] = [x for x in self.skipped if x.get("url") != url]
@@ -9570,7 +9758,8 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                 rel = memo[(hit, here)] = self.rel_url(hit, here)
             return rel + frag
         if embed and missing is not None and n and absu.lower().startswith(("http://", "https://")) \
-                and not is_player(absu) and kind_of(absu) not in COUNTED:
+                and not is_player(absu) and kind_of(absu) not in COUNTED \
+                and (self.items.get(file_key(n)) or {}).get("kind") not in COUNTED | {"slides"}:
             missing.add(absu)                            # a picture or style to fetch again
         return absu + frag if absu.lower().startswith(("http://", "https://")) else None
 
