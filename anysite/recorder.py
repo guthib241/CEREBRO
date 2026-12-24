@@ -53,6 +53,7 @@ _BIG_NAMES = re.compile(r"\.(mp4|m4v|mov|webm|mkv|avi|mp3|m4a|wav|ogg|oga|ogv|fl
                         r"apk|bin|psd|ai|pptx?|mpg|mpeg|wmv)$", re.I)
 _SKIP_HEADERS = {"host", "content-length", "connection", "accept-encoding", "if-none-match", "if-modified-since",
                  "if-range", "transfer-encoding", "range"}
+SIGNING_IN = "Part of signing in. It worked, and was not kept."
 PIECE = 4 << 20                                    # the most a video player is given in one answer
 
 # A page that is being left sends its last messages past every handler ("mark as viewed", "time spent").
@@ -132,6 +133,7 @@ class Asked:
         self.came_from = came_from                 # the address that redirected here, or ""
         self.request = request                     # Playwright's request (for a redirect: the first one)
         self.keep, self.ticket = True, None        # what the gate decided about the answer
+        self.why, self.category = "", ""           # and, for an answer that is not kept, why
 
     url = property(lambda self: self.address)
     post_data_buffer = property(lambda self: self.body)
@@ -416,6 +418,7 @@ class Recorder:
                 [("access-control-allow-credentials", "true")] if origin else []), b""
         asked.keep = d is None or getattr(d, "store", True) is not False
         asked.ticket = getattr(d, "ticket", None)
+        asked.why, asked.category = getattr(d, "reason", ""), getattr(d, "category", "")
         if asked.resource_type == "eventsource" and page is not None:
             return "browser"
         wants = asked.headers.get("range", "")
@@ -496,8 +499,9 @@ class Recorder:
     def _keep(self, asked, page, status, headers, body, sha, state, source="site"):
         if not asked.keep:                         # signing in: the page gets the answer, the copy does not
             self.store.note_secrets(asked.headers, headers, body)
-            self.store.refuse(asked.method, asked.address, "Part of signing in. It worked, and was not kept.", asked.page,
-                              "sign-in", asked.press, asked.body, asked.content_type)
+            sent = asked.category == "sent"        # the person let a change through: it needs the live site
+            self.store.refuse(asked.method, asked.address, asked.why if sent else SIGNING_IN, asked.page,
+                              "sent" if sent else "sign-in", asked.press, asked.body, asked.content_type)
             return None
         number = self.store.add_exchange(
             asked.method, asked.address, status, headers, body, body_sha=sha, request_headers=asked.headers,

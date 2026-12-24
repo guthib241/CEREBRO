@@ -13,6 +13,7 @@
     sign_in_state(page, hosts)           what a page shows: "form", "busy" (a code, a CAPTCHA, another site's
                                          sign-in), "out" with a log-off button in sight: "in", else "clear"
     forget(folder) -> bool               remove the saved login and the private database of one copy
+    may_go_while_signing_in(decision, request)   what still may not be sent while somebody signs in
     open_window(playwright)              a browser with a visible window; raises NoScreen where there is no screen
 
 How it works. Signing in happens in a browser context of its own, which no recorder listens to, so nothing
@@ -79,6 +80,16 @@ USER_BOX = ("input[type=email], input[autocomplete=username], input[autocomplete
             "input[name*=email i], input[name*=login i], input[name=log], input[id*=user i], input[id*=email i], input[id*=login i]")
 NOT_SEARCH = (":not([type=search]):not([type=hidden]):not([type=password]):not([type=submit]):not([type=checkbox])"
               ":not([name*=search i]):not([id*=search i]):not([placeholder*=search i]):not([aria-label*=search i])")
+
+
+def may_go_while_signing_in(decision, request):
+    """While somebody signs in, everything goes that signing in may need. Still not sent: reports about what was
+    looked at, and changes that a page of the site makes by itself. decision: what the gate said."""
+    if decision.allow or quiet(request.is_navigation_request) or SIGN_IN_ADDRESS.search(urlsplit(request.url).path):
+        return True
+    here = quiet(lambda: request.frame.url) or ""
+    return not (decision.category in ("progress", "leaving", "error") or decision.category == "write"
+                and decision.cause == "page" and not SIGN_IN_ADDRESS.search(urlsplit(here).path))
 
 
 class NoScreen(Exception):
@@ -153,6 +164,7 @@ class Session:
         self.user, self._password = user or "", password or ""
         self.say, self.person, self.headless, self.more = say, person, headless, more
         self.why, self.tries, self.refused, self.fills = "", 0, False, 0
+        self.give_up = None                        # asked now and then while the person signs in: stop waiting?
         self.file = Path(store.private) / "login.json"
         self.login = self._read()
         self.hosts = {urlsplit(a).hostname or "" for a in (start, self.login_url) if a}
@@ -337,7 +349,7 @@ class Session:
                 self.why = ""
                 self.say("Signed in.")
                 return True
-            self.why = "The sign-in window was closed before you were signed in." if seen.gone() else "Nobody signed in."
+            self.why = "The sign-in window was closed before you were signed in." if seen.gone() else "You did not sign in."
             return False
         finally:
             if seen is not None and seen is not door:
@@ -402,14 +414,8 @@ class _Door:
         self.had_form = False
 
     def _tap(self, route):
-        request = route.request
-        d = self.gate.judge(request)
-        stop = False
-        if not d.allow and not quiet(request.is_navigation_request) and not SIGN_IN_ADDRESS.search(urlsplit(request.url).path):
-            here = quiet(lambda: request.frame.url) or ""
-            stop = d.category in ("progress", "leaving") or (
-                d.category == "write" and d.cause == "page" and not SIGN_IN_ADDRESS.search(urlsplit(here).path))
-        return self.gate.turn_away(route, d) if stop else quiet(route.continue_)
+        d = self.gate.judge(route.request)
+        return quiet(route.continue_) if may_go_while_signing_in(d, route.request) else self.gate.turn_away(route, d)
 
     def open(self, address):
         if self.page is None or self.page.is_closed():
@@ -461,7 +467,7 @@ class _Door:
         end, good = time.monotonic() + seconds, 0
         while time.monotonic() < end:
             st = self.state()
-            if st == "gone":
+            if st == "gone" or self.session.give_up and self.session.give_up():
                 return False
             good = good + 1 if st in ("in", "clear") else 0
             if good >= 3 and self.gate.settled(self._front()):

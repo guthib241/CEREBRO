@@ -88,7 +88,8 @@ class Redactor:
             self._put(value, stand, why)
 
     def dump(self):
-        return [[v, s, w] for v, (s, w) in self.known.items()]
+        """What may be written down (in the private folder). The person's password is only known while the program runs."""
+        return [[v, s, w] for v, (s, w) in self.known.items() if w != "password"]
 
     def __len__(self):
         return len(self.known)
