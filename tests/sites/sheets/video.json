@@ -1,0 +1,115 @@
+{
+ "site": "video",
+ "about": "one video file that needs byte ranges, one HLS stream with links that expire",
+ "start": "http://video.test/",
+ "hosts": [
+  "video.test",
+  "cdn.video.test"
+ ],
+ "sign_in": null,
+ "pages": [
+  {
+   "address": "http://video.test/",
+   "must_show": [
+    "In one file",
+    "In pieces"
+   ]
+  },
+  {
+   "address": "http://video.test/file",
+   "must_show": [
+    "Lasts 8 seconds"
+   ]
+  },
+  {
+   "address": "http://video.test/pieces",
+   "must_show": [
+    "Ready: 6 seconds in 3 pieces"
+   ],
+   "must_not_show": [
+    "could not be loaded"
+   ]
+  }
+ ],
+ "states": [
+  {
+   "id": "the file plays",
+   "page": "http://video.test/file",
+   "how": [
+    {
+     "play": "#v",
+     "to": 1
+    }
+   ],
+   "must_show": [
+    "In one file"
+   ]
+  },
+  {
+   "id": "jump to the end of the file",
+   "page": "http://video.test/file",
+   "how": [
+    {
+     "seek": "#v",
+     "to": 7
+    }
+   ],
+   "must_show": [
+    "In one file"
+   ]
+  },
+  {
+   "id": "the captions are there",
+   "page": "http://video.test/file",
+   "how": [],
+   "must_show": [
+    "In one file"
+   ],
+   "must_run": "document.getElementById('v').textTracks[0]?.cues?.length === 2"
+  },
+  {
+   "id": "the pieces play to the end",
+   "page": "http://video.test/pieces",
+   "must_show": [
+    "Ready:"
+   ],
+   "how": [
+    {
+     "wait_for": "Ready:"
+    },
+    {
+     "seek": "#v",
+     "to": 4.5
+    },
+    {
+     "play": "#v",
+     "to": 5.5
+    }
+   ]
+  }
+ ],
+ "files": [
+  {
+   "address": "http://cdn.video.test/clip.mp4",
+   "name": "clip.mp4",
+   "bytes": 3062860,
+   "sha256": "5ee9514384cca490190c193b60ffe636f491cbfb7644093cb8838669c7044257"
+  },
+  {
+   "address": "http://video.test/captions.vtt",
+   "name": "captions.vtt",
+   "bytes": 114,
+   "sha256": "15cf47f00b64799fd813426cac9799d5121db213bbae5cfd86e1e56c4d29682e"
+  }
+ ],
+ "never": [],
+ "gaps": [],
+ "limits": [
+  {
+   "counter": "expired or unsigned link",
+   "most": 0,
+   "means": "a link used after it ran out"
+  }
+ ],
+ "not_pages": []
+}
