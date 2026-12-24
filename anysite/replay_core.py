@@ -35,7 +35,7 @@ from urllib.parse import urljoin, urlsplit
 from .canon import canonical_key
 from .recorder import part_answer
 from .store import page_name, variant_of
-from .wire import RedirectTap, header, launch_browser, offline_args, one_line_headers, quiet, stub_page  # noqa: F401
+from .wire import SAY_JS, RedirectTap, header, launch_browser, offline_args, one_line_headers, quiet, stub_page  # noqa: F401
 
 Miss = namedtuple("Miss", "kind method address page resource_type why")
 Reply = namedtuple("Reply", "status headers body rung exchange")
@@ -142,12 +142,12 @@ _CLOCK_JS = """(() => { if (self.__cbClock) return;
 })();"""
 
 # Inside a worker: sockets are played back by the program, which hears of them through __cbSay.
-_WORKER_SOCKETS_JS = """(() => { if (self.__cbWS || !self.WebSocket) return; const all = self.__cbWS = {}; let n = 0;
+_WORKER_SOCKETS_JS = """(() => { if (self.__cbWS || !self.WebSocket) return; const all = self.__cbWS = {}; let n = 0; %SAY%
   const N = self.WebSocket;
   class WebSocket extends EventTarget {
     constructor(u, p) { super(); this.url = String(new URL(u, location.href)).replace(/^http/, 'ws'); this.readyState = 0; this.binaryType = 'blob';
       this.protocol = [].concat(p || [])[0] || ''; this.extensions = ''; this.bufferedAmount = 0; this.id = ++n; all[n] = this;
-      self.__cbSay(JSON.stringify({id: n, open: this.url})); }
+      say({id: n, open: this.url}); }
     __go(what, a) {
       if (what === 'open') { this.readyState = 1; return this.__fire(new Event('open')); }
       if (what === 'fail') { this.readyState = 3; this.__fire(new Event('error')); return this.__fire(new CloseEvent('close', {code: 1006})); }
@@ -155,13 +155,13 @@ _WORKER_SOCKETS_JS = """(() => { if (self.__cbWS || !self.WebSocket) return; con
       this.__fire(new MessageEvent('message', {data: d, origin: new URL(this.url).origin})); }
     __fire(e) { const f = this['on' + e.type]; if (typeof f === 'function') f.call(this, e); this.dispatchEvent(e); }
     send(d) { if (this.readyState !== 1) throw new DOMException('not open', 'InvalidStateError');
-      if (typeof d === 'string') return self.__cbSay(JSON.stringify({id: this.id, text: d}));
+      if (typeof d === 'string') return say({id: this.id, text: d});
       const b = ArrayBuffer.isView(d) ? new Uint8Array(d.buffer, d.byteOffset, d.byteLength) : new Uint8Array(d); let s = ''; for (const c of b) s += String.fromCharCode(c);
-      self.__cbSay(JSON.stringify({id: this.id, b64: btoa(s)})); }
+      say({id: this.id, b64: btoa(s)}); }
     close(code) { if (this.readyState > 1) return; this.readyState = 3; setTimeout(() => this.__fire(new CloseEvent('close', {code: code || 1000, wasClean: true})), 0); }
   }
   for (const [k, v] of [['CONNECTING', 0], ['OPEN', 1], ['CLOSING', 2], ['CLOSED', 3]]) { WebSocket[k] = v; WebSocket.prototype[k] = v; }
-  self.WebSocket = WebSocket; })();"""
+  self.WebSocket = WebSocket; })();""".replace("%SAY%", SAY_JS)
 
 _NOT_SAVED_PAGE = """<!doctype html><html lang="en"><meta charset="utf-8"><title>Not in this copy</title>
 <style>body{font:17px/1.5 system-ui,sans-serif;max-width:34em;margin:12vh auto;padding:0 1.5em;color:#222}
@@ -229,20 +229,19 @@ def entry_document(store, address):
     if row:
         return row[0]["document"]
     p = urlsplit(address)
-    origin = f"{p.scheme}://{p.netloc}".lower()
-    best, length = None, -1
-    for r in store.rows("SELECT DISTINCT p.address, p.document FROM pages p WHERE p.how='in-app' AND p.document<>''"):
-        q = urlsplit(r["address"])
-        if f"{q.scheme}://{q.netloc}".lower() != origin:
-            continue
-        same = 0                                   # the more of the path is the same, the likelier the same app
-        for a, b in zip(p.path.split("/"), q.path.split("/")):
-            if a != b:
-                break
-            same += 1
-        if same > length:
-            best, length = r["document"], same
-    return best
+    origin = f"{p.scheme}://{p.netloc}".lower() + "/"
+    routes = [r for r in store.rows("SELECT address, document FROM pages WHERE how='in-app' AND document<>''")
+              if r["address"].lower().startswith(origin)]
+    if not routes:
+        return None
+    # an address nobody visited: only when it lies next to one the app made up, or the whole site is one app
+    first = p.path.strip("/").split("/")[0]
+    for r in routes:
+        if first and urlsplit(r["address"]).path.strip("/").split("/")[0] == first:
+            return r["document"]
+    pages = store.rows("SELECT DISTINCT body FROM exchanges WHERE resource_type='document' AND status=200 AND page=address "
+                       "AND substr(lower(address), 1, ?)=?", (len(origin), origin))
+    return routes[0]["document"] if len(pages) == 1 else None
 
 
 class Replay:
@@ -277,8 +276,10 @@ class Replay:
         request = route.request
         if not request.url.startswith(("http://", "https://")):
             return quiet(route.fallback)
+        if self.tap.worker_note(request.url):
+            return quiet(route.fulfill, status=204, body="")
         try:
-            page = self.tap.page_of(request)
+            page, can_follow = self.tap.page_of(request), self.tap.ready(request)
             navigation = bool(quiet(request.is_navigation_request))
             if navigation and (page is None or quiet(lambda: request.frame == page.main_frame)):
                 self.visit[page] = self.visit.get(page, 0) + 1
@@ -293,13 +294,14 @@ class Replay:
             target = header(headers, "location") if 300 <= status < 400 else ""
             if target:
                 target = urljoin(request.url, target)
-                if self.tap.ready(request):
+                if can_follow:
                     self.tap.expect(request, target)
                 elif navigation:
                     status, body = 200, stub_page(target)
                     headers = [(k, v) for k, v in headers if k.lower() == "set-cookie"] + [("content-type", "text/html")]
                 else:
                     status, headers, body = self._follow(request, page, here, target)
+            body = self.tap.for_worker(request.url, status, headers, body)
             route.fulfill(status=status, headers=one_line_headers(headers), body=body or b"")
         except Exception as e:                     # refused, never passed on
             if "closed" not in str(e).lower():

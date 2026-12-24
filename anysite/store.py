@@ -15,6 +15,7 @@ browser's own settings, and an honest list of what was not saved.
     s.refuse(...)                           s.refused()      held back by the safety gate
     s.lose(address, reason, ...)            s.losses()       not saved, and why
     s.learn_volatile(family, field)         s.volatile_for(family)
+    s.note_secrets(request_headers, headers, body)     remember the sign-in values in an answer that is not kept
     s.add_secret(value, why)                a sign-in value that must never reach the save folder
     s.ensure_table("CREATE TABLE IF NOT EXISTS ...")   for other modules' own tables; then s.run / s.rows
     s.checkpoint(final=False)               write the state into the save folder, in one step
@@ -491,16 +492,10 @@ class Store:
         return bad
 
     # ------------------------------------------------------------------ exchanges
-    def add_exchange(self, method, address, status, headers=(), body=None, *, body_sha=None, request_headers=None,
-                     request_body=None, content_type="", page="", resource_type="", body_state="complete", visit=0,
-                     source="site", press=None, when=None):
-        """One request and its answer.
-        headers           [(name, value)] in the order the site sent them
-        body / body_sha   the answer's bytes, or a body already kept
-        content_type      of the REQUEST body
-        body_state        complete, refetched, stream, none, partial, failed, missing
-        source            "site", or "worker" when the site's own service worker made the answer
-        Sign-in values in headers are left out, and those the answer hands out are remembered."""
+    def note_secrets(self, request_headers, headers, body=None):
+        """Remember the sign-in values in a request and its answer. Returns the request's headers as a
+        dict, and the answer's headers without the cookies that scripts cannot see. Call this also for
+        an answer that is itself not kept (signing in)."""
         rh = {str(k).lower(): str(v) for k, v in (request_headers or {}).items()}
         auth = re.sub(r"^\w+\s+", "", rh.get("authorization", ""))
         if auth:
@@ -519,12 +514,25 @@ class Store:
                 if names_a_secret(name):
                     self.add_secret(rest.split(";")[0], "cookie")
             kept.append([k, v])
+        answer_type = next((v for k, v in kept if k.lower() == "content-type"), "")
+        if body and len(body) < 5_000_000 and _is_text(body, answer_type) and not re.search(r"javascript|css|svg", answer_type):
+            for value, name in secrets_in_text(body.decode("utf-8", "replace")):
+                self.add_secret(value, name)
+        return rh, kept
+
+    def add_exchange(self, method, address, status, headers=(), body=None, *, body_sha=None, request_headers=None,
+                     request_body=None, content_type="", page="", resource_type="", body_state="complete", visit=0,
+                     source="site", press=None, when=None):
+        """One request and its answer.
+        headers           [(name, value)] in the order the site sent them
+        body / body_sha   the answer's bytes, or a body already kept
+        content_type      of the REQUEST body
+        body_state        complete, refetched, stream, none, partial, failed, missing
+        source            "site", or "worker" when the site's own service worker made the answer
+        Sign-in values in headers are left out, and those the answer hands out are remembered."""
+        rh, kept = self.note_secrets(request_headers, headers, body)
         if body is not None and body_sha is None:
-            answer_type = next((v for k, v in kept if k.lower() == "content-type"), "")
-            if len(body) < 5_000_000 and _is_text(body, answer_type) and not re.search(r"javascript|css|svg", answer_type):
-                for value, name in secrets_in_text(body.decode("utf-8", "replace")):
-                    self.add_secret(value, name)
-            body_sha = self.add_body(body, answer_type)
+            body_sha = self.add_body(body, next((v for k, v in kept if k.lower() == "content-type"), ""))
         rb = None
         if request_body:
             request_body = _without_passwords(request_body, content_type)

@@ -6,7 +6,7 @@ page moves on.
     page = context.new_page(); page.goto(address)
     rec.wait_quiet(page)                         until the page has stopped asking for things
     rec.on_page(page.url, title=..., how=...)    note a page that was opened
-    n = rec.note_press(page_address, control, label)     BEFORE pressing a button
+    n = rec.note_press(page, control, label)     BEFORE pressing a button (page: the Playwright page)
     rec.press_done(n, changed)                           after the page has settled again
     rec.learn_volatile(address)                  open it once more and learn which parameters change
     rec.checkpoint(final=False)                  snapshot browser storage, write the copy to disk
@@ -16,19 +16,21 @@ page moves on.
     rec.fetch_whole(address, headers=None, page="")  -> sha256 or None     save a big file, a piece at a time
     rec.losses()                                 what could not be saved, and why (also in the store)
 
-THE GATE (anysite/gate.py) plugs in here; nothing else may handle requests. All of its parts are optional:
-    gate.decide(asked)        asked is an Asked (see the class). Answers with an object (or dict) with
-                              action  "send"    let it go to the site
-                                      "hold"    do not send it; the page gets an error
-                                      "answer"  do not send it; the page gets status/headers/body below
-                              reason  a short plain sentence, listed for the person
-                              status, headers, body      for "answer" (default: an empty 204)
-                              An error inside the gate counts as "hold".
-    gate.allow_message(address, data, asked)     may the page send this WebSocket message? (True/False)
-    gate.press_started(number, page, control, label), gate.press_finished(number)
-    gate.done(asked, status, sha, size)          the answer to a request the gate let through has been saved
-    gate.INIT_SCRIPT (or gate.init_script)       JavaScript to run in every frame before the site's own;
-                                                 without a gate LEAVE_QUIETLY_JS below is used
+THE GATE (anysite/gate.py) plugs in here; nothing else may handle requests. Without a gate everything is
+sent. The recorder uses these parts of it:
+    gate.install()                      called once, before the first page (it must also keep pages from
+                                        sending messages when they are left; without a gate
+                                        LEAVE_QUIETLY_JS below does that)
+    gate.judge(asked) -> decision       for every request and every step of a redirect. asked is an Asked,
+                                        which can be read like a Playwright request. In the decision:
+                                        allow, reason, category; status (when not allowed: answer the page
+                                        with this instead of an error); store (False: hand the answer to
+                                        the page, never keep it); ticket (a download already paid for)
+    gate.judge_socket(address, message, page) -> decision
+    gate.saw_answer(asked, status, headers)
+    gate.pressing(page, label)          around a press, see note_press()
+    gate.ledger.commit(ticket, sha256, size), gate.ledger.refund(ticket, why)
+An error inside the gate means that the request is not sent.
 """
 import asyncio
 import base64
@@ -37,13 +39,14 @@ import hashlib
 import json
 import re
 import time
+from types import SimpleNamespace
 from urllib.parse import urljoin, urlsplit
 
 import requests
 
 from . import canon
 from .store import page_name
-from .wire import RedirectTap, header, host_rules, one_line_headers, quiet, reach, stub_page
+from .wire import SAY_JS, RedirectTap, header, host_rules, one_line_headers, quiet, reach, stub_page
 
 # Answers bigger than this, and everything with sound or moving pictures, are saved straight to disk.
 _BIG_NAMES = re.compile(r"\.(mp4|m4v|mov|webm|mkv|avi|mp3|m4a|wav|ogg|oga|ogv|flac|aac|zip|7z|rar|gz|tgz|iso|dmg|exe|msi|pkg|"
@@ -80,8 +83,7 @@ LEAVE_QUIETLY_JS = r"""(() => {
 # Sockets opened inside a worker are out of the page handler's reach: this copies their messages out.
 _WORKER_SOCKETS_JS = r"""(() => {
   const N = self.WebSocket; if (!N || self.__cbWorkerSockets) return; self.__cbWorkerSockets = 1;
-  let n = 0; const t0 = Date.now();
-  const say = o => { try { self.__cbSay(JSON.stringify(o)); } catch (e) {} };
+  let n = 0; const t0 = Date.now(); %SAY%
   const pack = (id, dir, d) => {
     if (typeof d === 'string') return say({id, dir, text: d, ms: Date.now() - t0});
     const b = d instanceof ArrayBuffer ? new Uint8Array(d) : ArrayBuffer.isView(d) ? new Uint8Array(d.buffer, d.byteOffset, d.byteLength) : null;
@@ -94,7 +96,7 @@ _WORKER_SOCKETS_JS = r"""(() => {
       this.addEventListener('close', () => say({id: this.__cb, close: 1})); }
     send(d) { pack(this.__cb, 'out', d); return super.send(d); }
   };
-})();"""
+})();""".replace("%SAY%", SAY_JS)
 
 _ENVIRONMENT_JS = """() => ({viewport: {width: innerWidth, height: innerHeight}, scale: devicePixelRatio,
   user_agent: navigator.userAgent, language: navigator.language, languages: [...navigator.languages],
@@ -111,19 +113,40 @@ def recording_options(**more):
 
 
 class Asked:
-    """One request, as the gate sees it."""
+    """One request. Has what a Playwright request has (url, method, headers, post_data_buffer,
+    resource_type, frame, is_navigation_request()), and it can also stand for a step of a redirect,
+    which Playwright has no request for."""
 
-    def __init__(self, method, address, headers=None, body=None, resource_type="", page="", frame="", press=None,
-                 loading=False, navigation=False, in_worker=False, came_from=""):
+    def __init__(self, method, address, headers=None, body=None, resource_type="", page="", press=None,
+                 navigation=False, in_worker=False, came_from="", request=None):
         self.method, self.address, self.headers = method.upper(), address, headers or {}
         self.body, self.resource_type = body, resource_type
         self.content_type = self.headers.get("content-type", "")
-        self.page, self.frame = page, frame        # addresses of the page and of the frame that asks
+        self.page = page                           # the address of the page that asks
         self.press = press                         # the number of the press under way, or None
-        self.loading = loading                     # the page is still loading and nothing was pressed
         self.navigation = navigation               # a page (or frame) is being opened
         self.in_worker = in_worker                 # asked by the site's service worker
         self.came_from = came_from                 # the address that redirected here, or ""
+        self.request = request                     # Playwright's request (for a redirect: the first one)
+        self.keep, self.ticket = True, None        # what the gate decided about the answer
+
+    url = property(lambda self: self.address)
+    post_data_buffer = property(lambda self: self.body)
+    redirected_from = None
+
+    @property
+    def frame(self):
+        """The frame that asks. Raises when there is none (a new window, a service worker), like Playwright."""
+        if self.request is None:
+            raise RuntimeError("no frame")
+        return self.request.frame
+
+    @property
+    def service_worker(self):
+        return self.request.service_worker if self.in_worker else None
+
+    def is_navigation_request(self):
+        return self.navigation
 
     def __repr__(self):
         return f"<Asked {self.method} {self.address} {self.resource_type} press={self.press}>"
@@ -135,15 +158,18 @@ class Recorder:
         whole_file(asked) -> True/False/None may say that a request is for a big file (media.py)."""
         self.context, self.store, self.gate = context, store, gate
         self.verify, self.timeout, self.whole_file = verify, timeout, whole_file
-        self.press, self.visit = None, int(store.one("SELECT max(visit) FROM exchanges") or 0)
+        self.press, self.around, self.held = None, None, None      # the press under way, and the gate's record of it
+        self.visit = int(store.one("SELECT max(visit) FROM exchanges") or 0)
         self.busy, self.last_busy = {}, {}         # page -> requests under way, and when the last one ended
         self.visits, self.document = {}, {}        # page -> number of its present visit, its loaded document
         self.whole, self.streams, self.worker_sockets = {}, {}, {}
         self.learning = {}                         # page -> requests seen, while learn_volatile() watches it
         self.env_done, self.closed = False, False
         self.pool = concurrent.futures.ThreadPoolExecutor(4, thread_name_prefix="whole-file")
-        script = getattr(gate, "INIT_SCRIPT", None) or getattr(gate, "init_script", None)
-        context.add_init_script(script() if callable(script) else script or LEAVE_QUIETLY_JS)
+        if hasattr(gate, "install"):
+            gate.install()
+        else:
+            context.add_init_script(LEAVE_QUIETLY_JS)
         self.tap = RedirectTap(context, self._hop, prologue=_WORKER_SOCKETS_JS, binding="__cbSay",
                                domains=("Network.eventSourceMessageReceived", "Network.loadingFinished",
                                         "Network.loadingFailed", "Network.responseReceived"), on_message=self._told)
@@ -161,21 +187,28 @@ class Recorder:
         return self.store.add_page(address, title, how, came_from, doc, note)
 
     def note_press(self, page, control, label=""):
-        """A button is about to be pressed. Everything asked for until press_done() belongs to it."""
-        self.press = self.store.add_press(page, control, label, state="started", visit=self.visit)
-        call = getattr(self.gate, "press_started", None)
-        if call:
-            call(self.press, page, control, label)
+        """A button is about to be pressed. Everything asked for until press_done() belongs to it.
+        Returns its number. page: the Playwright page (an address will do when there is no gate)."""
+        if self.press:
+            self.press_done()
+        address = page if isinstance(page, str) else page.url
+        self.press = self.store.add_press(address, control, label, state="started", visit=self.visit)
+        if not isinstance(page, str) and hasattr(self.gate, "pressing"):
+            self.around = self.gate.pressing(page, label)
+            self.held = self.around.__enter__()
         return self.press
 
     def press_done(self, number=None, changed="", state="done"):
-        number = number or self.press
+        """The press is over and the page has settled. Returns the gate's own record of the press
+        (what it held back), or None."""
+        number, around = number or self.press, self.around
         if number:
             self.store.update_press(number, changed, state)
-            call = getattr(self.gate, "press_finished", None)
-            if call:
-                call(number)
-        self.press = None
+        self.press = self.around = None
+        if around is not None:
+            around.__exit__(None, None, None)
+            return self.held
+        return None
 
     def wait_quiet(self, page, quiet_ms=500, timeout_ms=30000):
         """Wait until the page has asked for nothing for a moment. False when it never stops."""
@@ -247,7 +280,9 @@ class Recorder:
         address = request.url
         if not address.startswith(("http://", "https://")):
             return quiet(route.fallback)
-        page = self.tap.page_of(request)
+        if self.tap.worker_note(address):
+            return quiet(route.fulfill, status=204, body="")
+        page, can_follow = self.tap.page_of(request), self.tap.ready(request)
         self._begin(page)
         asked = None
         try:
@@ -261,12 +296,13 @@ class Recorder:
             target = header(headers, "location") if 300 <= status < 400 else ""
             if target:
                 target = urljoin(address, target)
-                if self.tap.ready(request):
+                if can_follow:
                     self.tap.expect(request, target)
                 elif asked.navigation and asked.method in ("GET", "HEAD"):
                     status, headers, body = 200, _cookies_of(headers) + [("content-type", "text/html")], stub_page(target)
                 else:
                     status, headers, body = self._follow(asked, page, target)
+            body = self.tap.for_worker(address, status, headers, body)
             route.fulfill(status=status, headers=one_line_headers(headers), body=body or b"")
         except Exception as e:
             if self.closed or (page and page.is_closed()) or "closed" in str(e).lower() or "already handled" in str(e):
@@ -287,7 +323,6 @@ class Recorder:
 
     def _asked(self, request, page):
         worker = bool(quiet(lambda: request.service_worker))
-        frame = "" if worker else quiet(lambda: request.frame.url) or ""
         navigation = not worker and bool(quiet(request.is_navigation_request))
         main = navigation and (page is None or quiet(lambda: request.frame == page.main_frame))
         here = self._page_address(page)
@@ -298,7 +333,7 @@ class Recorder:
                 self.visits[page] = self.visit
                 self.document[page] = request.url
         return Asked(request.method, request.url, dict(request.headers), quiet(lambda: request.post_data_buffer),
-                     request.resource_type, here, frame, self.press, self.press is None, navigation, worker)
+                     request.resource_type, here, self.press, navigation, worker, "", request)
 
     def _hop(self, hop):
         """The request a redirect leads to (see RedirectTap)."""
@@ -306,8 +341,8 @@ class Recorder:
         self._begin(page)
         try:
             asked = Asked(hop["method"], hop["address"], hop["headers"], hop["body"], hop["resource_type"],
-                          self._page_address(page), "", self.press, self.press is None,
-                          hop["resource_type"] == "document", False, hop["came_from"])
+                          self._page_address(page), self.press, hop["resource_type"] == "document", False,
+                          hop["came_from"], hop["request"])
             if asked.navigation and self.document.get(page) and page_name(self.document[page]) == page_name(hop["came_from"]):
                 self.document[page] = asked.page = asked.address
             answer = self._answer(asked, page)
@@ -326,8 +361,8 @@ class Recorder:
         for _ in range(20):
             method = asked.method if asked.method in ("GET", "HEAD") else "GET"
             asked = Asked(method, target, {k: v for k, v in asked.headers.items() if k not in ("cookie", "content-type")},
-                          None, asked.resource_type, asked.page, asked.frame, asked.press, asked.loading,
-                          asked.navigation, asked.in_worker, asked.address)
+                          None, asked.resource_type, asked.page, asked.press, asked.navigation, asked.in_worker,
+                          asked.address, asked.request)
             got = self._answer(asked, page)
             if got in (None, "browser"):
                 return 502, [], b""
@@ -338,29 +373,30 @@ class Recorder:
             target = urljoin(target, on)
         return status, headers, body
 
-    def _verdict(self, asked):
-        """What the gate says: (action, reason, status, headers, body)."""
-        if self.gate is None or not hasattr(self.gate, "decide"):
-            return "send", "", 0, [], b""
+    def _judge(self, asked):
+        """The gate's decision, or None when there is no gate."""
+        if self.gate is None:
+            return None
         try:
-            v = self.gate.decide(asked)
-            get = v.get if isinstance(v, dict) else lambda k, d=None: getattr(v, k, d)
-            action = get("action") or "hold"
-            if action not in ("send", "hold", "answer"):
-                action = "hold"
-            headers = get("headers") or []
-            return (action, get("reason") or "Held back by the safety check.", get("status") or 204,
-                    list(headers.items()) if isinstance(headers, dict) else list(headers), get("body") or b"")
+            return self.gate.judge(asked)
         except Exception as e:                     # fails closed: when in doubt, nothing is sent
-            return "hold", f"The safety check itself failed ({_first_line(e)}), so this was not sent.", 0, [], b""
+            return SimpleNamespace(allow=False, status=None, category="error", store=True, ticket=None,
+                                   reason=f"the safety check itself failed ({_first_line(e)})")
 
     def _answer(self, asked, page):
         """(status, header list, body) for the page, None to refuse, or "browser"."""
-        action, reason, status, headers, body = self._verdict(asked)
-        if action != "send":
-            self.store.refuse(asked.method, asked.address, reason, asked.page, asked.resource_type, asked.press,
+        d = self._judge(asked)
+        if d is not None and not d.allow:
+            self.store.refuse(asked.method, asked.address, d.reason, asked.page, getattr(d, "category", ""), asked.press,
                               asked.body, asked.content_type)
-            return None if action == "hold" else (status, headers, body)
+            status = getattr(d, "status", None)
+            if not status:
+                return None
+            origin = asked.headers.get("origin")
+            return status, [("access-control-allow-origin", origin or "*")] + (
+                [("access-control-allow-credentials", "true")] if origin else []), b""
+        asked.keep = d is None or getattr(d, "store", True) is not False
+        asked.ticket = getattr(d, "ticket", None)
         if asked.resource_type == "eventsource" and page is not None:
             return "browser"
         wants = asked.headers.get("range", "")
@@ -419,8 +455,16 @@ class Recorder:
         self._keep(asked, page, status, headers, body, None, state)
         return status, headers, body
 
+    def _paid(self, asked, sha=None, size=0, why=""):
+        """Settle the ticket of a counted download: paid when the file is complete, else given back."""
+        ticket, asked.ticket = asked.ticket, None
+        ledger = getattr(self.gate, "ledger", None)
+        if ticket is not None and ledger is not None:
+            quiet(ledger.commit, ticket, sha, size) if sha else quiet(ledger.refund, ticket, why)
+
     def _failed(self, asked, page, reason, detail):
         """The site itself gave no answer: remembered, so the copy fails in the same place and way."""
+        self._paid(asked, why=reason)
         self.store.lose(asked.address, reason, asked.method, asked.page, asked.resource_type, detail)
         self.store.add_exchange(asked.method, asked.address, 0, (), None, request_headers=asked.headers,
                                 request_body=asked.body, content_type=asked.content_type, page=asked.page,
@@ -428,16 +472,22 @@ class Recorder:
                                 press=asked.press)
 
     def _keep(self, asked, page, status, headers, body, sha, state, source="site"):
+        if not asked.keep:                         # signing in: the page gets the answer, the copy does not
+            self.store.note_secrets(asked.headers, headers, body)
+            self.store.refuse(asked.method, asked.address, "Part of signing in. It worked, and was not kept.", asked.page,
+                              "sign-in", asked.press, asked.body, asked.content_type)
+            return None
         number = self.store.add_exchange(
             asked.method, asked.address, status, headers, body, body_sha=sha, request_headers=asked.headers,
             request_body=asked.body, content_type=asked.content_type, page=asked.page, resource_type=asked.resource_type,
             body_state=state, visit=self.visits.get(page, 0), source=source, press=asked.press)
         if page in self.learning:
             self.learning[page].append((asked.method, asked.address, asked.body, asked.content_type, number))
-        done = getattr(self.gate, "done", None)
-        if done:
-            row = self.store.exchange(number)
-            quiet(done, asked, status, row["body"], row["size"])
+        row = self.store.exchange(number)
+        good = status in (200, 206) and state in ("complete", "refetched")
+        self._paid(asked, row["body"] if good else None, row["size"], "the file did not arrive complete")
+        if self.gate is not None and hasattr(self.gate, "saw_answer"):
+            quiet(self.gate.saw_answer, asked, status, dict(headers))
         return number
 
     # ------------------------------------------------------------------ big files, saved whole
@@ -453,11 +503,11 @@ class Recorder:
     def _whole(self, asked, page):
         """Save the whole file behind an address, once, and give (status, headers, sha, size)."""
         name = canon.strict_key("GET", asked.address)
-        task = self.whole.get(name)
+        headers = self._headers_for_site(asked)
+        if "cookie" not in headers:
+            headers["cookie"] = self._cookies(asked.address)
+        task = self.whole.get(name)                # nothing may come between this look and the next lines
         if task is None:
-            headers = self._headers_for_site(asked)
-            # no "cookie" means that the browser would not send one here
-            headers.setdefault("cookie", self._cookies(asked.address))
             task = self.whole[name] = self.pool.submit(self._download, asked.address, headers)
             fresh = True
         else:
@@ -568,11 +618,12 @@ class Recorder:
         Returns the sha256 of the saved file, or None (then it is on the list of what was not saved)."""
         for _ in range(10):
             asked = Asked("GET", address, {k.lower(): v for k, v in (headers or {}).items()}, None, resource_type, page,
-                          "", self.press, False)
-            action, reason, *_ = self._verdict(asked)
-            if action != "send":
-                self.store.refuse("GET", address, reason, page, resource_type, self.press)
+                          self.press)
+            d = self._judge(asked)
+            if d is not None and not d.allow:
+                self.store.refuse("GET", address, d.reason, page, getattr(d, "category", ""), self.press)
                 return None
+            asked.ticket = getattr(d, "ticket", None)
             got = self._whole(asked, None)
             if got is None:
                 return None
@@ -664,29 +715,23 @@ class Recorder:
         """A WebSocket of a page: passed on to the site, with every message kept."""
         address, start = ws.url, time.monotonic()
         page = next((p for p in self.context.pages if self.busy.get(p)), None) or (self.context.pages or [None])[-1]
-        asked = Asked("SOCKET", address, {}, None, "websocket", self._page_address(page), "", self.press, self.press is None)
-        action, reason, *_ = self._verdict(asked)
-        if action != "send":
-            self.store.refuse("SOCKET", address, reason, asked.page, "websocket", self.press)
-            quiet(ws.close)
-            return
-        number = self.store.add_socket(address, asked.page, visit=self.visits.get(page, 0))
+        here = self._page_address(page)
+        number = self.store.add_socket(address, here, visit=self.visits.get(page, 0))
         site = ws.connect_to_server()
 
         def ms():
             return (time.monotonic() - start) * 1000
 
         def to_site(data):
-            allow = getattr(self.gate, "allow_message", None)
-            asked.press, asked.loading = self.press, self.press is None
-            try:
-                ok = allow is None or bool(allow(address, data, asked))
-            except Exception:
-                ok = False
-            if not ok:
-                self.store.refuse("SOCKET", address, "A live message that could change something was not sent.",
-                                  asked.page, data[:200] if isinstance(data, str) else "", self.press)
-                return
+            if self.gate is not None and hasattr(self.gate, "judge_socket"):
+                try:
+                    d = self.gate.judge_socket(address, data, page)
+                    ok, why = d.allow, d.reason
+                except Exception as e:
+                    ok, why = False, f"the safety check itself failed ({_first_line(e)})"
+                if not ok:
+                    self.store.refuse("SOCKET", address, why, here, data[:200] if isinstance(data, str) else "", self.press)
+                    return
             self.store.add_frame(number, "out", data, ms())
             site.send(data)
 
@@ -694,15 +739,10 @@ class Recorder:
             self.store.add_frame(number, "in", data, ms())
             ws.send(data)
 
-        def ended(other):
-            def close(code=None, reason=None):
-                self.store.end_socket(number)
-                quiet(other.close, code=code, reason=reason)
-            return close
         ws.on_message(to_site)
         site.on_message(to_page)
-        ws.on_close(ended(site))
-        site.on_close(ended(ws))
+        # Closing is passed on by Playwright itself. Do not add on_close handlers: a socket closed without
+        # a code (the usual case) makes Playwright 1.63 raise an error in whatever call is waiting.
 
     # ------------------------------------------------------------------ browser storage
     def _snapshot_storage(self):

@@ -66,9 +66,8 @@ def _dropper(names, keep_credentials):
 
 def _tidy(text, safe):
     """Percent-encoding written one standard way: %7E and ~ are the same, %2f and %2F are the same."""
-    raw = unquote_to_bytes(text)
-    if b"%" not in raw and all(b in safe for b in raw):
-        return raw.decode("ascii")
+    if "%" not in text and all(ord(c) in safe for c in text):
+        return text
     out, i, src = [], 0, text.encode("utf-8")
     while i < len(src):
         c = src[i]
