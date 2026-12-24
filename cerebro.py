@@ -8835,9 +8835,10 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         """Is a streamed video still to get, one that this run's options allow?"""
         if self.a.no_videos:
             return False
-        return any(self.video_last(it) and it["status"] in ("listed", "failed") and it.get("tries", 0) < 3
-                   and (it.get("kind") == "stream" or not self.a.no_player_videos)
-                   for it in self.items.values())
+        videos = [it for it in self.items.values() if it.get("kind") == "stream"]
+        if not self.a.no_player_videos:
+            videos += self.player_items()
+        return any(it["status"] in ("listed", "failed") and it.get("tries", 0) < 3 for it in videos)
 
     def download_streams(self, page, ctx):
         """All the videos the site streams in its own player, together, at the end: a few

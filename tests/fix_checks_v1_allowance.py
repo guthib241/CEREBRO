@@ -129,8 +129,8 @@ def grabber(folder, fresh=True, **kw):
     return g
 
 
-def item(g, iid, path, **kw):
-    it = {"id": iid, "url": base + path if path else None, "kind": "documents", "how": "link", "page": page,
+def item(g, iid, where, **kw):
+    it = {"id": iid, "url": base + where if where else None, "kind": "documents", "how": "link", "page": page,
           "pages": [page], "label": "", "name": "", "size": 0, "status": "listed", "path": "", "why": "", "tries": 0}
     it.update(kw)
     g.items[iid] = it
@@ -389,12 +389,12 @@ def ready_to_run(g):
 g = ready_to_run(grabber("keep-going", max_downloads=2, keep_going=True))
 item(g, "doc", "/one.pdf")
 for i in range(4):
-    item(g, f"v{i}", None, url=f"https://player.vimeo.com/video/10000000{i}", kind="videos", how="player")
+    g.embeds.append({"page": page, "embed": f"https://player.vimeo.com/video/10000000{i}", "title": f"Video {i}"})
 start = Clock.ahead
 g.run()
 left = [k for k, it in g.items.items() if it["status"] != "saved"]
 days = (Clock.ahead - start) / DAY
-check(not left, f"--keep-going also waits for the videos at the end: all saved (left: {left})")
+check(not left and len(g.items) == 5, f"--keep-going also waits for the videos at the end: all saved (left: {left})")
 check(1 < days < 2.2 and on_disk(g)["used"] <= 2, f"...a new day's allowance at a time ({days:.1f} days)")
 
 
