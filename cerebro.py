@@ -5951,9 +5951,9 @@ class Grabber:
             page.wait_for_timeout(110)
 
     # Controls that turned out to open another page: marked, so they are neither pressed again nor
-    # made part of a set of tabs. names: what they say (null: only the one control marked `at`).
+    # made part of a set of tabs. names: what they say; at: or the marks they have already.
     LIVE_LEAVES_JS = r"""([names, at]) => {
-      if (at) { const e = document.querySelector('[data-cbc="' + at + '"]'); if (e) e.setAttribute('data-cbc', 'x:0'); return; }
+      if (at) { document.querySelectorAll('[data-cbc' + at + ']').forEach(e => e.setAttribute('data-cbc', 'x:0')); return; }
       const want = new Set(names);
       const lab = e => ((e.innerText || '').trim() || e.getAttribute('aria-label') || e.getAttribute('title') || '').replace(/\s+/g, ' ').trim();
       for (const e of document.body.getElementsByTagName('*'))
@@ -6008,15 +6008,15 @@ class Grabber:
                             bad.append(same(grp))
                         again += 1
                         try:
-                            queue = self.live_again(page, url, depth, leaves) if again <= 4 else []
+                            queue = self.live_again(page, url, depth, leaves) if again <= 5 else []
                         except Exception:  # noqa: BLE001
                             queue = []
                         found, queue = queue, []
-                        for x in found:              # after four of those: only what worked before
-                            if same(x) not in bad and (again < 4 or same(x) in good):
-                                queue.append(x)
+                        for x in found:              # after four of those: nothing new inside a tab any more,
+                            if same(x) not in bad and (again < 5 or same(x) in good):    # then only what worked
+                                queue.append(dict(x, plain=again >= 4))
                             else:
-                                page.evaluate("(g) => window.__cb.drop(g)", x["g"])
+                                page.evaluate(self.LIVE_LEAVES_JS, [None, f'^="{x["g"]}:"'])
                         kept, end = 0, max(end, time.monotonic() + max(10, self.a.live_budget) / 2)
                         continue
                     try:                             # still here: as it was before this one
@@ -6105,7 +6105,7 @@ class Grabber:
                         grp["left"] = name
                         raise
                     log(f"  '{name[0][:40]}' goes to another page - noted as a page")
-                    ev(self.LIVE_LEAVES_JS, [None, f"{g}:{k}"])
+                    ev(self.LIVE_LEAVES_JS, [None, f'="{g}:{k}"'])
                     continue
                 r = rec(str(k))
                 ids = set(r.get("ids") or [])
@@ -6117,7 +6117,7 @@ class Grabber:
                 if r.get("changed"):
                     changed += 1
                     seen()
-                    if kind == "set" and time.monotonic() < end:   # parts only this tab shows
+                    if kind == "set" and time.monotonic() < end and not grp.get("plain"):   # parts only this tab shows
                         try:
                             inner = ev(self.LIVE_FIND_JS) or []
                         except Exception:  # noqa: BLE001
@@ -6703,6 +6703,7 @@ class Grabber:
         (d / "view.html").write_text(html, "utf-8")
         rel = str((d / "view.html").relative_to(self.out))
         self.flags.setdefault("frame_map", {})[key] = rel
+        it.pop("pages_only", None)
         if res and res.get("path"):
             done[key] = {"path": res["path"], "view": rel, "page": url, "slides": len(slides)}
         return res

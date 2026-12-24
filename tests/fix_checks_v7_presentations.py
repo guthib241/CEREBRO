@@ -140,6 +140,7 @@ page_of("live_after.html", live(after='<div><button data-to="other1.html">Lesson
 page_of("live_row.html", live(row='<button role="tab" data-to="other1.html">Lesson two</button>'))
 page_of("live_inner.html", live(inner='<p><button data-to="other1.html">Lesson two</button></p>'))
 page_of("live_many.html", live(after="".join(f'<div><p><button data-to="other{k}.html">Lesson {k}</button></p></div>' for k in range(1, 8))))
+page_of("live_inside.html", live(inner="".join(f'<div><p><button data-to="other{k}.html">Lesson {k}</button></p></div>' for k in range(1, 8))))
 for k in range(1, 8):
     page_of(f"other{k}.html", "<h1>Another page</h1>", "Other")
 
@@ -232,7 +233,8 @@ def presentation_mode():
 # ---------------- a button that opens another page doesn't cost the recorded tabs ----------------
 def live_parts():
     for name, labels in (("live_plain.html", []), ("live_after.html", ["other1"]), ("live_row.html", ["other1"]),
-                         ("live_inner.html", ["other1"]), ("live_many.html", ["other1", "other2", "other3"])):
+                         ("live_inner.html", ["other1"]), ("live_many.html", ["other1", "other2", "other3"]),
+                         ("live_inside.html", ["other1", "other2", "other3"])):
         g, noted = grabber(), []
         g.phase = "map"
         g.note_page = lambda u, parent, depth: noted.append(u.rsplit("/", 1)[-1].split(".")[0])
