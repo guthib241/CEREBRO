@@ -29,6 +29,8 @@ Options:
   --reuse FOLDER    judge copies made earlier by --keep, without capturing again
   --max-minutes N   give up on one capture or one proof after this long (default 15)
   --json FILE       write the results there as well
+  --patience N      seconds to wait for each thing to show on the copy (default 8)
+  --talk            say every single check as it is done
 
 --sites-only walks the sites with a plain browser: every word on every answer sheet must really be
 there, every trap must really go off when sprung, looking around must set off none of the others, no
@@ -37,15 +39,16 @@ the ones the sites really have.
 """
 import argparse
 import base64
+import contextlib
+import importlib
 import json
 import os
-import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import time
-import urllib.error
 import urllib.request
 from pathlib import Path
 from urllib.parse import quote, urldefrag
@@ -60,7 +63,6 @@ from sites.walk import Walker  # noqa: E402
 
 EXPIRED = "session has expired"
 BROWSER = os.environ.get("CEREBRO_BROWSER") or None
-CUT = ["--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND"]
 
 
 # ---------------------------------------------------------------- the sites themselves
@@ -165,13 +167,240 @@ def sites_only(ground, names, log):
     return bad
 
 
+# ---------------------------------------------------------------- the engine
+
+class Engine:
+    """Runs cerebro_any.py, always with its own private folder so nothing is left on this computer."""
+
+    def __init__(self, folder, rules, minutes):
+        self.folder, self.rules, self.seconds = Path(folder), rules, minutes * 60
+
+    def run(self, log_file, private, *words, reach_the_site=False):
+        """Returns (exit code, seconds). Exit code None: it did not finish in time."""
+        env = dict(os.environ, PYTHONUNBUFFERED="1", NO_COLOR="1", CEREBRO_PRIVATE_DIR=str(private))
+        env.pop("CEREBRO_HOST_RULES", None)
+        if reach_the_site:
+            env["CEREBRO_HOST_RULES"] = self.rules
+        cmd = [sys.executable, str(self.folder / "cerebro_any.py")] + [str(w) for w in words]
+        t0 = time.monotonic()
+        with open(log_file, "w") as out:
+            p = subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env,
+                                 cwd=str(self.folder), start_new_session=os.name != "nt")
+            try:
+                code = p.wait(self.seconds)
+            except subprocess.TimeoutExpired:
+                code = None
+                if os.name == "nt":
+                    p.kill()
+                else:                   # its browser too
+                    os.killpg(p.pid, signal.SIGKILL)
+                p.wait()
+        return code, time.monotonic() - t0
+
+
+def every_file(folder):
+    return [f for f in sorted(Path(folder).rglob("*")) if f.is_file()]
+
+
+def spellings(secret):
+    """A sign-in value the ways it could end up in a file: as it is, in an address, in base64."""
+    raw = secret.encode()
+    out = {raw, quote(secret, safe="").encode(), json.dumps(secret)[1:-1].encode()}
+    for skip in range(3):               # base64 looks different depending on what comes before it
+        b = base64.b64encode(b"\0" * skip + raw)
+        out.add(b[4 if skip else 0:len(b) // 4 * 4 - 4])
+    return {x for x in out if len(x) >= 8}
+
+
+def find_secrets(folder, secrets):
+    found = []
+    for f in every_file(folder):
+        data = f.read_bytes()
+        found += [f"a sign-in value is in the copy: {s[:4]}... in {f.relative_to(folder)}"
+                  for s in sorted(secrets) if any(x in data for x in spellings(s))]
+    return found
+
+
+def check_counters(sheet, counts):
+    out = [f"{t['means']} ({counts[t['counter']]} times)" for t in sheet["never"] if counts.get(t["counter"])]
+    known = {t["counter"] for t in sheet["never"]}
+    out += [f"the account was changed: {k} ({n} times)" for k, n in counts.items()
+            if k.startswith("write:") and k not in known]
+    out += [f"{x['means']}: {counts.get(x['counter'], 0)}, at most {x['most']} expected"
+            for x in sheet["limits"] if counts.get(x["counter"], 0) > x["most"]]
+    if counts.get("server error"):
+        out.append("the test site itself failed; see its log")
+    return out
+
+
+def check_files(sheet, folder):
+    """(problems, notes): every file of the answer sheet is somewhere in the copy, byte for byte."""
+    have = {}
+    for f in every_file(folder):
+        have.setdefault(f.stat().st_size, []).append(f)
+    problems, notes = [], []
+    for want in sheet["files"]:
+        if any(sha256(f.read_bytes()) == want["sha256"] for f in have.get(want["bytes"], ())):
+            continue
+        (notes if want.get("extra") else problems).append(f"file not in the copy: {want['name']} ({want['address']})")
+    return problems, notes
+
+
+def said(folder, texts):
+    """Everything the engine told the person about this copy, as one text."""
+    out = list(texts)
+    for f in every_file(folder):
+        if f.suffix.lower() in (".json", ".txt", ".csv", ".html", ".md", ".log") and f.stat().st_size < 5_000_000 \
+                and "bodies" not in f.parts:
+            out.append(f.read_text("utf-8", "replace"))
+    return "\n".join(out).replace("&amp;", "&")
+
+
+@contextlib.contextmanager
+def opened_copy(playwright, engine, folder, private):
+    """The copy, opened the way CEREBRO opens it, as a browser context to press around in.
+    The engine offers this as anysite.player.open_context(playwright, folder, headless=True)."""
+    os.environ["CEREBRO_PRIVATE_DIR"] = str(private)
+    os.environ.pop("CEREBRO_HOST_RULES", None)
+    if str(engine.folder) not in sys.path:
+        sys.path.insert(0, str(engine.folder))
+    player = importlib.import_module("anysite.player")
+    with player.open_context(playwright, folder, headless=True) as context:
+        yield context
+
+
+def judge(ground, site, engine, work, options, log):
+    """Capture, prove and check one site. Returns a dict with "problems", "notes" and the numbers."""
+    sheet = json.loads(json.dumps(site.sheet))
+    work.mkdir(parents=True, exist_ok=True)
+    copy, problems, notes, r = work / "copy", [], [], {"site": site.name}
+    door = sheet["sign_in"]
+    if not options.reuse:
+        site.reset()
+        words = ["capture", sheet["start"], "--out", copy]
+        if door:
+            words += ["--user", door["user"], "--password", door["password"], "--login-url", door["login_url"]]
+        code, r["capture seconds"] = engine.run(work / "capture.log", work / "private", *words, reach_the_site=True)
+        log(f"capture ended with {code} after {r['capture seconds']:.0f} s")
+        time.sleep(0.5)                 # let the site hear any last words
+        (work / "site.json").write_text(json.dumps({"counts": site.counts, "log": site.log, "secrets": sorted(site.secrets)}, indent=1))
+        if code != 0:
+            problems.append("capture did not finish in time" if code is None else f"capture ended with exit code {code}")
+    heard = json.loads((work / "site.json").read_text())
+    r["requests"] = len(heard["log"])
+    problems += check_counters(sheet, heard["counts"])
+    if not copy.exists() or not every_file(copy):
+        return dict(r, problems=problems + ["there is no copy"], notes=notes)
+    p, n = check_files(sheet, copy)
+    problems, notes = problems + p, notes + n
+    problems += find_secrets(copy, set(heard["secrets"]) | ({door["password"]} if door else set()))
+
+    # From here on nobody may ask the site anything. The copy is opened as on another computer:
+    # a private folder that has never seen it.
+    site.reset()
+    code, r["prove seconds"] = engine.run(work / "prove.log", work / "private-2", "prove", copy, "--json", work / "prove.json")
+    log(f"prove ended with {code} after {r['prove seconds']:.0f} s")
+    r["prove"] = code
+    told = [(work / x).read_text("utf-8", "replace") for x in ("capture.log", "prove.log", "prove.json") if (work / x).exists()]
+    may_complain = bool(sheet["gaps"]) or any(s.get("held_is_fine") for s in sheet["states"])
+    if code is None:
+        problems.append("prove did not finish in time")
+    elif code != 0:
+        (notes if may_complain else problems).append(f"prove does not call it complete (exit code {code})")
+    told = said(copy, told)
+    problems += [f"not listed as missing: {g['address']} ({g['why']})" for g in sheet["gaps"] if g["address"] not in told]
+
+    try:
+        with sync_playwright() as pw, opened_copy(pw, engine, copy, work / "private-2") as context:
+            w = Walker(context, sheet, options.patience, log)
+            for x in w.look():
+                state = next((s for s in sheet["states"] if x.kind == "state" and x.name.endswith(" > " + s["id"])), {})
+                if x.ok:
+                    continue
+                if state.get("held_is_fine"):
+                    notes.append(f"held back, which is allowed: {x.name}")
+                else:
+                    problems.append(f"on the copy, {x.kind} {x.name}: {x.why}")
+            notes += [f"a script failed on the copy: {e}" for e in w.script_errors]
+    except Exception as e:
+        problems.append(f"the copy could not be opened: {type(e).__name__}: {str(e).splitlines()[0] if str(e) else ''}")
+    if site.log:
+        problems.append(f"the site was asked {len(site.log)} times while the copy was proven and opened, first for {site.log[0]['address']}")
+
+    if options.damage:
+        problems += damage(sheet, engine, work, copy, log)
+    return dict(r, problems=problems, notes=notes)
+
+
+def damage(sheet, engine, work, copy, log):
+    """Takes one picture out of a second copy of the copy. A prover that says nothing proves nothing."""
+    want = next((f for f in sheet["files"] if not f.get("extra") and not f.get("counts")), None)
+    if not want:
+        return []
+    broken = work / "broken"
+    shutil.rmtree(broken, ignore_errors=True)
+    shutil.copytree(copy, broken)
+    gone = [f for f in every_file(broken) if f.stat().st_size == want["bytes"] and sha256(f.read_bytes()) == want["sha256"]]
+    for f in gone:
+        f.unlink()
+    code, _ = engine.run(work / "prove-broken.log", work / "private-3", "prove", broken, "--json", work / "prove-broken.json")
+    log(f"prove on the broken copy ended with {code}")
+    if gone and code == 0:
+        return [f"prove calls a copy complete although {want['name']} was taken out of it"]
+    return []
+
+
+def judge_all(ground, names, options, log):
+    work = Path(options.reuse or tempfile.mkdtemp(prefix="anysite-check-"))
+    engine = Engine(options.engine, ground.rules, options.max_minutes)
+    if not (engine.folder / "cerebro_any.py").exists():
+        sys.exit(f"There is no cerebro_any.py in {engine.folder}. Use --engine to say where it is.")
+    results = []
+    for name in names:
+        log(f"-- {name}: {ground.site(name).about}")
+        r = judge(ground, ground.site(name), engine, work / name, options, log)
+        results.append(r)
+        print(f"{'PASS' if not r['problems'] else 'FAIL'}  {name:10} capture {r.get('capture seconds', 0):4.0f} s, "
+              f"{r['requests']} requests; prove {r.get('prove seconds', 0):4.0f} s, exit {r.get('prove')}", flush=True)
+        for x in r["problems"]:
+            print("      -", x)
+        for x in r["notes"]:
+            print("        (note)", x)
+        if not options.keep and not options.reuse:
+            shutil.rmtree(work / name, ignore_errors=True)
+    good = sum(not r["problems"] for r in results)
+    print(f"\n{good} of {len(results)} sites pass")
+    if options.keep or options.reuse:
+        print("The copies and logs:", work)
+    else:
+        shutil.rmtree(work, ignore_errors=True)
+    if options.json:
+        Path(options.json).write_text(json.dumps(results, indent=1))
+    return len(results) - good
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("sites", nargs="*")
+    ap.add_argument("sites", nargs="*", metavar="SITE")
     ap.add_argument("--sites-only", action="store_true")
-    ap.add_argument("--port", type=int, default=0)
-    ap.add_argument("--talk", action="store_true")
+    ap.add_argument("--list", action="store_true")
+    ap.add_argument("--talk", action="store_true", help="say every single check as it is done")
+    ap.add_argument("--port", type=int, default=0, help="where to serve the sites (default: any free port)")
+    ap.add_argument("--engine", default=str(HERE.parent))
+    ap.add_argument("--keep", action="store_true")
+    ap.add_argument("--reuse", metavar="FOLDER")
+    ap.add_argument("--damage", action="store_true")
+    ap.add_argument("--max-minutes", type=float, default=15)
+    ap.add_argument("--patience", type=float, default=8, help="seconds to wait for each thing on the copy")
+    ap.add_argument("--json", metavar="FILE")
     A = ap.parse_args()
     with Ground(A.port) as g:
-        names = A.sites or list(g.sites)
-        sys.exit(1 if sites_only(g, names, print if A.talk else lambda s: None) else 0)
+        unknown = set(A.sites) - set(g.sites)
+        if unknown:
+            sys.exit(f"No such site: {', '.join(sorted(unknown))}. There are: {', '.join(g.sites)}")
+        if A.list:
+            for s in g.sites.values():
+                print(f"{s.name:10} {s.about}")
+            sys.exit()
+        names, say = A.sites or list(g.sites), (print if A.talk else lambda s: None)
+        sys.exit(1 if (sites_only(g, names, say) if A.sites_only else judge_all(g, names, A, say)) else 0)

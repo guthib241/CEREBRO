@@ -11,9 +11,12 @@ on the copy sees what a person doing it on the site saw.
 """
 import time
 from collections import namedtuple
+from pathlib import Path
 from urllib.parse import urldefrag, urlsplit
 
 from playwright.sync_api import Error
+
+from sites.base import sha256
 
 Result = namedtuple("Result", "kind name ok why")       # kind: "page" or "state"; why: "" or what was wrong
 
@@ -63,6 +66,7 @@ class Walker:
     # -- doing things
 
     def do(self, page, step):
+        """One step. Returns the tab to go on in: a new one after "opens"."""
         where = self.frame(page, step.get("frame"))
         ms = self.patience * 1000
         for i in range(step.get("times", 1)):
@@ -71,6 +75,13 @@ class Walker:
             if "press" in step:
                 self.say_yes = step.get("say_yes", False)       # how to answer "are you sure?"
                 where.locator(step["press"]).first.click(timeout=ms)
+            elif "hover" in step:
+                where.locator(step["hover"]).first.hover(timeout=ms)
+            elif "opens" in step:       # a press that opens a new tab; everything after it is about that tab
+                with page.expect_popup(timeout=ms) as p:
+                    where.locator(step["opens"]).first.click(timeout=ms)
+                page = p.value
+                page.wait_for_load_state("load", timeout=ms)
             elif "choose" in step:
                 where.locator(step["choose"]).first.select_option(step["value"], timeout=ms)
             elif step.get("scroll") == "bottom":
@@ -85,10 +96,19 @@ class Walker:
                 self.video(page, step)
             elif "wait" in step:
                 page.wait_for_timeout(step["wait"] * 1000)
+            elif "download" in step:
+                with page.expect_download(timeout=ms) as d:
+                    where.locator(step["download"]).first.click(timeout=ms)
+                got = sha256(Path(d.value.path()).read_bytes())
+                if got != step["sha256"]:
+                    raise Error(f"the download is not the file on the answer sheet ({d.value.suggested_filename})")
+                if step.get("name") and d.value.suggested_filename != step["name"]:
+                    raise Error(f"the download is called {d.value.suggested_filename} instead of {step['name']}")
             elif step.get("leave"):
                 page.goto("about:blank")
             else:
                 raise ValueError(f"unknown step {step}")
+        return page
 
     def video(self, page, step):
         """"play": it runs by itself to that second. "seek": jumping there really shows a picture there."""
@@ -160,17 +180,22 @@ class Walker:
     def one(self, kind, name, address, entry):
         """Open the address in a new tab, do the steps, check, close it again."""
         page = self.new_page()
+        tabs = [page]
         try:
             self.open(page, address)
             for step in entry.get("how", ()):
-                self.do(page, step)
+                now = self.do(page, step)
+                if now is not page:
+                    tabs.append(now)
+                page = now
             why = self.wrong(page, entry)
             for a in page.evaluate(LINKS_JS):
                 self.links.setdefault(urldefrag(a)[0], address)
         except Error as e:
             why = str(e).split("\n")[0][:300]
         finally:
-            page.close()
+            for t in tabs:
+                t.close()
         self.log(("ok    " if not why else "WRONG ") + f"{kind} {name}" + (f": {why}" if why else ""))
         return Result(kind, name, not why, why)
 

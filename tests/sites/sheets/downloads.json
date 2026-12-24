@@ -21,7 +21,36 @@
    ]
   }
  ],
- "states": [],
+ "states": [
+  {
+   "id": "take Fractions – worksheet.pdf",
+   "page": "http://downloads.test/again",
+   "must_show": [
+    "Listed again"
+   ],
+   "how": [
+    {
+     "download": "button",
+     "sha256": "f0ab71ae44ebb2bd4074593bb06911ce095723c87b799100a0db20efe5771442",
+     "name": "Fractions – worksheet.pdf"
+    }
+   ]
+  },
+  {
+   "id": "take marks.csv",
+   "page": "http://downloads.test/",
+   "must_show": [
+    "Unit 1"
+   ],
+   "how": [
+    {
+     "download": "#marks",
+     "sha256": "686311e3fbc46689fcd8cc4957c6f54b1b8024308af6ade75aadebcf81334d79",
+     "name": "marks.csv"
+    }
+   ]
+  }
+ ],
  "files": [
   {
    "address": "http://downloads.test/file-download.php?id=1",

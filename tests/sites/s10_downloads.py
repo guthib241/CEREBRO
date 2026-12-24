@@ -1,10 +1,10 @@
-"""downloads.test: files that are counted. The account may download six a day and there are five, so
-anything fetched twice shows up at once."""
-from sites.base import Reply, Site, attachment, page, pack, pdf, saved_file, sheet, word_document
+"""downloads.test: files that are counted. The account may only download so many a day, so
+everything must be fetched once and once only."""
+from sites.base import Reply, Site, attachment, page, pack, pdf, saved_file, sha256, sheet, word_document
 
 SITE = Site("downloads", "http://downloads.test/", ["downloads.test"], "counted downloads: attachments, a pack, a document")
 D = "http://downloads.test"
-ALLOWED = 6
+ALLOWED = 8
 SHEET = pdf("Fractions", "A half is bigger than a third.")
 FILES = {   # address after the host: (name the site gives it, bytes, type)
     "/file-download.php?id=1": ("Fractions \u2013 worksheet.pdf", SHEET, "application/pdf"),
@@ -19,8 +19,8 @@ GUIDE = pdf("Guide for teachers", "Read this first.")
 
 def counted(ask, name):
     """Counts the download. False once today's allowance is gone."""
-    if not ask.headers.get("Range", "bytes=0-").startswith("bytes=0-"):
-        return True                     # the rest of a file already counted
+    if ask.method == "HEAD" or not ask.headers.get("Range", "bytes=0-").startswith("bytes=0-"):
+        return True                     # only a question, or the rest of a file already counted
     ask.count("counted: " + name)
     ask.count("counted downloads")
     return SITE.counts["counted downloads"] <= ALLOWED
@@ -77,6 +77,10 @@ def guide(ask):
 sheet(SITE,
       pages=[{"address": D + "/", "must_show": ["Unit 1", "Guide for teachers"]},
              {"address": D + "/again", "must_show": ["Listed again"]}],
+      states=[{"id": "take " + n, "page": D + on, "must_show": ["Listed again" if on == "/again" else "Unit 1"],
+               "how": [{"download": css, "sha256": sha256(FILES[a][1]), "name": n}]}
+              for a, n, on, css in (("/file-download.php?id=1", FILES["/file-download.php?id=1"][0], "/again", "button"),
+                                    ("/export?what=marks", "marks.csv", "/", "#marks"))],
       files=[saved_file(D + a, b, n, counts=True) for a, (n, b, _) in FILES.items()] + [
           saved_file(D + "/docs/guide.pdf", GUIDE, counts=True)],
       limits=[{"counter": "counted: " + n, "most": 1, "means": f"times {n} was taken from the allowance"}

@@ -252,8 +252,10 @@ def sheet(site, *, sign_in=None, pages=(), states=(), files=(), never=(), gaps=(
     states      [{"id", "page", "how": [steps], "must_show": [...]}]: what appears only after using
                 the page. Each starts from the page freshly opened. "held_is_fine": the engine may
                 refuse the press as long as it says so.
-                Steps: {"press": css}, {"choose": css, "value": v}, {"scroll": "bottom" or css},
-                {"wait_for": words}, {"play": css, "to": seconds}, {"seek": css, "to": seconds}; any may
+                Steps: {"press": css}, {"hover": css}, {"opens": css} (a press that opens a new tab; go on there),
+                {"choose": css, "value": v}, {"scroll": "bottom" or css},
+                {"wait_for": words}, {"play": css, "to": seconds}, {"seek": css, "to": seconds},
+                {"download": css, "sha256": of the file that must arrive, "name": of it}; any may
                 have "times" and "frame" (the host name of the frame to do it in).
     files       [{"address", "name", "bytes", "sha256", "counts": true when a download uses up an
                 allowance}]: must be in the copy byte for byte. "extra": nice to have, only reported.
