@@ -4163,7 +4163,8 @@ class Grabber:
         hdr = f"Referer: {page_url or self.start}\r\nUser-Agent: {self.user_agent}\r\n"
         log("  saving a video stream (this can take a while)")
         p = subprocess.run([self.ffmpeg, "-y", "-loglevel", "error", "-headers", hdr,
-                            *(["-cookies", cookies] if cookies else []), "-i", url, "-c", "copy", "-bsf:a", "aac_adtstoasc", str(tmp)],
+                            *(["-cookies", cookies] if cookies else []),
+                            "-i", url, "-c", "copy", "-bsf:a", "aac_adtstoasc", str(tmp)],
                            capture_output=True, text=True)
         if p.returncode != 0 or not tmp.exists():
             tmp.unlink(missing_ok=True)
