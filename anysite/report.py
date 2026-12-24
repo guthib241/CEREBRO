@@ -23,6 +23,7 @@
     waiting_files(store) -> [{"address", "kind", "label", "page", "size"}]    counted files not saved yet
 
     save_gate(store, gate)                  keep the gate's lists in the copy (the recorder does it at checkpoints)
+    save_proof(store, complete, words=[])   keep what the check with the network cut said, for the report
     remember_person(store, name="", email="")   who is signed in, if the program was told. Kept in the
                                             private folder on this computer, never in the copy
     saw_sign_in(store, body, content_type)  the same, taken from a sign-in form that was sent
@@ -44,7 +45,7 @@ from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
 from . import canon, search
-from .gate import address_writes, clean_address, kind_of
+from .gate import DOWNLOADISH, FILE_PARAM, PAGE_EXT, address_writes, clean_address, kind_of
 from .store import FOLDER, Store, page_name
 from .wire import header, quiet
 
@@ -94,6 +95,11 @@ def save_gate(store, gate):
     ledger = getattr(gate, "ledger", None)
     if ledger is not None:
         store.set_meta("allowance", json.dumps({"limit": ledger.limit, "period": ledger.period}))
+
+
+def save_proof(store, complete, words=()):
+    """Keep what the check of the copy (prove) said, so that the report can say it too."""
+    store.set_meta("proof", json.dumps({"complete": bool(complete), "when": time.strftime("%d %b %Y %H:%M"), "words": list(words)}))
 
 
 def _gate_rows(store, name):
@@ -160,7 +166,7 @@ def saved_files(store):
         headers = json.loads(r["headers"] or "[]")
         name = search.file_name(r["address"], headers) or urlsplit(r["address"]).hostname or r["address"]
         out.append({"kind": file_kind(r["address"], headers, r["resource_type"]), "name": name, "address": r["address"],
-                    "page": r["page"], "size": r["size"]})
+                    "page": r["page"] if r["page"] != page_name(r["address"]) else "", "size": r["size"]})
     return sorted(out, key=lambda f: KIND_ORDER.index(f["kind"]))
 
 
@@ -243,6 +249,8 @@ def not_saved(store, deep=False):
     def what(address, resource_type=""):
         if resource_type == "document" or page_name(address) in titles:
             return "page"
+        if not resource_type and os.path.splitext(urlsplit(address).path)[1].lower() in PAGE_EXT and not _link_kind(address):
+            return "page"
         return {"documents": "document", "videos": "video", "audio": "audio", "stream": "video"}.get(kind_of(address, resource_type)) or \
             {"image": "picture", "stylesheet": "style", "script": "script", "font": "font", "fetch": "data", "xhr": "data",
              "eventsource": "live stream", "websocket": "live connection"}.get(resource_type, "file")
@@ -286,7 +294,10 @@ def not_saved(store, deep=False):
                 key="damaged " + sha)
     for x in _never_opened(store, good):
         if not x["kind"] and not x["writes"]:
-            add("unopened", "page", x["address"], x["page"], "It was linked and never opened.", key=x["key"])
+            add("unopened", what(x["address"]), x["address"], x["page"], "It was linked and never opened.", key=x["key"])
+    linked = {canon.canonical_key("GET", x["address"]): x["page"] for x in search.links(store)}
+    for x in out:
+        x["page"] = x["page"] or linked.get(canon.canonical_key("GET", x["address"]), "")
     order = list(GROUPS)
     out.sort(key=lambda x: order.index(x["group"]))
     return out, unimportant
@@ -302,8 +313,17 @@ def _never_opened(store, good):
         key = canon.canonical_key("GET", x["address"])
         if _site(x["address"]) in hosts and key not in known:
             known.add(key)
-            out.append({**x, "key": key, "kind": kind_of(x["address"]), "writes": address_writes(x["address"])})
+            out.append({**x, "key": key, "kind": _link_kind(x["address"]), "writes": address_writes(x["address"])})
     return out
+
+
+def _link_kind(address):
+    """The kind of file a link leads to, as the gate sees it; None for a page."""
+    p = urlsplit(address)
+    there = p.path + ("?" + p.query if p.query else "")
+    if os.path.splitext(p.path)[1].lower() in PAGE_EXT and (DOWNLOADISH.search(there) or FILE_PARAM.search(there)):
+        return "documents"
+    return kind_of(address)
 
 
 def _site(address):
@@ -615,7 +635,9 @@ def collect(store, ledger=None, limit=None, period=None, deep=False):
     search.index_saved(store)
     missing, unimportant = not_saved(store, deep)
     live, silent = needs_live(store)
-    return {"pages": saved_pages(store), "files": saved_files(store), "not_saved": missing, "unimportant": unimportant,
+    not_there = {page_name(x["address"]) for x in missing if not x["partly"]}
+    pages = [p for p in saved_pages(store) if p["address"] not in not_there]
+    return {"pages": pages, "proof": json.loads(store.get_meta("proof") or "null"), "files": saved_files(store), "not_saved": missing, "unimportant": unimportant,
             "needs_live": live, "silent": silent, "estimate": estimate(store, ledger, None, limit, period),
             "personal": personal_data(store), "folder": str(store.save),
             "recorded": store.environment().get("capture_time")}
@@ -706,11 +728,11 @@ main{max-width:1000px;margin:0 auto;padding:48px 28px 96px}h1{font-size:36px;lin
 h2{font-size:21px;margin:44px 0 4px}h3{font-size:16px;margin:24px 0 2px}p{margin:6px 0}.sub{color:var(--soft)}
 a{color:var(--link)}.card{background:var(--card);border-radius:14px;box-shadow:0 0 0 1px var(--line);margin:12px 0;overflow:hidden}
 .warn{background:var(--warn);box-shadow:0 0 0 1px var(--warnline);padding:14px 20px;border-radius:14px;margin:24px 0}.warn h2{margin:0 0 4px}
-.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:24px 0;padding:0;list-style:none}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin:24px 0;padding:0;list-style:none}
 .facts li{background:var(--card);border-radius:14px;box-shadow:0 0 0 1px var(--line);padding:14px 18px;color:var(--soft)}
 .facts b{display:block;font-size:26px;color:var(--text)}.facts .bad b{color:var(--bad)}.facts .ok b{color:var(--ok)}
 table{width:100%;border-collapse:collapse}th{font-size:12px;color:var(--soft);text-align:left;padding:11px 20px 8px}
-td{padding:9px 20px;border-top:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}.n{text-align:right;white-space:nowrap}
+td{padding:9px 20px;border-top:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}.n{text-align:right;white-space:nowrap}td:first-child{min-width:5.5em}
 td small{display:block;color:var(--soft)}details{margin:12px 0}summary{cursor:pointer;color:var(--link)}
 @media (max-width:640px){main{padding:28px 14px 64px}td,th{padding-left:12px;padding-right:12px}}"""
 _MOST = 300                  # rows of one table in the page; the rest is in the CSV
@@ -754,6 +776,11 @@ def _html(facts):
     out.append(f"<ul class=facts><li><b>{len(facts['pages']):,}</b>pages saved</li><li><b>{states:,}</b>presses recorded on them</li>"
                f"<li><b>{len(files):,}</b>documents, videos and sound files</li><li><b>{_size(sum(f['size'] for f in facts['files']))}</b>in all</li>"
                f"<li class={'bad' if lost else 'ok'}><b>{len(lost):,}</b>not saved</li><li><b>{len(controls):,}</b>things that need the live site</li></ul>")
+    if facts["proof"]:
+        x = facts["proof"]
+        out.append(f"<p><b>{'Checked and complete.' if x['complete'] else 'Checked, and not complete.'}</b> <span class=sub>On {e(x['when'])} the copy was "
+                   "opened with the network cut and compared with the recording.</span></p>" + (
+                       "<ul>" + "".join(f"<li>{e(str(w))}</li>" for w in x["words"][:50]) + "</ul>" if x["words"] else ""))
     est = facts["estimate"]
     if est["count"]:
         out.append("<h2>Still to download</h2>" + "".join(f"<p>{e(w)}</p>" for w in est["words"]))
@@ -805,7 +832,7 @@ def _csv(facts):
         w.writerow([("'" + c if isinstance(c, str) and c[:1] in ("=", "+", "-", "@", "\t") else c) for c in cells])
 
     def mb(size):
-        return round(size / 1e6, 3) if size else ""
+        return max(round(size / 1e6, 3), 0.001) if size else ""
 
     for p in facts["pages"]:
         row("Saved", "Page", p["title"], p["address"], "", "", "", "")

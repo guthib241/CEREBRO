@@ -270,8 +270,8 @@ PAGE_EXT = {"", ".html", ".htm", ".shtml", ".xhtml", ".php", ".php3", ".php5", "
             ".cgi", ".pl", ".do", ".action", ".dll", ".nsf"}
 # An address that names a download without a file ending.
 DOWNLOADISH = re.compile(
-    r"/downloads?(/|$)|[?&](download|dl|export)=|[?&]format=(pdf|docx?|pptx?|xlsx?|csv|zip)\b|/export(/|$)|/attachments?/[^/]+|"
-    r"/zip(/|$)|/pdf(/|$)|/docx?(/|$)|/pptx?(/|$)|/[^/?#]*(download|getfile|get-file|get_file|fetchfile)[^/?#]*(\.\w+)?(\?|$)|"
+    r"/downloads?(/|\?|$)|[?&](download|dl|export)=|[?&]format=(pdf|docx?|pptx?|xlsx?|csv|zip)\b|/export(/|\?|$)|/attachments?/[^/]+|"
+    r"/zip(/|\?|$)|/pdf(/|\?|$)|/docx?(/|\?|$)|/pptx?(/|\?|$)|/[^/?#]*(download|getfile|get-file|get_file|fetchfile)[^/?#]*(\.\w+)?(\?|$)|"
     r"/(get|fetch|serve|open)[-_]?(file|attachment|document)s?(/|$|\?)|"
     r"[?&]download_id=", re.I)
 FILE_PARAM = re.compile(r"[?&](file|fileid|file_id|attachment|attachment_id|docid|doc_id)=", re.I)

@@ -170,6 +170,8 @@ check("zoe.marsh" not in text + table and "Marsh" not in text + table and "z****
 rows = list(csv.DictReader(table.splitlines()))
 check({"Saved", "Not saved", "Partly saved", "Still to download", "Needs the live site", "Personal data"} == {r["Part"] for r in rows}, "the table has every part", {r["Part"] for r in rows})
 check(any(r["Name"] == "Fractions \u2013 sheet.pdf" and r["Type"] == "PDF documents" for r in rows), "files carry the name the site gives them")
+check(S + "/none" not in [p["address"] for p in facts["pages"]] and S + "/lesson-404" in [p["address"] for p in facts["pages"]],
+      "a page that says it is not there is not counted as saved, a lesson about it is")
 check(all(x in " ".join(report.in_words(facts)) for x in ("NOT SAVED", "Not on the site any more", "BEFORE YOU SHARE")), "the short version says the same")
 
 
@@ -190,9 +192,11 @@ class Balanced(HTMLParser):
 b = Balanced()
 b.feed(text)
 check(not b.bad and not b.open, "the page is well formed", (b.bad, b.open))
+report.save_proof(s, False, ["One picture is <missing>."])
 s.add_page(S + "/x", '=cmd|"<script>alert(1)</script>')
 facts = report.write_report(s)
 check("<script" not in facts["html"].read_text("utf-8") and '"\'=cmd' in facts["csv"].read_text("utf-8-sig"), "titles can't run as scripts or formulas")
+check("One picture is &lt;missing&gt;." in facts["html"].read_text("utf-8"), "the result of the check is in the report")
 sha = s.one("SELECT body FROM exchanges WHERE address LIKE '%f?id=1'")
 s.checkpoint()
 s.body_path(sha).write_bytes(b"%PDF")
@@ -303,6 +307,7 @@ def browser_part(port):
     from anysite.replay_core import answer_from_store, context_options
     from anysite.wire import launch_browser
     from sites.server import Ground
+
     with Ground(port=port) as ground, sync_playwright() as pw:
         os.environ["CEREBRO_HOST_RULES"] = ground.rules
         for name in ("plain", "soft", "downloads", "hidden", "strict"):
@@ -363,6 +368,7 @@ def browser_part(port):
 
 
 def panel_part(pw, folder, sheet, launch_browser, context_options, answer_from_store):
+    from sites.walk import WORDS_JS
     with Store(folder) as store:
         browser = launch_browser(pw, headless=True, offline=True)
         try:
@@ -372,7 +378,7 @@ def panel_part(pw, folder, sheet, launch_browser, context_options, answer_from_s
             p = context.new_page()
             trouble = []
             p.on("pageerror", lambda e: trouble.append(str(e)))
-            p.on("console", lambda m: trouble.append(m.text) if m.type == "error" and re.search("policy|trusted", m.text, re.I) else None)
+            p.on("console", lambda m: trouble.append(m.text) if m.type == "error" and re.search("refused|violates|requires", m.text, re.I) else None)
             p.goto(sheet["start"], wait_until="load")
             p.wait_for_timeout(300)
             trouble.clear()
@@ -393,7 +399,7 @@ def panel_part(pw, folder, sheet, launch_browser, context_options, answer_from_s
             p.keyboard.press("Enter")
             try:
                 p.wait_for_url(lambda u: search.page_name(u) == wanted["open"], timeout=8000)
-                p.wait_for_function("w => document.body.innerText.includes(w)", arg=target["must_show"][0], timeout=8000)
+                p.wait_for_function(f"w => ({WORDS_JS})().includes(w)", arg=target["must_show"][0], timeout=8000)
                 ok = True
             except Exception as e:
                 ok = str(e).split("\n")[0]
