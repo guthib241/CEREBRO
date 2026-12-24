@@ -38,13 +38,14 @@ import concurrent.futures
 import hashlib
 import json
 import re
+import sys
 import time
 from types import SimpleNamespace
 from urllib.parse import urljoin, urlsplit
 
 import requests
 
-from . import canon
+from . import canon, report, search
 from .store import page_name
 from .wire import SAY_JS, RedirectTap, header, host_rules, one_line_headers, quiet, reach, stub_page
 
@@ -161,7 +162,7 @@ class Recorder:
         whole_file(asked) -> True/False/None may say that a request is for a big file (media.py)."""
         self.context, self.store, self.gate = context, store, gate
         self.verify, self.timeout, self.whole_file = verify, timeout, whole_file
-        self.press, self.around, self.held = None, None, None      # the press under way, and the gate's record of it
+        self.press, self.pressed, self.around, self.held = None, None, None, None      # the press under way, and the gate's record of it
         self.visit = int(store.one("SELECT max(visit) FROM exchanges") or 0)
         self.busy, self.last_busy = {}, {}         # page -> requests under way, and when the last one ended
         self.visits, self.document = {}, {}        # page -> number of its present visit, its loaded document
@@ -189,6 +190,9 @@ class Recorder:
     def on_page(self, address, title="", how="", came_from="", note=""):
         """A page has been opened and has settled."""
         doc = next((d for p, d in self.document.items() if quiet(lambda p=p: page_name(p.url)) == page_name(address)), "")
+        page = next((p for p in self.context.pages if page_name(p.url) == page_name(address)), None)
+        if page is not None:
+            self._aside(search.note_page, self.store, page)
         return self.store.add_page(address, title, how, came_from, doc, note)
 
     def note_press(self, page, control, label=""):
@@ -197,6 +201,9 @@ class Recorder:
         if self.press:
             self.press_done()
         address = page if isinstance(page, str) else page.url
+        self.pressed = None if isinstance(page, str) else (page, label)
+        if self.pressed:
+            self._aside(search.note_page, self.store, page, once=True)
         self.press = self.store.add_press(address, control, label, state="started", visit=self.visit)
         if not isinstance(page, str) and hasattr(self.gate, "pressing"):
             self.around = self.gate.pressing(page, label)
@@ -209,6 +216,8 @@ class Recorder:
         number, around = number or self.press, self.around
         if number:
             self.store.update_press(number, changed, state)
+        if self.press and self.pressed and state == "done":
+            self._aside(search.note_press, self.store, *self.pressed, self.press)
         self.press = self.around = None
         if around is not None:
             around.__exit__(None, None, None)
@@ -236,13 +245,24 @@ class Recorder:
         for stream in list(self.streams.values()):
             self._save_stream(stream)
         self._snapshot_storage()
+        self._aside(search.index_saved, self.store)
+        self._aside(report.save_gate, self.store, self.gate)
         return self.store.checkpoint(final=final)
+
+    def _aside(self, call, *args, **more):
+        """Work for the search and the report. It never stops the recording, but it does not fail in silence."""
+        try:
+            return call(*args, **more)
+        except Exception as e:
+            if not self.closed:
+                print(f"(search and report: {_first_line(e) or type(e).__name__})", file=sys.stderr)
 
     def close(self):
         """Finish the recording. The context stays open but can reach nothing any more; close it yourself."""
         if self.closed:
             return []
         left = self.checkpoint(final=True)
+        self._aside(report.write_report, self.store, getattr(self.gate, "ledger", None))
         self.closed = True
         self.pool.shutdown(wait=False, cancel_futures=True)
         return left
@@ -496,6 +516,7 @@ class Recorder:
     def _keep(self, asked, page, status, headers, body, sha, state, source="site"):
         if not asked.keep:                         # signing in: the page gets the answer, the copy does not
             self.store.note_secrets(asked.headers, headers, body)
+            self._aside(report.saw_sign_in, self.store, asked.body, asked.content_type)
             self.store.refuse(asked.method, asked.address, "Part of signing in. It worked, and was not kept.", asked.page,
                               "sign-in", asked.press, asked.body, asked.content_type)
             return None
