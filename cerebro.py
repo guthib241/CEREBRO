@@ -65,7 +65,7 @@ from collections import Counter, deque
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import parse_qs, parse_qsl, quote, unquote, urldefrag, urlencode, urljoin, urlparse
+from urllib.parse import parse_qs, parse_qsl, quote, quote_plus, unquote, urldefrag, urlencode, urljoin, urlparse
 
 import requests
 from playwright.sync_api import TimeoutError as PWTimeout
@@ -429,6 +429,13 @@ SENSITIVE_URL = re.compile(
     r"(^|/)(auth|oauth2?|login|logout|signin|sign-in|signout|sign-out|sso|saml|token|tokens|"
     r"refresh|csrf|password|credentials?)(/|$|\?|\.)|[?&](token|access_token|id_token|code|"
     r"password)=|/(me|whoami|current-?user)(/|$|\?)", re.I)
+# The parts of an address that can be a sign-in: their values are blanked in the network log.
+SECRET_PARAM = re.compile(
+    r"([?&#;](?:[\w.\-\[\]]*token|code|jwt|auth|authorization|session|session[-_]?id|sid|phpsessid|"
+    r"jsessionid|api[-_]?key|pw|pwd|pass|passwd|[\w.\-\[\]]*password)=)[^&#;]+", re.I)
+# A sent form or message with a password field in it.
+PASSWORD_FIELD = re.compile(
+    r"passw(or)?d|passwort|passphrase|contrase|mot_?de_?passe|(^|[^a-z])(pwd|pass|pw)[\"'\]\\]*\s*([=:]|\r?\n)", re.I)
 SOURCE_TYPES = {"document", "stylesheet", "script", "xhr", "fetch", "font", "manifest",
                 "texttrack", "eventsource", "other"}
 
@@ -1284,6 +1291,16 @@ class SignInAgain(Exception):
 # The username and password: kept in memory only while the agent runs (so it can sign in
 # again by itself in the night), never written to a file.
 CREDS = {}
+
+
+def holds_password(body):
+    """Does what the browser sent hold a password (a password field, or yours, however written)?"""
+    if PASSWORD_FIELD.search(body) or PASSWORD_FIELD.search(unquote(body)):
+        return True
+    for pw in {CREDS.get("pw"), os.environ.get("SITE_PASS")} - {None, ""}:
+        if any(w in body for w in (pw, quote(pw), quote(pw, safe=""), quote_plus(pw), json.dumps(pw)[1:-1])):
+            return True
+    return False
 
 
 def _enter(prompt):
@@ -2489,6 +2506,9 @@ class Grabber:
         self.session_file = (private_dir() / "logins"
                              / f"{safe_name(self.host, 60)}-{short_hash(str(self.out), 10)}.json")
         self.move_old_login()
+        # working files that can hold the login (cookies, the browser's cache): in the private folder too
+        self.private_tmp = private_dir() / "tmp" / short_hash(str(self.out), 10)
+        self.sweep_private()
         self.ffmpeg = shutil.which("ffmpeg")
         self.started = time.monotonic()
         self.http = requests.Session()
@@ -2993,16 +3013,26 @@ class Grabber:
            solve a captcha in the browser window. (Enter starts it at once, if you like.)
         Later in a run (again=True) it signs in by itself; only if the site wants something it
         can't do (a code, a captcha) does it need you."""
+        mark = len(self.responses)
+        try:
+            self.login_steps(page, again)
+        finally:                                        # what you signed in with is not part of any page
+            self.drop.append((mark, len(self.responses)))
+
+    def login_steps(self, page, again):
         target = self.a.login_url or self.start
         if self.has_site_cookies(page.context) and (not self.a.relogin or getattr(self.a, "relogin_auto", False)):
             try:
                 if not self.start_shows_sign_in(page):
                     log("Still signed in - carrying on.")
+                    if not self.flags.get("signed_in_page"):
+                        self.note_signed_in_page(page)
                     self.save_session(page.context)
                     return
             except Exception:  # noqa: BLE001
                 pass
         log(f"Opening {target}")
+        page._sg_form = None                            # where a sign-in form was seen: nowhere yet
         for attempt in range(1, 5):
             try:
                 page.goto(target, wait_until="domcontentloaded", timeout=90000)
@@ -3060,6 +3090,7 @@ class Grabber:
             u = page.url
             if self.in_scope(u) and not AUTH_FLOW_PATH.search(urlparse(u).path or ""):
                 self.flags["signed_in_page"] = u
+                self.flags["signed_in_sure"] = not self.shows_signed_out(page)
         except Exception:  # noqa: BLE001
             pass
 
@@ -3081,15 +3112,29 @@ class Grabber:
         /log-?out|sign-?out|log_out|sign_out|logoff|action=logout/i.test(e.getAttribute('href') || '') ||
         OUT.test((e.textContent || '').slice(0, 40))) ||
         !!document.querySelector('form[action*="logout" i], form[action*="sign_out" i], form[action*="signout" i]');
-      return {pw, code, user, captcha, logout};
+      const IN = /^\s*((member(s)?|student|teacher|customer)?\s*(log\s?in|sign\s?in|log\s?on)(\s+here)?|account\s+log\s?in)\s*$/i;
+      const signin = [...document.querySelectorAll('a[href], button, [role=button]')].some(e => vis(e) &&
+        (IN.test((e.textContent || '').slice(0, 60)) || IN.test(e.getAttribute('aria-label') || '') ||
+         /(^|\/)(wp-login\.php|log[-_]?in|sign[-_]?in)\/?([?#].*)?$/i.test(e.getAttribute('href') || '')));
+      return {pw, code, user, captcha, logout, signin};
     }"""
+
+    def shows_signed_out(self, page):
+        """Does this page show you're signed out: a password box, a sign-in address, or a
+        'Log in' link and no 'Log out'?"""
+        try:
+            f = page.main_frame.evaluate(self.SIGNIN_JS) or {}
+            return bool(f.get("pw") or AUTH_FLOW_PATH.search(urlparse(page.url).path or "")
+                        or (f.get("signin") and not f.get("logout")))
+        except Exception:  # noqa: BLE001
+            return False
 
     def sign_in_state(self, page, target):
         """Where the sign-in stands, from what the browser shows (it changes nothing):
         'in' (signed in), 'out' (a sign-in form), 'busy' (a code, a captcha, another site's
         sign-in, a page on its way) or 'unknown'."""
         try:
-            f = {"pw": False, "code": False, "user": False, "captcha": False, "logout": False}
+            f = {"pw": False, "code": False, "user": False, "captcha": False, "logout": False, "signin": False}
             for fr in [page.main_frame] + [x for x in page.frames if x is not page.main_frame][:8]:
                 try:
                     got = fr.evaluate(self.SIGNIN_JS) or {}
@@ -3098,12 +3143,13 @@ class Grabber:
                         return "busy"                   # it's loading the next page
                     continue
                 for k in f:
-                    f[k] = f[k] or bool(got.get(k)) if (k != "logout" or fr is page.main_frame) else f[k]
+                    f[k] = f[k] or bool(got.get(k)) if (k not in ("logout", "signin") or fr is page.main_frame) else f[k]
             u = urlparse(page.url)
         except Exception:  # noqa: BLE001
             return "busy"
         host, path = (u.netloc or "").lower(), u.path or "/"
         if f["pw"]:
+            page._sg_form = path
             return "out"
         if f["code"] or (f["captcha"] and (f["user"] or AUTH_FLOW_PATH.search(path))):
             return "busy"
@@ -3113,8 +3159,13 @@ class Grabber:
             return "in"
         if AUTH_FLOW_PATH.search(path):
             return "out" if f["user"] else "busy"
-        if path.rstrip("/") != (urlparse(target).path or "/").rstrip("/"):
-            return "in"                                 # it left the sign-in page for the site
+        tpath, form = urlparse(target).path or "/", getattr(page, "_sg_form", None)
+        if path.rstrip("/") != tpath.rstrip("/"):
+            if f["signin"] and not (form or self.a.login_url or AUTH_FLOW_PATH.search(tpath)):
+                return "unknown"                        # a members' page that sent a visitor to the public
+            return "in"                                 # home page - or it left the sign-in page for the site
+        if form and form.rstrip("/") != path.rstrip("/") and not f["user"] and not f["signin"]:
+            return "in"                                 # back from the sign-in page, where it had sent you
         return "out" if f["user"] else "unknown"
 
     def wait_for_sign_in(self, page, target, seconds=None, quiet=False):
@@ -3200,13 +3251,32 @@ class Grabber:
         if AUTH_FLOW_PATH.search(sp) or (self.a.login_url and (urlparse(self.a.login_url).path or "/").rstrip("/") == sp):
             check = self.flags.get("signed_in_page") or self.start    # the start page is a sign-in page
         try:
+            page._sg_form = None
             page.goto(check, wait_until="domcontentloaded", timeout=60000)
             self.settle(page)
             if self.sign_in_state(page, check) == "out":
                 return True
             u = urlparse(page.url)
-            return (u.path or "/").rstrip("/") != (urlparse(check).path or "/").rstrip("/") \
-                and bool(AUTH_FLOW_PATH.search(u.path or ""))
+            if (u.path or "/").rstrip("/") == (urlparse(check).path or "/").rstrip("/"):
+                return False
+            good = self.flags.get("signed_in_page")     # sent to a page with a 'Log in' link, and not the
+            return bool(AUTH_FLOW_PATH.search(u.path or "")) or (     # one you get when signed in
+                self.shows_signed_out(page) and not (good and self.same_page(page.url, good)))
+        finally:
+            self.drop.append((mark, len(self.responses)))      # not part of any page
+
+    def login_ran_out(self, page):
+        """A page was refused, or led to one with a 'Log in' link: has the login run out? Looks
+        again at a page that showed you signed in (it presses nothing)."""
+        if not self.flags.get("signed_in_sure"):
+            return False                                # nothing to compare with
+        mark = len(self.responses)
+        try:
+            page.goto(self.flags["signed_in_page"], wait_until="domcontentloaded", timeout=60000)
+            self.settle(page)
+            return self.shows_signed_out(page)
+        except Exception:  # noqa: BLE001
+            return False
         finally:
             self.drop.append((mark, len(self.responses)))      # not part of any page
 
@@ -3316,6 +3386,7 @@ class Grabber:
                 pass
             self.press_sign_in(pw_box, "fill", pw, timeout=8000)
             before = page.url
+            page._sg_form = urlparse(before).path or "/"
             self.press_sign_in(pw_box, "enter")
             page.wait_for_timeout(2500)
             try:
@@ -3343,6 +3414,12 @@ class Grabber:
             return page.locator("input[type=password]:visible").count() > 0
         except Exception:  # noqa: BLE001
             return False
+
+    def sent_to_public_page(self, page, url):
+        """Signed out, some sites show no sign-in form: they send you to their public home page.
+        Another address than asked for, with a 'Log in' link - although you were signed in."""
+        return (bool(self.flags.get("signed_in_sure")) and not self.same_page(page.url, url)
+                and self.shows_signed_out(page))
 
     # ---------- getting everything onto the page ----------
     def settle(self, page):
@@ -4067,7 +4144,7 @@ class Grabber:
     def sync_cookies(self, context):
         jar = requests.cookies.RequestsCookieJar()
         for c in context.cookies():
-            jar.set(c["name"], c["value"], domain=c["domain"], path=c["path"])
+            jar.set(c["name"], c["value"], domain=c["domain"], path=c["path"], secure=bool(c.get("secure")))
         self.http.cookies = jar               # one swap: downloads in flight keep the old jar
 
     def file_for(self, url):
@@ -4292,9 +4369,11 @@ class Grabber:
             yd = self.get_ytdlp()
         except Exception:  # noqa: BLE001
             yd = None
+        played_from = [url, r.url] + [urljoin(r.url, m.strip()) for m in re.findall(
+            r'^[^#\s<]\S*|(?<=URI=")[^"]+|(?<=<BaseURL>)[^<]+', body, re.M)]
         if yd is not None:
             try:
-                f = self.stream_with_ytdlp(yd, url, page_url)
+                f = self.stream_with_ytdlp(yd, url, page_url, played_from)
                 res = self.register_file(f, folder, "videos", name, page_url)
                 self.keep_captions(f.parent, self.out / res["path"])
                 shutil.rmtree(f.parent, ignore_errors=True)
@@ -4307,12 +4386,11 @@ class Grabber:
         if not self.ffmpeg:
             raise RuntimeError("video stream found but ffmpeg is not installed")
         tmp = self.tmp_dir / f"{uuid.uuid4().hex}.mp4"
-        cookie = "; ".join(f"{c.name}={c.value}" for c in self.http.cookies)
+        cookies = self.ffmpeg_cookies(played_from)
         hdr = f"Referer: {page_url or self.start}\r\nUser-Agent: {self.user_agent}\r\n"
-        if cookie:
-            hdr += f"Cookie: {cookie}\r\n"
         log("  saving a video stream (this can take a while)")
         p = subprocess.run([self.ffmpeg, "-y", "-loglevel", "error", "-headers", hdr,
+                            *(["-cookies", cookies] if cookies else []),
                             "-i", url, "-c", "copy", "-bsf:a", "aac_adtstoasc", str(tmp)],
                            capture_output=True, text=True)
         if p.returncode != 0 or not tmp.exists():
@@ -4320,19 +4398,77 @@ class Grabber:
             raise RuntimeError("ffmpeg failed: " + p.stderr[-300:])
         return self.register_file(tmp, folder, "videos", name, page_url)
 
-    def cookie_jar(self):
-        """The site's login as a cookie file for the video downloader; deleted right after use."""
-        jar = self.tmp_dir / f"cookies-{uuid.uuid4().hex[:6]}.txt"
+    def ffmpeg_cookies(self, urls):
+        """The cookies as ffmpeg takes them: each one only for the host it belongs to."""
+        lines = {}
+        for u in urls:
+            pu = urlparse(u or "")
+            host = re.sub(r":80$" if pu.scheme == "http" else r":443$", "", pu.netloc.rpartition("@")[2])
+            if not u.startswith("http") or not host:
+                continue
+            try:
+                got = requests.cookies.get_cookie_header(self.http.cookies, requests.Request("GET", u).prepare())
+            except Exception:  # noqa: BLE001
+                continue
+            for pair in (got or "").split("; "):
+                if "=" in pair:
+                    lines[f"{pair}; path=/; domain={host};"] = True
+        return "\n".join(lines)
+
+    def sweep_private(self):
+        """What a stopped run left behind that could hold a login: its cookie files and the browser's
+        cache, in the private folder - and in the copy's folder, where older versions had them."""
+        shutil.rmtree(self.private_tmp, ignore_errors=True)
+        shutil.rmtree(self.tmp_dir / "browser" / "cache", ignore_errors=True)
+        old = time.time() - 6 * 3600                    # another copy may be running right now: only
+        mine = list(self.tmp_dir.glob("cookies-*.txt"))       # what is old is taken from the others
+        for f in mine + list(self.private_tmp.parent.glob("*/cookies-*.txt")):
+            try:
+                if f in mine or f.stat().st_mtime < old:
+                    f.unlink()
+            except OSError:
+                pass
+
+    def cookies_for(self, urls):
+        """The cookies the video downloader needs for these addresses, and no others: those of their
+        hosts - for the site's own, all the site's cookies (its player may ask another of its hosts)."""
+        hosts = set()
+        for u in urls:
+            h = (urlparse(u or "").hostname or "").lower()
+            if h:
+                parts = h.split(".")
+                two = len(parts) > 2 and len(parts[-1]) == 2 and re.fullmatch(r"co|com|org|net|ac|edu|gov", parts[-2])
+                base = h if re.fullmatch(r"[\d.]+", h) else ".".join(parts[-3 if two else -2:])
+                hosts |= {h, base, f"www.{base}"}
+        if hosts & {"youtu.be", "youtube-nocookie.com"}:
+            hosts |= {"youtube.com", "www.youtube.com"}
+        own = {h.split(":")[0].lower() for h in self.allowed_hosts}
+        if hosts & own:
+            hosts |= own
+
+        def belongs(c):
+            d = (c.domain or self.host.split(":")[0]).lower()
+            return d.lstrip(".") in hosts or (d.startswith(".") and any(h.endswith(d) for h in hosts))
+        return [c for c in self.http.cookies if belongs(c)]
+
+    def cookie_jar(self, *urls):
+        """The login for these addresses as a cookie file for the video downloader: in the private
+        folder, never in the copy's; deleted right after use."""
+        cookies = self.cookies_for(urls)
+        if not cookies:
+            return None
+        jar = self.private_tmp / f"cookies-{uuid.uuid4().hex[:6]}.txt"
         try:
-            with open(jar, "w", encoding="utf-8") as f:
+            self.private_tmp.mkdir(parents=True, exist_ok=True)
+            with open(os.open(jar, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as f:
                 f.write("# Netscape HTTP Cookie File\n")
-                for c in self.http.cookies:
+                for c in cookies:
                     f.write("\t".join([c.domain or self.host, "TRUE" if (c.domain or "").startswith(".") else "FALSE",
                                        c.path or "/", "TRUE" if c.secure else "FALSE", str(int(c.expires or 0)),
                                        c.name, c.value or ""]) + "\n")
-            os.chmod(jar, 0o600)
             return jar
         except OSError:
+            jar.unlink(missing_ok=True)
             return None
 
     def video_format(self):
@@ -4376,10 +4512,10 @@ class Grabber:
             first = first and not lang.lower().startswith("en")
         return "".join(out)
 
-    def stream_with_ytdlp(self, yd, url, page_url):
+    def stream_with_ytdlp(self, yd, url, page_url, parts=()):
         work = self.tmp_dir / f"stream-{uuid.uuid4().hex[:8]}"
         work.mkdir(parents=True, exist_ok=True)
-        jar = self.cookie_jar()
+        jar = self.cookie_jar(url, *parts)
         opts = {
             "outtmpl": str(work / "video.%(ext)s"), "quiet": True, "no_warnings": True, "noprogress": True,
             "logger": _Quiet(), "noplaylist": True, "retries": 10, "fragment_retries": 10,
@@ -4401,7 +4537,7 @@ class Grabber:
             raise RuntimeError(re.sub(r"\x1b\[[0-9;]*m", "", str(e)).replace("ERROR: ", "")[:300]) from e
         finally:
             if jar:
-                jar.unlink(missing_ok=True)      # the login never stays in the backup folder
+                jar.unlink(missing_ok=True)
         vids = sorted((f for f in work.iterdir() if f.suffix.lower() in VID_EXT | AUD_EXT | {".ts"}),
                       key=lambda f: f.stat().st_size)
         if not vids:
@@ -7309,7 +7445,10 @@ class Grabber:
         rtype = req.resource_type
         pu = urlparse(u)
         sensitive = bool(SENSITIVE_URL.search(pu.path + ("?" + pu.query if pu.query else "")))
-        row = {"method": req.method, "url": u, "status": r.status, "type": rtype, "content_type": ct}
+        if req.method != "GET" and not sensitive:            # a sign-in form, whatever its address
+            sensitive = bool(AUTH_FLOW_PATH.search(pu.path)) or holds_password(req.post_data or "")
+        row = {"method": req.method, "url": SECRET_PARAM.sub(r"\1[removed]", u), "status": r.status, "type": rtype,
+               "content_type": ct}
         if req.method != "GET" and req.post_data and not sensitive:
             row["request_body"] = req.post_data[:20000]
         self.page_rows.append(row)
@@ -8356,13 +8495,23 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
             if url not in self.page_index and not any(q[0] == url for q in self.queue):
                 self.queue.insert(0, [url, parent, depth])
 
+    def same_as_start(self, resp, url):
+        """Some websites answer every address with one page that builds itself in the browser, and
+        call that answer an error ('403') for all but the start page. It is the page all the same:
+        word for word what the start page sent."""
+        try:
+            return bool(self.flags.get("start_answer")) and hashlib.sha1(resp.body()).hexdigest() == self.flags["start_answer"]
+        except Exception:  # noqa: BLE001
+            return False
+
     def visit(self, page, ctx, url, parent, depth):
         self.responses.clear()
         self.drop, self.click_mark = [], 0
         self.harvested, self.page_rows, self.page_seen, self.page_src_saved = 0, [], set(), False
-        resp = None
+        resp, asked = None, False
         for attempt in range(1, 5):
             NET.ready()
+            self.drop.append((0, len(self.responses)))          # an attempt that failed is not the page
             try:
                 resp = page.goto(url, wait_until="domcontentloaded", timeout=90000)
             except Exception as e:  # noqa: BLE001
@@ -8392,16 +8541,37 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
                     continue
                 self.page_failed(url, parent, depth, f"HTTP {status} (the site had a problem)")
                 return
+            if status >= 400 and not self.same_as_start(resp, url):    # refused: what it shows is not the page
+                self.settle(page)
+                if self.looks_logged_out(page, url):
+                    break                            # it shows a sign-in form: see below
+                if not asked and attempt < 4:
+                    asked = True
+                    if self.login_ran_out(page):
+                        log("  The site logged us out - signing in again.")
+                        self.sign_in_again(page, ctx, url, parent, depth)
+                        continue
+                if attempt < 4:                      # a site's guard often lets you in a moment later
+                    time.sleep(2.0 * attempt)
+                    continue
+                self.page_failed(url, parent, depth, f"HTTP {status} (the site refused to show this page)")
+                return
             break
+        if resp is not None and resp.status == 200 and url == self.start and "start_answer" not in self.flags:
+            try:
+                self.flags["start_answer"] = hashlib.sha1(resp.body()).hexdigest()
+            except Exception:  # noqa: BLE001
+                pass
         ct = (resp.headers.get("content-type") or "") if resp is not None else ""
         if ct and not ct.startswith(("text/html", "application/xhtml", "text/plain")) and kind_of(url, ct):
             self.link_was_shown_file(resp, url, parent, ct)      # a PDF or picture the browser showed
             return
         self.settle(page)
-        if self.looks_logged_out(page, url):         # this page shows a sign-in form
+        if self.looks_logged_out(page, url) or self.sent_to_public_page(page, url):   # it shows a sign-in form
             if not self.start_shows_sign_in(page):   # ...but the login works: only this page asks
+                self.drop.append((0, len(self.responses)))      # the sign-in page is not this page
                 try:
-                    page.goto(url, wait_until="domcontentloaded", timeout=90000)
+                    resp = page.goto(url, wait_until="domcontentloaded", timeout=90000)
                 except Exception:  # noqa: BLE001
                     pass
                 self.settle(page)
@@ -8411,14 +8581,18 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
             else:
                 log("  The site logged us out - signing in again.")
                 self.sign_in_again(page, ctx, url, parent, depth)
+                self.drop.append((0, len(self.responses)))      # the sign-in page is not this page
                 try:
-                    page.goto(url, wait_until="domcontentloaded", timeout=90000)
+                    resp = page.goto(url, wait_until="domcontentloaded", timeout=90000)
                 except Exception:  # noqa: BLE001
                     pass
                 self.settle(page)
                 if self.looks_logged_out(page, url):    # signed in, and this page still asks
                     self.login_wall(url, parent, depth)
                     return
+            if resp is not None and resp.status >= 400 and not self.same_as_start(resp, url):
+                self.page_failed(url, parent, depth, f"HTTP {resp.status} (the site refused to show this page)")
+                return
         final = self.canon(normalize(page.url) or url)
         if strip_frag(final) != strip_frag(url) and self.in_scope(final):   # a redirect: the page is
             with self.qlock:                                                # kept under its own address
@@ -10277,13 +10451,8 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         log(f"Videos from Vimeo, YouTube, Wistia and the like: {len(todo)} to save, {min(3, len(todo))} at a time.")
         with self.lock:
             self.dl_total = getattr(self, "dl_done", 0) + len(todo)
-        jar = self.cookie_jar()                  # the site's login, for players that check it
-        try:
-            with ThreadPoolExecutor(max_workers=3, thread_name_prefix="player") as ex:
-                list(ex.map(lambda it: self.one_player(yd, it, jar), todo))
-        finally:
-            if jar:
-                jar.unlink(missing_ok=True)       # the login never stays in the backup folder
+        with ThreadPoolExecutor(max_workers=3, thread_name_prefix="player") as ex:
+            list(ex.map(lambda it: self.one_player(yd, it), todo))
 
     def wistia_save(self, it, work):
         """A Wistia video the way the Wistia downloaders save it: Wistia's list of the video's files
@@ -10345,7 +10514,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
             pass
         return {"id": vid, "title": (media or {}).get("title") or (seen or {}).get("title") or ""}
 
-    def one_player(self, yd, it, jar):
+    def one_player(self, yd, it):
         if STOP.halt.is_set() or self.limit_hit:
             return
         if not self.reserve_download():
@@ -10363,8 +10532,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         }
         if self.ffmpeg:
             opts["ffmpeg_location"] = self.ffmpeg
-        if jar:
-            opts["cookiefile"] = str(jar)
+        jar = None
         try:
             info, direct = None, ""
             if is_wistia(it["url"]):
@@ -10383,6 +10551,9 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                 if info is not None:
                     break
                 NET.ready()
+                jar = jar or self.cookie_jar(it["url"])     # its login, for players that check it
+                if jar:
+                    opts["cookiefile"] = str(jar)
                 try:
                     with yd.YoutubeDL(opts) as y:
                         info = y.extract_info(it["url"], download=True)
@@ -10435,6 +10606,8 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                 except OSError:
                     pass
         finally:
+            if jar:
+                jar.unlink(missing_ok=True)
             shutil.rmtree(work, ignore_errors=True)
             self.save_state_soon()
 
@@ -10855,12 +11028,17 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
     def open_browser(self, pw, headless, state=None, ua=None):
         """A browser with everything the agent listens to. Returns (browser, context, page)."""
         own = {"executable_path": os.environ["CEREBRO_BROWSER"]} if os.environ.get("CEREBRO_BROWSER") else {}
-        keep = self.tmp_dir / "browser"                  # the browser's downloads and cache: on the website's
-        keep.mkdir(parents=True, exist_ok=True)          # drive, not the system drive, and kept small
+        keep = self.tmp_dir / "browser"                  # the browser's downloads: on the website's drive, not
+        keep.mkdir(parents=True, exist_ok=True)          # the system drive. Its cache can hold the login, so
+        self.private_tmp.mkdir(parents=True, exist_ok=True)      # that is in the private folder, and kept small
+        try:
+            os.chmod(self.private_tmp, 0o700)
+        except OSError:
+            pass
         browser = pw.chromium.launch(
             headless=headless, downloads_path=str(keep / "downloads"),
             args=["--mute-audio", "--autoplay-policy=no-user-gesture-required",
-                  f"--disk-cache-dir={keep / 'cache'}", "--disk-cache-size=268435456", "--media-cache-size=268435456",
+                  f"--disk-cache-dir={self.private_tmp / 'browser'}", "--disk-cache-size=268435456", "--media-cache-size=268435456",
                                      # a hidden or covered window works at full speed
                                      "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
                                      "--disable-backgrounding-occluded-windows"],
@@ -11061,6 +11239,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                     browser.close()
                 except Exception:  # noqa: BLE001
                     pass
+                shutil.rmtree(self.private_tmp, ignore_errors=True)
         saved = {it["path"]: it for it in self.items.values() if it["status"] == "saved" and it.get("path")}
         total = sum(it.get("size") or 0 for it in saved.values()) / 1e9
         wanted = [it for it in self.items.values() if it["status"] not in ("skipped", "not-a-file")]
