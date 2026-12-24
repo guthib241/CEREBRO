@@ -6517,7 +6517,7 @@ class Grabber:
         key = normalize(fsrc) or fsrc
         with self.lock:                              # (kept in memory only: a stopped run leaves no mark)
             busy = self.__dict__.setdefault("_genially_busy", set())
-            if key in busy:
+            if key and key in busy:
                 raise RuntimeError("the same presentation is being saved from another page - next round")
             busy.add(key)
         try:
@@ -8666,7 +8666,9 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
     @staticmethod
     def download_order(it):
         cat = category(it)
-        if (it.get("kind") == "documents" and Grabber.is_pack(it)) or cat == "ZIP packs" or re.search(r"\bpack\b|all resources", it.get("label") or "", re.I):
+        if it.get("kind") == "documents" and Grabber.is_pack(it):      # (one test says what a pack is)
+            return 0
+        if cat == "ZIP packs" or re.search(r"\bpack\b|all resources", it.get("label") or "", re.I):
             return 0
         if cat in DOC_CATS:
             return 1
@@ -9117,7 +9119,8 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         if not (said < words or words < said) or rest & cls.PACK_TELLING or not rest <= about \
                 or not (said & words) - about:
             return 0
-        if any(w.isdigit() for w in rest) and not rest & {"lesson", "unit", "week", "year", "chapter", "module", "topic", "term"}:
+        if any(w.isdigit() for w in rest) and not rest & {
+                "lesson", "unit", "week", "year", "chapter", "module", "topic", "term"}:
             return 0                                      # 'Worksheet 2' is not 'Worksheet'
         return 1
 
@@ -10062,7 +10065,8 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         opts = {
             "outtmpl": str(work / "%(id)s.%(ext)s"), "quiet": True, "no_warnings": True, "noprogress": True,
             "logger": _Quiet(),
-            "noplaylist": True, "playlist_items": "1:2", "match_filter": one_only, "retries": 10, "fragment_retries": 10, "concurrent_fragment_downloads": 4,
+            "noplaylist": True, "playlist_items": "1:2", "match_filter": one_only,
+            "retries": 10, "fragment_retries": 10, "concurrent_fragment_downloads": 4,
             "http_headers": {"Referer": it["page"] or self.start, "User-Agent": self.user_agent},
             "format": self.video_format(),
             "merge_output_format": "mp4", **self.caption_opts(),
