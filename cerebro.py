@@ -8093,7 +8093,7 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
                         self.sign_in_again(page, ctx, url, parent, depth)
                         continue
                 if attempt < 4:                      # a site's guard often lets you in a moment later
-                    time.sleep(3.0 * attempt)
+                    time.sleep(2.0 * attempt)
                     continue
                 self.page_failed(url, parent, depth, f"HTTP {status} (the site refused to show this page)")
                 return
