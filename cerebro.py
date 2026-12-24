@@ -6671,7 +6671,7 @@ class Grabber:
         opened = (it.get("deck") or {}).get("kind") == "button"
         if not slides or (len(slides) < 2 and not opened):
             raise NotAFile("no slides could be stepped through")
-        if len(slides) < 2 and not det:                  # pressed, but no presentation came up: a picture
+        if len(slides) < 2 and not (det.get("kind") or det.get("total")):   # pressed, but no presentation came up: a picture
             why = "pressing it shows no presentation"    # of the page is no presentation, and costs nothing
             raise NoFileButton(why) if it.get("tries", 0) >= 2 else NotAFile(why)
         ident = (slides[0][1] or slides[0][0])[:500]
@@ -8464,20 +8464,18 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
                     self.flags["max_pages_said"] = True
                     log("Reached --max-pages limit.")
                 return None if not self.working and not self.scout_saving else "wait"
-            held = []                        # its source is being read this moment: it may be a file,
-            try:                             # so the next page goes first (never held for long)
-                while self.queue:
-                    url, parent, depth = self.queue.pop(0)
-                    if url in self.page_index or url in self.working or (
-                            self.a.max_depth is not None and depth > self.a.max_depth):
-                        continue
-                    if url != self.start and time.monotonic() - self.scouting.get(url, -1e9) < 60:
-                        held.append([url, parent, depth])
-                        continue
-                    self.working[url] = [url, parent, depth]
-                    return url, parent, depth
-            finally:
-                self.queue[:0] = held
+            held = 0                         # pages left where they are: their source is being read this
+            while held < len(self.queue):    # moment, and may be a file (never held for long)
+                url, parent, depth = self.queue[held]
+                if url != self.start and time.monotonic() - self.scouting.get(url, -1e9) < 60:
+                    held += 1
+                    continue
+                self.queue.pop(held)
+                if url in self.page_index or url in self.working or (
+                        self.a.max_depth is not None and depth > self.a.max_depth):
+                    continue
+                self.working[url] = [url, parent, depth]
+                return url, parent, depth
             if self.working or held or self.scout_saving:
                 return "wait"
             # nothing left and nobody busy: one more go at the pages that couldn't be opened
