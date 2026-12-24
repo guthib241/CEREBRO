@@ -31,6 +31,12 @@ sent. The recorder uses these parts of it:
     gate.pressing(page, label)          around a press, see note_press()
     gate.ledger.commit(ticket, sha256, size), gate.ledger.refund(ticket, why)
 An error inside the gate means that the request is not sent.
+
+SEVERAL PAGES AT ONCE: a press belongs to its page, so each page can have one under way. manners (see
+Traffic in explorer.py) may keep the pace down:
+    manners.before(asked, pause) -> None, or a finished answer (status, headers, body) to use again
+    manners.done(asked)                     the request is over, however it ended
+    manners.after(asked, status, headers, body, sha) -> None, or seconds to wait before asking once more
 """
 import asyncio
 import base64
@@ -156,12 +162,16 @@ class Asked:
 
 
 class Recorder:
-    def __init__(self, context, store, gate=None, verify=True, timeout=90, whole_file=None):
+    def __init__(self, context, store, gate=None, verify=True, timeout=90, whole_file=None, manners=None):
         """verify=False accepts a site with a home-made certificate. timeout: seconds to wait for one answer.
         whole_file(asked) -> True/False/None may say that a request is for a big file (media.py)."""
         self.context, self.store, self.gate = context, store, gate
         self.verify, self.timeout, self.whole_file = verify, timeout, whole_file
-        self.press, self.around, self.held = None, None, None      # the press under way, and the gate's record of it
+        self.press = None                          # the number of the latest press still under way
+        self.sockets_of = {}
+        self.pressing = {}                         # page -> (number, the gate's "with", the gate's record of it)
+        self.opened_by = {}                        # window -> the press that was under way when it opened
+        self.manners = manners
         self.visit = int(store.one("SELECT max(visit) FROM exchanges") or 0)
         self.busy, self.last_busy = {}, {}         # page -> requests under way, and when the last one ended
         self.visits, self.document = {}, {}        # page -> number of its present visit, its loaded document
@@ -176,7 +186,7 @@ class Recorder:
         self.tap = RedirectTap(context, self._hop, prologue=_WORKER_SOCKETS_JS, binding="__cbSay",
                                domains=("Network.eventSourceMessageReceived", "Network.loadingFinished",
                                         "Network.loadingFailed", "Network.responseReceived"), on_message=self._told,
-                               on_new_page=self._environment)      # before the first request, which must say the language
+                               on_new_page=self._ready_page)      # before the first request, which must say the language
         context.on("page", self._new_page)
         for p in context.pages:
             self._new_page(p)
@@ -194,26 +204,42 @@ class Recorder:
     def note_press(self, page, control, label=""):
         """A button is about to be pressed. Everything asked for until press_done() belongs to it.
         Returns its number. page: the Playwright page (an address will do when there is no gate)."""
-        if self.press:
-            self.press_done()
-        address = page if isinstance(page, str) else page.url
-        self.press = self.store.add_press(address, control, label, state="started", visit=self.visit)
-        if not isinstance(page, str) and hasattr(self.gate, "pressing"):
-            self.around = self.gate.pressing(page, label)
-            self.held = self.around.__enter__()
-        return self.press
+        address, key = (page, None) if isinstance(page, str) else (page.url, page)
+        if key in self.pressing:
+            self.press_done(self.pressing[key][0])
+        visit = self.visits.get(page, self.visit) if key else self.visit
+        number = self.store.add_press(address, control, label, state="started", visit=visit)
+        around = held = None
+        if key and hasattr(self.gate, "pressing"):
+            around = self.gate.pressing(page, label)
+            held = around.__enter__()
+        self.pressing[key], self.press = (number, around, held), number
+        return number
 
     def press_done(self, number=None, changed="", state="done"):
         """The press is over and the page has settled. Returns the gate's own record of the press
-        (what it held back), or None."""
-        number, around = number or self.press, self.around
+        (what it held back), or None. Without a number: the latest press."""
+        number = number or self.press
         if number:
             self.store.update_press(number, changed, state)
-        self.press = self.around = None
+        key = next((k for k, p in self.pressing.items() if p[0] == number), "")
+        if key == "":
+            return None
+        _, around, held = self.pressing.pop(key)
+        self.press = max((p[0] for p in self.pressing.values()), default=None)
         if around is not None:
             around.__exit__(None, None, None)
-            return self.held
-        return None
+        return held
+
+    def _press_of(self, page):
+        """The press that a request of this page belongs to, or None."""
+        for key in (page, None):
+            if key in self.pressing:
+                return self.pressing[key][0]
+        if page is None:                           # a window that is just opening, or a service worker
+            return self.press
+        number = self.opened_by.get(page)
+        return number if any(p[0] == number for p in self.pressing.values()) else None
 
     def wait_quiet(self, page, quiet_ms=500, timeout_ms=30000):
         """Wait until the page has asked for nothing for a moment. False when it never stops."""
@@ -253,8 +279,22 @@ class Recorder:
             return
         self.visit += 1
         self.visits[page] = self.visit
+        self.opened_by[page] = self.press
         page.on("framenavigated", self._navigated)
-        page.once("close", lambda *_: [d.pop(page, None) for d in (self.busy, self.last_busy, self.visits, self.document)])
+        page.once("close", lambda *_: [d.pop(page, None) for d in (self.busy, self.last_busy, self.visits, self.document,
+                                                                   self.opened_by, self.sockets_of)])
+        self._sockets_of(page)
+
+    def _sockets_of(self, page):
+        """A socket does not say which page it belongs to, so every page gets a handler of its own. (The
+        one for the whole context stays for a window that opens a socket before this is in place.)"""
+        if page not in self.sockets_of:
+            self.sockets_of[page] = True
+            quiet(page.route_web_socket, re.compile(".*"), lambda ws: self._socket(ws, page))
+
+    def _ready_page(self, page):
+        self._sockets_of(page)
+        self._environment(page)
 
     def _environment(self, page):
         if self.env_done:
@@ -347,7 +387,7 @@ class Recorder:
                 self.visits[page] = self.visit
                 self.document[page] = request.url
         asked = Asked(request.method, request.url, dict(request.headers), quiet(lambda: request.post_data_buffer),
-                     request.resource_type, here, self.press, navigation, worker, "", request)
+                     request.resource_type, here, self._press_of(page), navigation, worker, "", request)
         asked.before = before
         return asked
 
@@ -357,7 +397,7 @@ class Recorder:
         self._begin(page)
         try:
             asked = Asked(hop["method"], hop["address"], hop["headers"], hop["body"], hop["resource_type"],
-                          self._page_address(page), self.press, hop["resource_type"] == "document", False,
+                          self._page_address(page), self._press_of(page), hop["resource_type"] == "document", False,
                           hop["came_from"], hop["request"])
             if asked.navigation and self.document.get(page) and page_name(self.document[page]) == page_name(hop["came_from"]):
                 self.document[page] = asked.page = asked.address
@@ -418,6 +458,21 @@ class Recorder:
         asked.ticket = getattr(d, "ticket", None)
         if asked.resource_type == "eventsource" and page is not None:
             return "browser"
+        return self._paced(asked, lambda: self._ask_site(asked, page))
+
+    def _paced(self, asked, send):
+        """Ask the site, no faster than manners allows."""
+        if self.manners is None:
+            return send()
+        ready = self.manners.before(asked, self._pause)
+        if ready is not None:
+            return ready
+        try:
+            return send()
+        finally:
+            self.manners.done(asked)
+
+    def _ask_site(self, asked, page):
         wants = asked.headers.get("range", "")
         if asked.method == "GET":
             big = self.whole_file(asked) if self.whole_file else None
@@ -474,8 +529,18 @@ class Recorder:
             state = "partial"
             self.store.lose(asked.address, "The site stopped in the middle of its answer.", asked.method, asked.page,
                             asked.resource_type, f"{len(body)} of {want} bytes")
+        if self._again(asked, status, headers, body, None):
+            return self._fetch(asked, page)
         self._keep(asked, page, status, headers, body, None, state)
         return status, headers, body
+
+    def _again(self, asked, status, headers, body, sha):
+        """The site said "too busy, come back later": wait as long as it says. True: ask once more."""
+        wait = self.manners.after(asked, status, headers, body, sha) if self.manners is not None else None
+        if wait is None:
+            return False
+        self._pause(wait)
+        return not self.closed
 
     def _paid(self, asked, sha=None, size=0, why=""):
         """Settle the ticket of a counted download: paid when the file is complete, else given back."""
@@ -542,6 +607,12 @@ class Recorder:
                 self._failed(asked, page, "The file could not be saved whole.", _first_line(e))
             return None
         if fresh:
+            if self._again(asked, status, headers, None, digest):
+                if path is not None:
+                    path.unlink(missing_ok=True)
+                self.whole.pop(name, None)
+                task.kept = None                   # whoever waits for this one asks the browser again
+                return self._whole(asked, page)
             sha = None
             if path is not None:
                 sha = self.store.add_body_file(path, digest)
@@ -641,14 +712,13 @@ class Recorder:
         """Save a big file by its address through the person's own session, asking the gate first.
         Returns the sha256 of the saved file, or None (then it is on the list of what was not saved)."""
         for _ in range(10):
-            asked = Asked("GET", address, {k.lower(): v for k, v in (headers or {}).items()}, None, resource_type, page,
-                          self.press)
+            asked = Asked("GET", address, {k.lower(): v for k, v in (headers or {}).items()}, None, resource_type, page)
             d = self._judge(asked)
             if d is not None and not d.allow:
-                self.store.refuse("GET", address, d.reason, page, getattr(d, "category", ""), self.press)
+                self.store.refuse("GET", address, d.reason, page, getattr(d, "category", ""))
                 return None
             asked.ticket = getattr(d, "ticket", None)
-            got = self._whole(asked, None)
+            got = self._paced(asked, lambda: self._whole(asked, None))
             if got is None:
                 return None
             status, answer, sha, _size = got
@@ -699,7 +769,7 @@ class Recorder:
                 number = self.store.add_exchange("GET", r["url"], 200, [("content-type", "text/event-stream")] + [
                     (k, v) for k, v in r.get("headers", {}).items() if k.lower().startswith("access-control-")], b"",
                     page=address, resource_type="eventsource", body_state="stream", visit=self.visits.get(page, 0),
-                    press=self.press)
+                    press=self._press_of(page))
                 self.streams[key] = {"number": number, "text": [], "saved": 0}
         elif what == "Network.eventSourceMessageReceived" and key in self.streams:
             t = []
@@ -735,10 +805,10 @@ class Recorder:
                 self.store.add_frame(self.worker_sockets[key], m["dir"], data, m.get("ms", 0))
 
     # ------------------------------------------------------------------ sockets
-    def _socket(self, ws):
+    def _socket(self, ws, page=None):
         """A WebSocket of a page: passed on to the site, with every message kept."""
         address, start = ws.url, time.monotonic()
-        page = next((p for p in self.context.pages if self.busy.get(p)), None) or (self.context.pages or [None])[-1]
+        page = page or next((p for p in self.context.pages if self.busy.get(p)), None) or (self.context.pages or [None])[-1]
         here = self._page_address(page)
         number = self.store.add_socket(address, here, visit=self.visits.get(page, 0))
         site = ws.connect_to_server()
@@ -754,7 +824,7 @@ class Recorder:
                 except Exception as e:
                     ok, why = False, f"the safety check itself failed ({_first_line(e)})"
                 if not ok:
-                    self.store.refuse("SOCKET", address, why, here, data[:200] if isinstance(data, str) else "", self.press)
+                    self.store.refuse("SOCKET", address, why, here, data[:200] if isinstance(data, str) else "", self._press_of(page))
                     return
             self.store.add_frame(number, "out", data, ms())
             site.send(data)
