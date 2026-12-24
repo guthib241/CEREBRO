@@ -7,6 +7,10 @@ browser's own settings, and an honest list of what was not saved.
     s.add_body(data) / s.add_body_file(path) -> sha256       keep a body (each is kept once)
     s.read_body(sha, start=0, end=None) -> bytes             any part of it, without loading the rest
     s.body_size(sha), s.body_path(sha), s.iter_body(sha, start, end)
+    s.name_body(sha, "Files/PDF/Guide.pdf")  give a body a name people can find; it stays part of the copy
+    s.body_place(sha) -> "Files/..."         where it was put, or ""
+    s.join_bodies([sha, ...]) -> sha         the pieces of a video as one file; each piece can still be read
+    s.before_snapshot                        functions to call when everything is clean, before a snapshot
     s.add_page(address, title, how)         s.pages()        pages that were opened
     s.add_press(page, control, label, ...)  s.presses(page)  buttons that were pressed
     s.add_socket(address, page) -> number   s.add_frame(socket, direction, data, ms)   s.sockets(address)
@@ -57,6 +61,8 @@ Answer = namedtuple("Answer", "rung exchange count")
 
 _TABLES = """
 CREATE TABLE IF NOT EXISTS meta(name TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS places(sha TEXT PRIMARY KEY, place TEXT);
+CREATE TABLE IF NOT EXISTS parts(sha TEXT PRIMARY KEY, whole TEXT, start INTEGER);
 CREATE TABLE IF NOT EXISTS exchanges(
   id INTEGER PRIMARY KEY, method TEXT, address TEXT, family TEXT, key TEXT, strict TEXT, loose TEXT,
   request_headers TEXT, request_body TEXT, request_type TEXT,
@@ -129,6 +135,14 @@ def _replace(src, dst):
             time.sleep(0.25)
 
 
+def _sha_of_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
 def _is_text(data, content_type):
     ct = (content_type or "").lower()
     if re.match(r"(image/(?!svg)|video/|audio/|font/|application/(pdf|zip|wasm|octet-stream|x-protobuf|grpc))", ct):
@@ -176,6 +190,7 @@ class Store:
             self._volatile.setdefault(r["family"], set()).add(r["field"])
         self.redactor = Redactor(self._read_secrets())
         self._new_secrets = False
+        self.before_snapshot, self._not_found = [], set()
         self.closed = False
 
     # ------------------------------------------------------------------ opening and saving
@@ -301,6 +316,8 @@ class Store:
             self._write_secrets()
             left = self._scrub(everything=final or self._new_secrets)
             self._new_secrets = False
+            for f in self.before_snapshot:
+                f()
             number = int(self.get_meta("snapshot") or 0) + 1
             self.set_meta("snapshot", number)
             self.set_meta("saved_at", time.time())
@@ -323,6 +340,7 @@ class Store:
     def close(self):
         if not self.closed:
             self.closed = True
+            shutil.rmtree(self.private / "pieces", ignore_errors=True)
             with self.lock:
                 self.db.close()
 
@@ -372,6 +390,7 @@ class Store:
                 self.run("UPDATE exchanges SET body=? WHERE body=?", (new, r["sha"]))
                 self.run("UPDATE exchanges SET request_body=? WHERE request_body=?", (new, r["sha"]))
                 self.run("DELETE FROM bodies WHERE sha=?", (r["sha"],))
+                self.run("DELETE FROM places WHERE sha=?", (r["sha"],))
                 path.unlink(missing_ok=True)
             elif not r["saved"]:
                 self._put_file(data, r["sha"], saved=True)
@@ -389,7 +408,7 @@ class Store:
             if new != (r["address"], r["request_headers"], r["headers"]) or r["request_body"] in swapped.values():
                 self.run("UPDATE exchanges SET address=?, request_headers=?, headers=? WHERE id=?", (*new, r["id"]))
                 self._rename(r["id"], r["method"], new[0], r["request_body"], r["request_type"])
-        done = {"exchanges", "bodies", "meta", "volatile"}
+        done = {"exchanges", "bodies", "meta", "volatile", "places", "parts"}
         for t in self.rows("SELECT name FROM sqlite_master WHERE type='table' AND sql NOT LIKE '%VIRTUAL%' "
                            "AND name NOT LIKE 'sqlite_%'"):
             if t["name"] in done or re.search(r"_(data|idx|content|docsize|config)$", t["name"]):
@@ -421,11 +440,93 @@ class Store:
 
     def body_path(self, sha):
         """The file a body is in, or None."""
+        p, start = self._where(sha)
+        if p is None or not self._part(sha)[0]:
+            return p
+        out = self.private / "pieces" / sha        # one piece of a joined video, taken out for whoever needs a file
+        if not out.is_file():
+            out.parent.mkdir(exist_ok=True)
+            tmp = out.with_name(f"{sha}.{threading.get_ident()}")
+            with open(p, "rb") as f, open(tmp, "wb") as g:
+                f.seek(start)
+                g.write(f.read(self.body_size(sha)))
+            _replace(tmp, out)
+        return out
+
+    def _where(self, sha):
+        """(file, where in it the body starts), or (None, 0) when the body is missing."""
         for saved in (True, False):
             p = self._path(sha, saved)
             if p.is_file():
-                return p
-        return None
+                return p, 0
+        place, size = self.body_place(sha), self.body_size(sha)
+        p = self.save / place if place else None
+        if p and p.is_file() and p.stat().st_size == size:
+            return p, 0
+        p, start = self._part(sha)
+        if p or size is None or sha in self._not_found:
+            return p, start
+        for q in sorted((self.save / "Files").rglob("*")):      # the person has moved or renamed it
+            if q.is_file() and q.stat().st_size == size and _sha_of_file(q) == sha:
+                self.run("INSERT OR REPLACE INTO places VALUES(?,?)", (sha, q.relative_to(self.save).as_posix()))
+                return q, 0
+        self._not_found.add(sha)
+        return None, 0
+
+    def body_place(self, sha):
+        return self.one("SELECT place FROM places WHERE sha=?", (sha,)) or ""
+
+    def _part(self, sha):
+        """(file, start) for a body that is one piece of a joined file, else (None, 0)."""
+        r = self.rows("SELECT whole, start FROM parts WHERE sha=?", (sha,))
+        p = self._where(r[0]["whole"])[0] if r and r[0]["whole"] != sha else None
+        return (p, r[0]["start"]) if p else (None, 0)
+
+    def has_body(self, sha):
+        """Is the body really there? (Cheaper than body_path() for a piece of a joined video.)"""
+        return self._where(sha)[0] is not None
+
+    def name_body(self, sha, place):
+        """Move a body to a name people can find ("Files/PDF/Guide.pdf", inside the save folder). It is
+        still the same body, kept once. A name that is taken gets a number. Returns the place, or ""
+        when the body is not ready for the save folder yet."""
+        with self.lock:
+            p = self._path(sha, True)
+            if not p.is_file():
+                return self.body_place(sha) if self._where(sha)[0] else ""
+            if not self.one("SELECT saved FROM bodies WHERE sha=?", (sha,)):
+                return ""
+            to = self.save / place
+            to.parent.mkdir(parents=True, exist_ok=True)
+            n = 1
+            while to.exists():
+                n += 1
+                to = (self.save / place).with_name(f"{Path(place).stem} ({n}){Path(place).suffix}")
+            place = to.relative_to(self.save).as_posix()
+            self.run("INSERT OR REPLACE INTO places VALUES(?,?)", (sha, place))
+            self._not_found.discard(sha)
+            _replace(p, to)
+            return place
+
+    def join_bodies(self, shas):
+        """Make one file of these bodies, one after the other, and keep only that. Each of them can
+        still be read as before. Returns the sha256 of the joined file."""
+        path, digest = self.scratch(), hashlib.sha256()
+        with open(path, "wb") as f:
+            for sha in shas:
+                for block in self.iter_body(sha):
+                    f.write(block)
+                    digest.update(block)
+        whole = self.add_body_file(path, digest.hexdigest())
+        with self.lock:
+            at = 0
+            for sha in shas:
+                if sha != whole and not self.one("SELECT 1 FROM parts WHERE sha=?", (sha,)):
+                    self.run("INSERT INTO parts VALUES(?,?,?)", (sha, whole, at))
+                    for saved in (True, False):
+                        self._path(sha, saved).unlink(missing_ok=True)
+                at += self.body_size(sha)
+        return whole
 
     def _put_file(self, data, sha, saved):
         p = self._path(sha, saved)
@@ -442,7 +543,7 @@ class Store:
         data = data.encode("utf-8") if isinstance(data, str) else bytes(data)
         sha = hashlib.sha256(data).hexdigest()
         with self.lock:
-            if self.one("SELECT 1 FROM bodies WHERE sha=?", (sha,)) and self.body_path(sha):
+            if self.one("SELECT 1 FROM bodies WHERE sha=?", (sha,)) and self.has_body(sha):
                 return sha
             text = _is_text(data, content_type)
             self._put_file(data, sha, saved=not text)
@@ -452,15 +553,10 @@ class Store:
     def add_body_file(self, path, sha=None):
         """Keep a (big) finished file as a body, without loading it. The file is moved."""
         path = Path(path)
-        if sha is None:
-            h = hashlib.sha256()
-            with open(path, "rb") as f:
-                for block in iter(lambda: f.read(1 << 20), b""):
-                    h.update(block)
-            sha = h.hexdigest()
+        sha = sha or _sha_of_file(path)
         size = path.stat().st_size
         with self.lock:
-            if self.one("SELECT 1 FROM bodies WHERE sha=?", (sha,)) and self.body_path(sha):
+            if self.one("SELECT 1 FROM bodies WHERE sha=?", (sha,)) and self.has_body(sha):
                 path.unlink()
                 return sha
             if size < 5_000_000:                   # small enough to be text with a sign-in value in it
@@ -488,12 +584,20 @@ class Store:
         """The bytes from start up to (not including) end; the rest of the file is not read."""
         if not sha:
             return b""
-        p = self.body_path(sha)
-        if p is None:
-            raise FileNotFoundError(f"body {sha} is missing from the copy")
-        with open(p, "rb") as f:
-            f.seek(start)
-            return f.read() if end is None else f.read(max(0, end - start))
+        for again in (True, False):
+            p, shift = self._where(sha)
+            if p is None:
+                raise FileNotFoundError(f"body {sha} is missing from the copy")
+            if self._part(sha)[0]:
+                size = self.body_size(sha)
+                end = size if end is None else min(end, size)
+            try:
+                with open(p, "rb") as f:
+                    f.seek(shift + start)
+                    return f.read() if end is None else f.read(max(0, end - start))
+            except FileNotFoundError:              # it was just given a name, or joined with others
+                if not again:
+                    raise
 
     def iter_body(self, sha, start=0, end=None, block=1 << 20):
         """The same in blocks, for sending a big file on."""
@@ -510,8 +614,9 @@ class Store:
         """[sha] of bodies that are missing or cut short (deep: or whose content has changed)."""
         bad = []
         for r in self.rows("SELECT sha, size FROM bodies"):
-            p = self.body_path(r["sha"])
-            if p is None or p.stat().st_size != r["size"]:
+            p, start = self._where(r["sha"])
+            size = p.stat().st_size if p else -1
+            if size < start + r["size"] or size != r["size"] and not self._part(r["sha"])[0]:
                 bad.append(r["sha"])
             elif deep:
                 h = hashlib.sha256()
@@ -814,7 +919,8 @@ class Store:
         """The numbers "info" shows."""
         n = {t: self.one(f"SELECT count(*) FROM {t}") for t in
              ("pages", "exchanges", "presses", "sockets", "refused", "losses", "volatile")}
-        n["bodies"], n["bytes"] = self.rows("SELECT count(*), coalesce(sum(size),0) FROM bodies")[0]
+        n["bodies"], n["bytes"] = self.rows("SELECT count(*), coalesce(sum(size),0) FROM bodies "
+                                            "WHERE sha NOT IN (SELECT sha FROM parts)")[0]
         return n
 
 

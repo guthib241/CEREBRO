@@ -33,7 +33,7 @@ from html import escape
 from urllib.parse import urljoin, urlsplit
 
 from .canon import canonical_key
-from .recorder import NO_LAST_MESSAGES_JS, part_answer
+from .recorder import HAND_OVER, NO_LAST_MESSAGES_JS, part_answer, too_big
 from .store import page_name, variant_of
 from .wire import SAY_JS, RedirectTap, header, launch_browser, offline_args, one_line_headers, quiet, stub_page  # noqa: F401
 
@@ -218,6 +218,10 @@ def answer(store, method, address, headers=None, body=None, resource_type="", pa
             return Reply(status, out, data, got.rung, x)
         if method == "HEAD":
             return Reply(200, out, b"", got.rung, x)
+        if x["size"] > HAND_OVER and document:
+            page = too_big(out, address, store.body_place(x["body"]))
+            if page:
+                return Reply(*page, got.rung, x)
     return Reply(x["status"], out, store.read_body(x["body"]) if x["body"] and method != "HEAD" else b"", got.rung, x)
 
 

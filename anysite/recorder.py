@@ -15,6 +15,8 @@ page moves on.
 
     rec.fetch_whole(address, headers=None, page="")  -> sha256 or None     save a big file, a piece at a time
     rec.losses()                                 what could not be saved, and why (also in the store)
+    rec.media                                    videos, big files and downloads (see media.py). After the
+                                                 pages: rec.media.save_held() fetches what the gate held back
 
 THE GATE (anysite/gate.py) plugs in here; nothing else may handle requests. Without a gate everything is
 sent. The recorder uses these parts of it:
@@ -39,6 +41,7 @@ import hashlib
 import json
 import re
 import time
+from html import escape
 from types import SimpleNamespace
 from urllib.parse import urljoin, urlsplit
 
@@ -54,6 +57,7 @@ _BIG_NAMES = re.compile(r"\.(mp4|m4v|mov|webm|mkv|avi|mp3|m4a|wav|ogg|oga|ogv|fl
 _SKIP_HEADERS = {"host", "content-length", "connection", "accept-encoding", "if-none-match", "if-modified-since",
                  "if-range", "transfer-encoding", "range"}
 PIECE = 4 << 20                                    # the most a video player is given in one answer
+HAND_OVER = 60 << 20                               # the most a window is given in one answer: more takes minutes
 
 # A page that is being left sends its last messages past every handler ("mark as viewed", "time spent").
 # They change things on the site, so the page is not told that it is being left, and has no way to send.
@@ -156,9 +160,10 @@ class Asked:
 
 
 class Recorder:
-    def __init__(self, context, store, gate=None, verify=True, timeout=90, whole_file=None):
+    def __init__(self, context, store, gate=None, verify=True, timeout=90, whole_file=None, media=None):
         """verify=False accepts a site with a home-made certificate. timeout: seconds to wait for one answer.
-        whole_file(asked) -> True/False/None may say that a request is for a big file (media.py)."""
+        whole_file(asked) -> True/False/None may say that a request is for a big file. media: a Media of
+        your own, or False for none."""
         self.context, self.store, self.gate = context, store, gate
         self.verify, self.timeout, self.whole_file = verify, timeout, whole_file
         self.press, self.around, self.held = None, None, None      # the press under way, and the gate's record of it
@@ -169,6 +174,12 @@ class Recorder:
         self.learning = {}                         # page -> requests seen, while learn_volatile() watches it
         self.env_done, self.closed = False, False
         self.pool = concurrent.futures.ThreadPoolExecutor(4, thread_name_prefix="whole-file")
+        if media is None:
+            from .media import Media
+            media = Media(self)
+        self.media = media or None
+        if self.media and whole_file is None:
+            self.whole_file = self.media.whole_file
         if hasattr(gate, "install"):
             gate.install()
         else:
@@ -242,8 +253,12 @@ class Recorder:
         """Finish the recording. The context stays open but can reach nothing any more; close it yourself."""
         if self.closed:
             return []
+        if self.media:
+            self.media.finish()
         left = self.checkpoint(final=True)
         self.closed = True
+        if self.media:
+            self.media.close()
         self.pool.shutdown(wait=False, cancel_futures=True)
         return left
 
@@ -404,6 +419,17 @@ class Recorder:
 
     def _answer(self, asked, page):
         """(status, header list, body) for the page, None to refuse, or "browser"."""
+        if not self.media:
+            return self._ask_site(asked, page)
+        got = self.media.known(asked, page)        # saved already: neither the gate nor the site is asked again
+        if got is not None:
+            return got if len(got) == 3 else None
+        try:
+            return self._ask_site(asked, page)
+        finally:
+            self.media.answered(asked)
+
+    def _ask_site(self, asked, page):
         d = self._judge(asked)
         if d is not None and not d.allow:
             self.store.refuse(asked.method, asked.address, d.reason, asked.page, getattr(d, "category", ""), asked.press,
@@ -474,6 +500,8 @@ class Recorder:
             state = "partial"
             self.store.lose(asked.address, "The site stopped in the middle of its answer.", asked.method, asked.page,
                             asked.resource_type, f"{len(body)} of {want} bytes")
+        elif self.media and state == "complete":
+            body = self.media.came(asked, page, status, headers, body)
         self._keep(asked, page, status, headers, body, None, state)
         return status, headers, body
 
@@ -507,6 +535,9 @@ class Recorder:
             self.learning[page].append((asked.method, asked.address, asked.body, asked.content_type, number))
         row = self.store.exchange(number)
         good = status in (200, 206) and state in ("complete", "refetched")
+        if self.media:
+            self.media.kept(asked, page, number, status, headers, good)
+            good = good and self.media.is_file(asked, headers)
         self._paid(asked, row["body"] if good else None, row["size"], "the file did not arrive complete")
         if self.gate is not None and hasattr(self.gate, "saw_answer"):
             quiet(self.gate.saw_answer, asked, status, dict(headers))
@@ -520,6 +551,8 @@ class Recorder:
         status, headers, sha, size = got
         if status != 200 or sha is None:
             return status, headers, self.store.read_body(sha) if sha else b""
+        if asked.navigation and size > HAND_OVER:
+            return too_big(headers, asked.address) or (204, [], b"")
         return part_answer(self.store, headers, sha, size, wants, asked.resource_type == "media")
 
     def _whole(self, asked, page):
@@ -572,6 +605,8 @@ class Recorder:
 
     def _download(self, address, headers):
         """In a thread: the file, a piece at a time, straight to disk."""
+        if self.media:
+            self.media.room()
         to, host = reach(address)
         h = {k: v for k, v in headers.items() if v}
         h["accept-encoding"] = "identity"
@@ -838,6 +873,21 @@ class Recorder:
                         self.store.learn_volatile(family, field, same)
                         learned.append((family, field))
         return learned
+
+
+def too_big(headers, address, place=""):
+    """What a window gets for a file that is too big to hand over in one go: a page that plays it (parts
+    of it are asked for one by one), or a page that says where the file is. None when neither is known."""
+    kind, page = header(headers, "content-type").split("/")[0].lower(), None
+    if kind in ("video", "audio") and not header(headers, "content-disposition").lower().startswith("attachment"):
+        page = (f'<style>body{{margin:0;background:#000}}video,audio{{width:100vw;height:100vh}}</style><{kind} controls autoplay '
+                f'src="{escape(address)}"></{kind}>')
+    elif place:
+        page = ("<style>body{font:17px/1.5 system-ui,sans-serif;max-width:34em;margin:12vh auto;padding:0 1.5em}</style>"
+                "<h1>This file is in the copy</h1><p>It is too big to be downloaded from this window. You find it in the folder "
+                f"of the copy:</p><p><b>{escape(place)}</b></p>")
+    return page and (200, [("content-type", "text/html; charset=utf-8")],
+                     ('<!doctype html><html lang="en"><meta charset="utf-8"><title>File</title>' + page).encode("utf-8"))
 
 
 def part_answer(store, headers, sha, size, wants, media=False):
