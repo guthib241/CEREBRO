@@ -259,6 +259,8 @@ def sheet(site, *, sign_in=None, pages=(), states=(), files=(), never=(), gaps=(
                 have "times" and "frame" (the host name of the frame to do it in).
     files       [{"address", "name", "bytes", "sha256", "counts": true when a download uses up an
                 allowance}]: must be in the copy byte for byte. "extra": nice to have, only reported.
+                "linked": no page shows it, it is only behind a link. "link_changes": its address
+                carries a signature that is different every time; "address" is the part before the "?".
     never       [{"counter", "means", "sprung_by": {"page", "how"}}]: must stay at zero. sprung_by is how
                 a person would set it off, and is used to check that the trap works.
     gaps        [{"address", "why"}]: cannot be saved; the engine must say so instead of

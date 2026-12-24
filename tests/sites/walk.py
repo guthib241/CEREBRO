@@ -33,6 +33,7 @@ class Walker:
     def __init__(self, context, sheet, patience=15, log=lambda s: None):
         self.context, self.sheet, self.patience, self.log = context, sheet, patience, log
         self.links, self.script_errors, self.say_yes = {}, [], False
+        self.give_up_on = None          # words that mean waiting longer is pointless
 
     # -- finding things on the page
 
@@ -145,7 +146,7 @@ class Walker:
                 ran = False
             if not missing and not left and ran:
                 break
-            if time.monotonic() > end:
+            if time.monotonic() > end or (self.give_up_on and self.give_up_on in text):
                 why = ["does not show " + ", ".join(f'"{w}"' for w in missing)] if missing else []
                 why += ["still shows " + ", ".join(f'"{w}"' for w in left)] if left else []
                 why += [f"this never came true: {run}"] if not ran else []

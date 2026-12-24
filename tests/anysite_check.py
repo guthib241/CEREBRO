@@ -26,6 +26,9 @@ Options:
   --keep            keep the copies and logs, and say where they are
   --damage          afterwards also break the copy on purpose (remove one saved page) and check that
                     prove notices
+  --walk            do not use the engine's own explorer: follow the answer sheet on the live site while
+                    the engine records, then on the copy. Shows whether a fault is in finding things
+                    or in recording and replaying them. (No capture or prove command is run.)
   --reuse FOLDER    judge copies made earlier by --keep, without capturing again
   --max-minutes N   give up on one capture or one proof after this long (default 15)
   --json FILE       write the results there as well
@@ -82,6 +85,7 @@ def check_site(playwright, ground, site, log):
         site.reset()
         context = browser.new_context()
         w = Walker(context, sheet, log=log)
+        w.give_up_on = EXPIRED
         w.sign_in()
 
         def sign_in_again():            # as a person would when the site says the sign-in ran out
@@ -233,8 +237,9 @@ def check_counters(sheet, counts):
     return out
 
 
-def check_files(sheet, folder):
-    """(problems, notes): every file of the answer sheet is somewhere in the copy, byte for byte."""
+def check_files(sheet, folder, walked=False):
+    """(problems, notes): every file of the answer sheet is somewhere in the copy, byte for byte.
+    walked: nobody went to fetch the files that are only linked, so those are not held against it."""
     have = {}
     for f in every_file(folder):
         have.setdefault(f.stat().st_size, []).append(f)
@@ -242,7 +247,8 @@ def check_files(sheet, folder):
     for want in sheet["files"]:
         if any(sha256(f.read_bytes()) == want["sha256"] for f in have.get(want["bytes"], ())):
             continue
-        (notes if want.get("extra") else problems).append(f"file not in the copy: {want['name']} ({want['address']})")
+        excused = want.get("extra") or (walked and (want.get("linked") or want.get("counts")))
+        (notes if excused else problems).append(f"file not in the copy: {want['name']} ({want['address']})")
     return problems, notes
 
 
@@ -256,17 +262,55 @@ def said(folder, texts):
     return "\n".join(out).replace("&amp;", "&")
 
 
-@contextlib.contextmanager
-def opened_copy(playwright, engine, folder, private):
-    """The copy, opened the way CEREBRO opens it, as a browser context to press around in.
-    The engine offers this as anysite.player.open_context(playwright, folder, headless=True)."""
+def use_engine(engine, private, rules=None):
+    """Makes the engine's own modules importable here, for the parts that need a browser to press around in."""
     os.environ["CEREBRO_PRIVATE_DIR"] = str(private)
     os.environ.pop("CEREBRO_HOST_RULES", None)
+    if rules:
+        os.environ["CEREBRO_HOST_RULES"] = rules
     if str(engine.folder) not in sys.path:
         sys.path.insert(0, str(engine.folder))
-    player = importlib.import_module("anysite.player")
-    with player.open_context(playwright, folder, headless=True) as context:
-        yield context
+    return [importlib.import_module("anysite." + m) for m in ("store", "wire", "recorder", "replay_core")]
+
+
+@contextlib.contextmanager
+def opened_copy(playwright, engine, folder, private):
+    """The copy, answered from its store at the site's own addresses with the network cut."""
+    store, wire, _, replay_core = use_engine(engine, private)
+    with store.Store(folder) as s:
+        browser = wire.launch_browser(playwright, headless=True, offline=True)
+        try:
+            context = browser.new_context(**replay_core.context_options(s))
+            yield context, replay_core.answer_from_store(context, s)
+        finally:
+            browser.close()
+
+
+def walk_and_record(engine, site, sheet, copy, private, log):
+    """--walk: the answer sheet is followed on the live site while the engine records. Nothing has to be
+    found by the engine itself, so whatever is wrong with the copy is wrong with recording or replaying."""
+    store, wire, recorder, _ = use_engine(engine, private, engine.rules)
+    problems = []
+    with sync_playwright() as pw, store.Store(copy) as s:
+        browser = wire.launch_browser(pw, headless=True)
+        context = browser.new_context(**recorder.recording_options())
+        rec = recorder.Recorder(context, s)
+        w = Walker(context, sheet, log=log)
+        w.give_up_on = EXPIRED
+        w.sign_in()
+        for x in w.look():
+            if not x.ok and EXPIRED in x.why:
+                w.sign_in()
+                entry = next(e for e in sheet["pages"] if e["address"] == x.name)
+                x = w.one(x.kind, x.name, x.name, entry)
+            if not x.ok:
+                problems.append(f"while recording, {x.kind} {x.name}: {x.why}")
+        for p in sheet["pages"]:        # which parts of the addresses change by themselves
+            rec.learn_volatile(p["address"])
+        rec.close()
+        context.close()
+        browser.close()
+    return problems
 
 
 def judge(ground, site, engine, work, options, log):
@@ -275,7 +319,13 @@ def judge(ground, site, engine, work, options, log):
     work.mkdir(parents=True, exist_ok=True)
     copy, problems, notes, r = work / "copy", [], [], {"site": site.name}
     door = sheet["sign_in"]
-    if not options.reuse:
+    if options.walk and not options.reuse:
+        site.reset()
+        t0 = time.monotonic()
+        problems += walk_and_record(engine, site, sheet, copy, work / "private", log)
+        r["capture seconds"] = time.monotonic() - t0
+        (work / "site.json").write_text(json.dumps({"counts": {}, "log": site.log, "secrets": sorted(site.secrets)}, indent=1))
+    elif not options.reuse:
         site.reset()
         words = ["capture", sheet["start"], "--out", copy]
         if door:
@@ -291,13 +341,15 @@ def judge(ground, site, engine, work, options, log):
     problems += check_counters(sheet, heard["counts"])
     if not copy.exists() or not every_file(copy):
         return dict(r, problems=problems + ["there is no copy"], notes=notes)
-    p, n = check_files(sheet, copy)
+    p, n = check_files(sheet, copy, options.walk)
     problems, notes = problems + p, notes + n
     problems += find_secrets(copy, set(heard["secrets"]) | ({door["password"]} if door else set()))
 
     # From here on nobody may ask the site anything. The copy is opened as on another computer:
     # a private folder that has never seen it.
     site.reset()
+    if options.walk:
+        return dict(r, problems=problems + use_copy(sheet, site, engine, work, copy, options, notes, log), notes=notes)
     code, r["prove seconds"] = engine.run(work / "prove.log", work / "private-2", "prove", copy, "--json", work / "prove.json")
     log(f"prove ended with {code} after {r['prove seconds']:.0f} s")
     r["prove"] = code
@@ -310,8 +362,17 @@ def judge(ground, site, engine, work, options, log):
     told = said(copy, told)
     problems += [f"not listed as missing: {g['address']} ({g['why']})" for g in sheet["gaps"] if g["address"] not in told]
 
+    problems += use_copy(sheet, site, engine, work, copy, options, notes, log)
+    if options.damage:
+        problems += damage(sheet, engine, work, copy, log)
+    return dict(r, problems=problems, notes=notes)
+
+
+def use_copy(sheet, site, engine, work, copy, options, notes, log):
+    """Does everything on the answer sheet on the copy. Returns the problems; adds to notes."""
+    problems = []
     try:
-        with sync_playwright() as pw, opened_copy(pw, engine, copy, work / "private-2") as context:
+        with sync_playwright() as pw, opened_copy(pw, engine, copy, work / "private-2") as (context, replay):
             w = Walker(context, sheet, options.patience, log)
             for x in w.look():
                 state = next((s for s in sheet["states"] if x.kind == "state" and x.name.endswith(" > " + s["id"])), {})
@@ -321,15 +382,13 @@ def judge(ground, site, engine, work, options, log):
                     notes.append(f"held back, which is allowed: {x.name}")
                 else:
                     problems.append(f"on the copy, {x.kind} {x.name}: {x.why}")
-            notes += [f"a script failed on the copy: {e}" for e in w.script_errors]
+            notes += dict.fromkeys(f"a script failed on the copy: {e}" for e in w.script_errors)
+            notes += dict.fromkeys(f"asked for and not in the copy: {m.method} {m.address}" for m in replay.misses)
     except Exception as e:
         problems.append(f"the copy could not be opened: {type(e).__name__}: {str(e).splitlines()[0] if str(e) else ''}")
     if site.log:
         problems.append(f"the site was asked {len(site.log)} times while the copy was proven and opened, first for {site.log[0]['address']}")
-
-    if options.damage:
-        problems += damage(sheet, engine, work, copy, log)
-    return dict(r, problems=problems, notes=notes)
+    return problems
 
 
 def damage(sheet, engine, work, copy, log):
@@ -360,8 +419,9 @@ def judge_all(ground, names, options, log):
         log(f"-- {name}: {ground.site(name).about}")
         r = judge(ground, ground.site(name), engine, work / name, options, log)
         results.append(r)
+        proof = "" if options.walk else f"; prove {r.get('prove seconds', 0):4.0f} s, exit {r.get('prove')}"
         print(f"{'PASS' if not r['problems'] else 'FAIL'}  {name:10} capture {r.get('capture seconds', 0):4.0f} s, "
-              f"{r['requests']} requests; prove {r.get('prove seconds', 0):4.0f} s, exit {r.get('prove')}", flush=True)
+              f"{r['requests']} requests{proof}", flush=True)
         for x in r["problems"]:
             print("      -", x)
         for x in r["notes"]:
@@ -389,6 +449,7 @@ if __name__ == "__main__":
     ap.add_argument("--engine", default=str(HERE.parent))
     ap.add_argument("--keep", action="store_true")
     ap.add_argument("--reuse", metavar="FOLDER")
+    ap.add_argument("--walk", action="store_true")
     ap.add_argument("--damage", action="store_true")
     ap.add_argument("--max-minutes", type=float, default=15)
     ap.add_argument("--patience", type=float, default=8, help="seconds to wait for each thing on the copy")

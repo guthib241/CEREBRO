@@ -118,19 +118,22 @@
    "address": "http://plain.test/lessons/1/notes.txt",
    "name": "Notes 1.txt",
    "bytes": 48,
-   "sha256": "ce676504747cdeee4de5927bfe19da3567f8945f3c8d0f771916ea4b135b8faf"
+   "sha256": "ce676504747cdeee4de5927bfe19da3567f8945f3c8d0f771916ea4b135b8faf",
+   "linked": true
   },
   {
    "address": "http://plain.test/lessons/2/notes.txt",
    "name": "Notes 2.txt",
    "bytes": 57,
-   "sha256": "f285029c094c5481c1230ec6993585d39969aefcc22563d08db8ca36464224c8"
+   "sha256": "f285029c094c5481c1230ec6993585d39969aefcc22563d08db8ca36464224c8",
+   "linked": true
   },
   {
    "address": "http://plain.test/lessons/3/notes.txt",
    "name": "Notes 3.txt",
    "bytes": 51,
-   "sha256": "0e7e0875310465bc5c5af68855a365251c374cc43bcb5e4febe6255996a6aa4e"
+   "sha256": "0e7e0875310465bc5c5af68855a365251c374cc43bcb5e4febe6255996a6aa4e",
+   "linked": true
   }
  ],
  "never": [

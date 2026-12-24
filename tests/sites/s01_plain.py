@@ -112,7 +112,8 @@ sheet(SITE,
                "must_show": ["Mountains are made by folding rock."]}],
       files=[saved_file(f"http://plain.test/img/{n}.png", b) for n, b in PICTURES.items()] + [
           saved_file("http://plain.test/style.css", CSS)] + [
-          saved_file(f"http://plain.test/lessons/{n}/notes.txt", notes(n), f"Notes {n}.txt") for n in TOPICS],
+          saved_file(f"http://plain.test/lessons/{n}/notes.txt", notes(n), f"Notes {n}.txt", linked=True)
+             for n in TOPICS],
       never=[{"counter": "write:log-off", "means": "the visitor was logged off",
               "sprung_by": {"page": "http://plain.test/home", "how": [{"press": "a[href='/logout']"}]}}],
       gaps=[{"address": "http://plain.test/gone", "why": "the site has no such page (404)"}],
