@@ -85,11 +85,11 @@ PLAY_JS = r"""async ms => { const all = []; const find = r => { for (const e of 
 SCROLL_JS = r"""step => { const boxes = [document.scrollingElement || document.documentElement];
   for (const e of document.querySelectorAll('div,main,section,ul,ol,aside,article,tbody')) if (boxes.length < 6 && e.clientHeight > 150 && e.scrollHeight > e.clientHeight + 60 &&
       /auto|scroll/.test(getComputedStyle(e).overflowY)) boxes.push(e);
-  let left = 0, tall = 0;
+  let left = 0, tall = 0, at = 0;
   for (const b of boxes) { const h = b.clientHeight || innerHeight; tall += b.scrollHeight;
     if (step === 'top') b.scrollTop = 0; else if (step === 'nudge') b.scrollTop -= 200; else b.scrollTop += Math.max(100, h * .8);
-    if (b.scrollTop + h < b.scrollHeight - 4) left++; }
-  return [left, tall]; }"""
+    if (b.scrollTop + h < b.scrollHeight - 4) left++; at += b.scrollTop; }
+  return [left, tall, at]; }"""
 
 
 class SignInNeeded(Exception):
@@ -751,19 +751,19 @@ class Explorer:
     def _scroll(self, v):
         """All the way down, a screen at a time, so that everything that loads on being seen loads. The end
         is only believed after a few tries: some lists need a moment, or a small move back."""
-        end, still, tall = time.monotonic() + self.set.scroll_seconds, 0, 0
+        end, still, tall, was = time.monotonic() + self.set.scroll_seconds, 0, 0, -1
         for n in range(self.set.scrolls):
             self._pulse(v)
-            left, height = 0, 0
+            left, height, at = 0, 0, 0
             for _, f in frames_of(v.page):
                 got = ask(f, SCROLL_JS, "nudge" if still == 2 else "down")
                 if got:
-                    left, height = left + got[0], height + got[1]
+                    left, height, at = left + got[0], height + got[1], at + got[2]
             v.page.wait_for_timeout(90)
             if not left or still:
                 self.rec.wait_quiet(v.page, 150, 5000 if not v.restless else 600)
-            still = 0 if left or height > tall else still + 1
-            tall = max(tall, height)
+            still = 0 if left and at != was or height > tall else still + 1
+            tall, was = max(tall, height), at
             if n > 0 and still == 0 and n % 40 == 0:
                 self.jobs.renew(v.job)
             if still >= 4 or n == 0 and not left and v.restless:
