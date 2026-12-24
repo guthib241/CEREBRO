@@ -11,8 +11,6 @@ import json
 import os
 import re
 import shutil
-import socket
-import sqlite3
 import struct
 import subprocess
 import sys
@@ -28,7 +26,7 @@ sys.path.insert(0, str(ROOT))
 work = Path(tempfile.mkdtemp(prefix="anysite_units_"))
 os.environ["CEREBRO_PRIVATE_DIR"] = str(work / "private")
 
-from anysite import canon, store as store_mod  # noqa: E402
+from anysite import canon  # noqa: E402
 from anysite.privacy import Redactor  # noqa: E402
 from anysite.replay_core import Talk, answer, answer_from_store, classify_miss, context_options  # noqa: E402
 from anysite.store import NewerCopy, Store  # noqa: E402
@@ -232,6 +230,18 @@ ts = [threading.Thread(target=lambda k=k: [s.add_exchange("GET", f"{A}/{k}/{i}",
 [t.start() for t in ts], [t.join() for t in ts]
 check(s.counts()["exchanges"] == 160 and not s.check_bodies(), "several threads may write at once")
 s.close()
+s = Store(work / "crashed")
+s.add_exchange("GET", A, 200, [], b"kept")
+s.close()                                          # no checkpoint: as if the computer went off
+s = Store(work / "crashed")
+check(s.find("GET", A).rung == "exact", "a recording that stopped before its first save carries on")
+s.checkpoint()
+s.close()
+shutil.rmtree(work / "crashed")
+s = Store(work / "crashed")
+check(s.counts()["exchanges"] == 0, "a copy the person deleted starts afresh")
+s.forget()
+check(not s.private.exists(), "forgetting a copy removes the private part")
 talk = Talk([("in", "hello", 0), ("out", '{"op":1,"x":2}', 5), ("in", "a", 6), ("in", "b", 7), ("out", "ping", 8), ("in", "pong", 9)])
 check(talk.opening() == ["hello"] and talk.reply('{"x":2,"op":1}') == ["a", "b"] and talk.reply("ping") == ["pong"]
       and talk.reply("ping") == ["pong"] and talk.reply("never") is None, "a socket conversation is played back")
@@ -245,7 +255,7 @@ BIG = bytes(range(256)) * 4096 * 30               # 31 MB
 rate, seconds = 8000, 600
 WAV = b"RIFF" + struct.pack("<I", 36 + rate * seconds) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 1, rate, rate, 1, 8) \
     + b"data" + struct.pack("<I", rate * seconds) + bytes(128 + (i // 20 % 2) * 8 for i in range(rate)) * seconds
-hits = []
+hits, languages = [], []
 
 MAIN = """<!doctype html><html><head><meta charset="utf-8"><title>Unit 1</title><link rel="stylesheet" href="/style.css"></head>
 <body><h1 id="h">loading</h1><img id="pic" src="/pic.svg"><iframe id="f" src="http://player.other.test/frame"></iframe><audio id="a" src="/long.wav" muted preload="metadata"></audio>
@@ -325,6 +335,7 @@ class Site(BaseHTTPRequestHandler):
         body = self.rfile.read(n) if n else b""
         path = self.path.partition("?")[0]
         host = (self.headers.get("Host") or "").split(":")[0]
+        languages.append(self.headers.get("Accept-Language") or "")
         hits.append((self.command, host, self.path, self.headers.get("Cookie") or "", self.headers.get("Range") or ""))
         try:
             self.site(path, host, body)
@@ -473,6 +484,7 @@ def browser_part():
         check(not [k for k, v in live.items() if str(v).startswith("ERR")], "the live page works while it is recorded", live)
         got = {h[2].partition("?")[0]: h for h in hits}
         check("sid=HTTPONLY" in got["/api/lessons"][3], "the browser's own session is used")
+        check(languages[0].startswith("nl-NL"), "the very first request says the person's language", languages[:2])
         check(sum(1 for h in hits if h[2] == "/big.bin") == 1 and sum(1 for h in hits if h[2] == "/long.wav") == 1,
               "a big file and a sound are fetched whole, once each", [h for h in hits if h[2] in ("/big.bin", "/long.wav")])
         n = rec.note_press(page, {"css": "a"}, "try to change")

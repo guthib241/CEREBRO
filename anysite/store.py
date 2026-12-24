@@ -20,6 +20,7 @@ browser's own settings, and an honest list of what was not saved.
     s.ensure_table("CREATE TABLE IF NOT EXISTS ...")   for other modules' own tables; then s.run / s.rows
     s.checkpoint(final=False)               write the state into the save folder, in one step
     s.close()
+    s.forget()                              remove this computer's private part (sign-in values included)
 
 Two places on disk:
   the private folder (CEREBRO's own, on this computer)  the working database, sign-in values, and text
@@ -92,6 +93,7 @@ CREATE TABLE IF NOT EXISTS volatile(family TEXT, field TEXT, same_answer INTEGER
 _VARIANT = ("x-inertia", "x-inertia-partial-data", "x-inertia-partial-component", "hx-request", "hx-target",
             "turbo-frame", "x-pjax", "x-pjax-container", "rsc", "next-router-prefetch", "x-livewire", "x-up-target",
             "x-method-override", "x-http-method-override", "soapaction", "x-amz-target", "next-action")
+_SECRET_HEADER = re.compile(r"token|auth|secret|session|csrf|xsrf|api-?key|password|signature|credential", re.I)
 _NEVER_KEPT = {"cookie", "authorization", "proxy-authorization", "x-api-key"}
 
 
@@ -148,13 +150,14 @@ class Store:
         self.folder = self.save / FOLDER
         self.lock = threading.RLock()
         note = self._folder_note()
-        self.id = note.get("id") or uuid.uuid4().hex
-        self.private = private_dir() / "captures" / hashlib.sha256(f"{self.id}|{self.save}".encode()).hexdigest()[:32]
+        self.id = note.get("id") or self._unfinished() or uuid.uuid4().hex
+        self.private = self._private_for(self.id)
         self.private.mkdir(parents=True, exist_ok=True)
         try:
             os.chmod(self.private, 0o700)
         except OSError:
             pass
+        self._name_file().write_text(self.id, "utf-8")
         self._import(note)
         self.db = sqlite3.connect(self.private / "work.sqlite", check_same_thread=False, timeout=60,
                                   isolation_level=None)
@@ -188,6 +191,33 @@ class Store:
         if int(note.get("schema") or 0) > SCHEMA:
             raise NewerCopy(self._too_new(note["schema"]))
         return note
+
+    def _private_for(self, number):
+        return private_dir() / "captures" / hashlib.sha256(f"{number}|{self.save}".encode()).hexdigest()[:32]
+
+    def _name_file(self):
+        return private_dir() / "captures" / (hashlib.sha256(str(self.save).encode()).hexdigest()[:32] + ".id")
+
+    def _unfinished(self):
+        """The id of a recording into this folder that stopped before its first snapshot. (One that had
+        a snapshot, in a folder that has none now, was deleted by the person: start afresh.)"""
+        try:
+            number = self._name_file().read_text("utf-8").strip()
+            db = sqlite3.connect((self._private_for(number) / "work.sqlite").as_uri() + "?mode=ro", uri=True)
+            try:
+                row = db.execute("SELECT value FROM meta WHERE name='snapshot'").fetchone()
+            finally:
+                db.close()
+            return None if row else number
+        except (OSError, sqlite3.Error):
+            return None
+
+    def forget(self):
+        """Remove what this computer keeps about this copy: the working database and the sign-in
+        values. The save folder stays, as it was at the last checkpoint."""
+        self.close()
+        shutil.rmtree(self.private, ignore_errors=True)
+        self._name_file().unlink(missing_ok=True)
 
     def _import(self, note):
         """Take over the snapshot in the save folder when it is newer than what this computer has."""
@@ -501,7 +531,7 @@ class Store:
         if auth:
             self.add_secret(auth, "Authorization header")
         for k, v in rh.items():
-            if k != "authorization" and names_a_secret(re.sub(r"^x-", "", k)):
+            if k not in _NEVER_KEPT and _SECRET_HEADER.search(k):
                 self.add_secret(v, k + " header")
         kept = []
         for k, v in headers or ():
@@ -537,8 +567,7 @@ class Store:
         if request_body:
             request_body = _without_passwords(request_body, content_type)
             rb = self.add_body(request_body, content_type or "text/plain")
-        safe = {k: ("[left out]" if k in _NEVER_KEPT or names_a_secret(re.sub(r"^x-", "", k)) else v)
-                for k, v in rh.items()}
+        safe = {k: ("[left out]" if k in _NEVER_KEPT or _SECRET_HEADER.search(k) else v) for k, v in rh.items()}
         with self.lock:
             address = self.redactor.clean(address)
             cur = self.run(

@@ -57,7 +57,17 @@ PIECE = 4 << 20                                    # the most a video player is 
 
 # A page that is being left sends its last messages past every handler ("mark as viewed", "time spent").
 # They change things on the site, so the page is not told that it is being left, and has no way to send.
-LEAVE_QUIETLY_JS = r"""(() => {
+NO_LAST_MESSAGES_JS = r"""(() => {
+  if (self.__cbNoLast) return; Object.defineProperty(self, '__cbNoLast', {value: 1});
+  try { Navigator.prototype.sendBeacon = function () { return true; }; } catch (e) {}
+  const f = self.fetch;
+  if (f) self.fetch = function (a, o) {
+    const m = String((o && o.method) || (a && a.method) || 'GET').toUpperCase();
+    if (((o && o.keepalive) || (a && a.keepalive)) && m !== 'GET' && m !== 'HEAD') return Promise.resolve(new Response(null, {status: 204}));
+    return f.apply(this, arguments);
+  };
+})();"""
+LEAVE_QUIETLY_JS = NO_LAST_MESSAGES_JS + r"""(() => {
   if (self.__cbQuiet) return; Object.defineProperty(self, '__cbQuiet', {value: 1});
   const dead = new Set(['pagehide', 'unload', 'beforeunload', 'freeze']);
   const add = EventTarget.prototype.addEventListener;
@@ -71,13 +81,6 @@ LEAVE_QUIETLY_JS = r"""(() => {
   for (const n of ['onpagehide', 'onunload', 'onbeforeunload', 'onfreeze'])
     try { Object.defineProperty(self, n, {configurable: true, get() { return null; }, set() {}}); } catch (e) {}
   try { Object.defineProperty(document, 'onvisibilitychange', {configurable: true, get() { return null; }, set() {}}); } catch (e) {}
-  try { Navigator.prototype.sendBeacon = function () { return true; }; } catch (e) {}
-  const f = self.fetch;
-  if (f) self.fetch = function (a, o) {
-    const m = String((o && o.method) || (a && a.method) || 'GET').toUpperCase();
-    if (((o && o.keepalive) || (a && a.keepalive)) && m !== 'GET' && m !== 'HEAD') return Promise.resolve(new Response(null, {status: 204}));
-    return f.apply(this, arguments);
-  };
 })();"""
 
 # Sockets opened inside a worker are out of the page handler's reach: this copies their messages out.
@@ -172,10 +175,12 @@ class Recorder:
             context.add_init_script(LEAVE_QUIETLY_JS)
         self.tap = RedirectTap(context, self._hop, prologue=_WORKER_SOCKETS_JS, binding="__cbSay",
                                domains=("Network.eventSourceMessageReceived", "Network.loadingFinished",
-                                        "Network.loadingFailed", "Network.responseReceived"), on_message=self._told)
+                                        "Network.loadingFailed", "Network.responseReceived"), on_message=self._told,
+                               on_new_page=self._environment)      # before the first request, which must say the language
         context.on("page", self._new_page)
         for p in context.pages:
             self._new_page(p)
+            self._environment(p)
         context.on("response", self._response)
         context.route("**/*", self._route)
         context.route_web_socket(re.compile(".*"), self._socket)
@@ -234,12 +239,11 @@ class Recorder:
         return self.store.checkpoint(final=final)
 
     def close(self):
-        """Finish the recording. The context stays open; close it yourself afterwards."""
+        """Finish the recording. The context stays open but can reach nothing any more; close it yourself."""
         if self.closed:
             return []
         left = self.checkpoint(final=True)
         self.closed = True
-        quiet(self.context.unroute, "**/*", self._route)
         self.pool.shutdown(wait=False, cancel_futures=True)
         return left
 
@@ -252,20 +256,25 @@ class Recorder:
         page.on("framenavigated", self._navigated)
         page.once("close", lambda *_: [d.pop(page, None) for d in (self.busy, self.last_busy, self.visits, self.document)])
 
+    def _environment(self, page):
+        if self.env_done:
+            return
+        self.env_done = True
+        env = quiet(page.evaluate, _ENVIRONMENT_JS)
+        if not env:
+            self.env_done = False
+            return
+        if page.viewport_size:
+            env["viewport"] = page.viewport_size
+        if "capture_time" in self.store.environment():
+            del env["capture_time"]                # carrying on with an earlier recording: one clock for all of it
+        self.store.set_environment(env)
+
     def _navigated(self, frame):
         page = frame.page
         if frame != page.main_frame or not frame.url.startswith("http"):
             return
-        if not self.env_done:
-            self.env_done = True
-            env = quiet(page.evaluate, _ENVIRONMENT_JS)
-            if env:
-                if page.viewport_size:
-                    env["viewport"] = page.viewport_size
-                self.store.set_environment({k: v for k, v in env.items()
-                                            if k != "capture_time" or "capture_time" not in self.store.environment()})
-            else:
-                self.env_done = False
+        self._environment(page)
         doc = self.document.get(page)
         if doc and page_name(frame.url) != page_name(doc) and page not in self.learning:
             # the address changed and no document was loaded for it: the site's own script did it
@@ -280,6 +289,8 @@ class Recorder:
         address = request.url
         if not address.startswith(("http://", "https://")):
             return quiet(route.fallback)
+        if self.closed:                            # the recording is finished: nothing more goes to the site
+            return quiet(route.abort)
         if self.tap.worker_note(address):
             return quiet(route.fulfill, status=204, body="")
         page, can_follow = self.tap.page_of(request), self.tap.ready(request)
@@ -293,6 +304,9 @@ class Recorder:
             if answer is None:
                 return route.abort("blockedbyclient")
             status, headers, body = answer
+            if asked.navigation and self.document.get(page) == address and (
+                    status in (204, 205) or header(headers, "content-disposition").lower().startswith("attachment")):
+                self.document[page] = asked.before # a download: the page itself stays where it is
             target = header(headers, "location") if 300 <= status < 400 else ""
             if target:
                 target = urljoin(address, target)
@@ -301,7 +315,7 @@ class Recorder:
                 elif asked.navigation and asked.method in ("GET", "HEAD"):
                     status, headers, body = 200, _cookies_of(headers) + [("content-type", "text/html")], stub_page(target)
                 else:
-                    status, headers, body = self._follow(asked, page, target)
+                    status, headers, body = self._follow(asked, page, target, status)
             body = self.tap.for_worker(address, status, headers, body)
             route.fulfill(status=status, headers=one_line_headers(headers), body=body or b"")
         except Exception as e:
@@ -325,15 +339,17 @@ class Recorder:
         worker = bool(quiet(lambda: request.service_worker))
         navigation = not worker and bool(quiet(request.is_navigation_request))
         main = navigation and (page is None or quiet(lambda: request.frame == page.main_frame))
-        here = self._page_address(page)
+        here, before = self._page_address(page), self.document.get(page, "")
         if main:
             here = request.url
             if page:
                 self.visit += 1
                 self.visits[page] = self.visit
                 self.document[page] = request.url
-        return Asked(request.method, request.url, dict(request.headers), quiet(lambda: request.post_data_buffer),
+        asked = Asked(request.method, request.url, dict(request.headers), quiet(lambda: request.post_data_buffer),
                      request.resource_type, here, self.press, navigation, worker, "", request)
+        asked.before = before
+        return asked
 
     def _hop(self, hop):
         """The request a redirect leads to (see RedirectTap)."""
@@ -355,18 +371,21 @@ class Recorder:
         finally:
             self._end(page)
 
-    def _follow(self, asked, page, target):
+    def _follow(self, asked, page, target, first):
         """Follow a redirect ourselves, where the browser's own next step could not be caught."""
         status, headers, body = 502, [], b""
         for _ in range(20):
-            method = asked.method if asked.method in ("GET", "HEAD") else "GET"
-            asked = Asked(method, target, {k: v for k, v in asked.headers.items() if k not in ("cookie", "content-type")},
-                          None, asked.resource_type, asked.page, asked.press, asked.navigation, asked.in_worker,
+            same = first in (307, 308)             # these two ask for the very same request again
+            method = asked.method if same or asked.method in ("GET", "HEAD") else "GET"
+            asked = Asked(method, target, {k: v for k, v in asked.headers.items()
+                                           if k != "cookie" and (same or k != "content-type")},
+                          asked.body if same else None, asked.resource_type, asked.page, asked.press, asked.navigation, asked.in_worker,
                           asked.address, asked.request)
             got = self._answer(asked, page)
             if got in (None, "browser"):
                 return 502, [], b""
             status, headers, body = got
+            first = status
             on = header(headers, "location") if 300 <= status < 400 else ""
             if not on:
                 break
@@ -413,7 +432,10 @@ class Recorder:
         if "accept-language" not in h:
             langs = self.store.environment().get("languages")
             if langs:
+                # the browser adds these itself, after the point where the handler sees the request
                 h["accept-language"] = ",".join(f"{x};q={1 - i / 10:.1f}" if i else x for i, x in enumerate(langs[:9]))
+        if asked.address.startswith("https:") and "sec-fetch-mode" not in h:
+            h.update(_fetch_headers(asked))
         return h
 
     def _cookies(self, address):
@@ -578,6 +600,8 @@ class Recorder:
                             path.unlink(missing_ok=True)
                             return r.status_code, raw, None, None, 0, True
                         for block in r.iter_content(1 << 18):
+                            if self.closed:
+                                raise RuntimeError("the recording was stopped")
                             f.write(block)
                             digest.update(block)
                             size += len(block)
@@ -832,6 +856,30 @@ def part_answer(store, headers, sha, size, wants, media=False):
         return 416, [("content-range", f"bytes */{size}")], b""
     return 206, headers + [("accept-ranges", "bytes"), ("content-range", f"bytes {start}-{end - 1}/{size}")], \
         store.read_body(sha, start, end)
+
+
+_DEST = {"document": "document", "stylesheet": "style", "image": "image", "media": "video", "font": "font",
+         "script": "script", "manifest": "manifest", "texttrack": "track"}
+
+
+def _fetch_headers(asked):
+    """The headers in which the browser says what a request is for; sites may answer differently without."""
+    top = asked.navigation and quiet(lambda: asked.frame.parent_frame) is None
+    page = "" if top else asked.page
+    referer = page or asked.headers.get("referer", "")
+    a, b = urlsplit(asked.address), urlsplit(referer)
+    if not referer:
+        site = "none"
+    elif (a.scheme, a.netloc) == (b.scheme, b.netloc):
+        site = "same-origin"
+    else:
+        site = "same-site" if (a.hostname or "").split(".")[-2:] == (b.hostname or "").split(".")[-2:] else "cross-site"
+    out = {"sec-fetch-dest": _DEST.get(asked.resource_type, "empty") if top or not asked.navigation else "iframe",
+           "sec-fetch-mode": "navigate" if asked.navigation else "cors" if asked.headers.get("origin") or
+           asked.resource_type in ("fetch", "xhr", "font") else "no-cors", "sec-fetch-site": site}
+    if top:
+        out["sec-fetch-user"] = "?1"
+    return out
 
 
 def _cookies_of(headers):

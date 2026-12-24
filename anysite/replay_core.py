@@ -33,7 +33,7 @@ from html import escape
 from urllib.parse import urljoin, urlsplit
 
 from .canon import canonical_key
-from .recorder import part_answer
+from .recorder import NO_LAST_MESSAGES_JS, part_answer
 from .store import page_name, variant_of
 from .wire import SAY_JS, RedirectTap, header, launch_browser, offline_args, one_line_headers, quiet, stub_page  # noqa: F401
 
@@ -255,6 +255,7 @@ class Replay:
         prologue = _CLOCK_JS % int(when) if clock and when else ""
         if prologue:
             context.add_init_script(prologue)
+        context.add_init_script(NO_LAST_MESSAGES_JS)
         session = store.storage().get("sessionStorage")
         if session:
             context.add_init_script(_FILL_JS % ("sessionStorage", _js(session), "sessionStorage"))

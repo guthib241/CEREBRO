@@ -164,7 +164,7 @@ class RedirectTap:
     on_message(page, event, params) receives other browser messages asked for with domains=(...).
     """
 
-    def __init__(self, context, answer, prologue="", domains=(), on_message=None, binding=None):
+    def __init__(self, context, answer, prologue="", domains=(), on_message=None, binding=None, on_new_page=None):
         self.context, self.answer, self.prologue = context, answer, prologue
         self.domains, self.on_message, self.binding = tuple(domains), on_message, binding
         self.patterns, self.pages, self.kids, self.origin, self.sure = [], {}, {}, {}, {}
@@ -184,6 +184,8 @@ class RedirectTap:
             page = plain(*a, **k)
             self._page(page)
             self.sure[page] = 0                    # nothing can have been asked for yet
+            if on_new_page:
+                on_new_page(page)
             return page
         quiet(setattr, context, "new_page", new_page)
 
