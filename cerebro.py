@@ -133,17 +133,210 @@ class LimitReached(Exception):
 
 # Links the agent never opens, so it can't log you out, buy or change anything.
 DANGEROUS = re.compile(
-    r"log-?out|sign-?out|log_out|sign_out|/exit(/|$|\?)|"
+    r"logout|signout|log_out|sign_out|(?<![a-z])(log|sign)-out(?![a-z])|(?<!b)logoff(?!er)|"
+    r"(?<![a-z])(log|sign)[-_]?off(?![a-z])|/exit(/|$|\?)|"
     r"/(delete|remove|destroy|unsubscribe|cancel|deactivate|unenrol|unenroll|purchase|"
     r"checkout|cart|pay|billing|subscribe|upgrade|renew|password-reset|reset-password|"
-    r"close-account)(/|$|\?|\.)|[?&](action|do|op)=(delete|remove|cancel|logout|destroy)", re.I)
-# Buttons it never presses while opening hidden sections.
-DANGEROUS_BTN = re.compile(
-    r"submit|\bsend\b|delete|remove|log ?out|sign ?out|\bbuy\b|\bpay\b|purchase|cancel|"
-    r"finish|reset|start (quiz|test|exam|assessment)|begin|unenrol|\bsave\b|mark as|assign|"
-    r"share|invite|upload|subscribe|upgrade|renew", re.I)
-TAB_SKIP = re.compile(r"log ?out|sign ?out|delete|remove|submit", re.I)
-# Buttons it presses to get files and videos ...
+    r"close-account)(/|$|\?|\.)|[?&](action|do|op)=(delete|remove|cancel|log-?out|log-?off|destroy|"
+    r"add|mark|complete|toggle|enrol|subscribe|unsubscribe|like|follow|favou?rite|bookmark)([^a-z]|$)|"
+    r"[?&](add-to-cart|_wpnonce|sesskey|authenticity_token)=", re.I)
+
+# What is never pressed, anywhere: a button (tab, section, icon ...) that says one of these does
+# something to your account. This is the one list: every place that looks for things to press uses
+# it (also the scripts that run inside the page), and the gate checks it once more at the press.
+NEVER_WORDS = "|".join((
+    r"\b(log|sign)[\s-]?(out|off)\b",
+    r"\b(delete|remove|destroy|discard|(un)?subscribe|upgrade|renew|buy|pay|purchase|checkout|basket|cart|"
+    r"donate|cancel|submit|send|reset|share|invite|assign|upload|edit|rename|duplicate|publish|vote|register|"
+    r"redeem|unlock|restore|undo|deactivate|planner|feedback|(un)?favou?rite[ds]?|bookmark(s|ed)?|wish ?list|"
+    r"watch ?list|reply|e-?mail|rate|mark|complete[ds]?|done|saved?|finish(ed)?|join)\b",
+    r"\b(un)?enroll?(ed)?\b", r"\b(un|dis)?like[ds]?\b", r"\b(un)?follow\b", r"\bmove to\b",
+    r"\badd\b(?! (and|or|up)\b)",
+    r"\bcopy (link|to|this|it|url|text|code)\b|^copy( all)?$",
+    r"\breport (an?|this|it|issue|problem|abuse|error)\b|^report$",
+    r"\b(un)?archive (this|it|course|class|lesson)\b|^(un)?archive$",
+    r"\bclear (all|my|history|progress|answers?)\b|^clear$",
+    r"\b(start|begin|take|retake|resume|attempt) (the |an? |this |your |my )?(quiz|test|exam|assessment|survey)\b",
+    r"\b(post|leave|write) (an? |your )?(comment|review)\b",
+    r"\b(update|change) (my|your|profile|password|details|plan)\b"))
+# The same words where they do nothing: 'Mark making', 'What does it look like', 'Save as PDF'.
+NEVER_BUT = "|".join((
+    r"\bmark[- ](making|schemes?|sheets?|books?)\b|\b(question|exclamation|punctuation|speech) mark\b",
+    r"\b(look|sound|feel|taste|smell|seem|act|move|draw|paint|think|work|be|is|are|was|were)s? like\b",
+    r"\blikes? and dislikes?\b", r"\bfollow[- ]?(up|on|the)\b", r"\bwell done\b", r"\badd-?ons?\b",
+    r"\b(heart|pulse|breathing|growth|interest|flow|birth|death|unit|exchange) rate\b",
+    r"\bsave (it |this )?as (an? )?(pdf|word|powerpoint|excel|docx?|pptx?|xlsx?|zip|csv)\b",
+    r"\bsave (to|on) (my |your |this )?(computer|device|desktop|disk)\b|\bsave (the )?(pdf|zip|file)\b",
+    r"\bsave the (planet|world|earth)\b|\b(download|print|export) (and|&|or) save\b",
+    r"\bsave (and|&|or) (download|print|export)\b",
+    r"\b(download|get|print|view|export) (the |an? |your |this )?complete\b",
+    r"\bcomplete (pack|set|guide|unit pack|unit plan|lesson pack|resource pack|collection|series|scheme|bundle)\b",
+    r"\bdownload (the |an? |your |this )?((weekly|yearly|year|lesson|unit|term|termly) )?planner\b",
+    r"\bmove to (the )?(music|beat|rhythm)\b|\bjoin(ing)? (in|the dots)\b",
+    r"\b(btn|button|css) reset\b"))
+# A section headed by a whole question ('How do I share a lesson with my class?') only opens an answer.
+NEVER_ASKS = r"^(how|what|why|where|when|which|who|whose)\b\S*\s+\S+\s+\S+"
+
+
+class NeverPress:
+    """The list above, with a few more words for one place (extra)."""
+
+    def __init__(self, extra=""):
+        self.rx = re.compile(NEVER_WORDS, re.I)
+        self.but = re.compile(NEVER_BUT, re.I)
+        self.asks = re.compile(NEVER_ASKS, re.I)
+        self.extra = re.compile(extra, re.I) if extra else None
+
+    def search(self, label):
+        t = " ".join((label or "").split())
+        hit = None if self.asks.search(t) else self.rx.search(self.but.sub(" ", t).strip())
+        return hit or (self.extra.search(t) if self.extra else None)
+
+
+NEVER_PRESS = NeverPress()
+DANGEROUS_BTN = TAB_SKIP = CLICK_SKIP = NEVER_PRESS     # (once lists of their own)
+
+# The same list for the scripts that run inside the page: NEVER(words) says whether it is on it.
+# ICON(element) is what a button without words says by its icon and its class names.
+NEVER_JS = r"""
+      const NEVER = (() => { const W = new RegExp(__WORDS__, 'i'), B = new RegExp(__BUT__, 'gi'), Q = new RegExp(__ASKS__, 'i');
+        const SITE = null;
+        return s => { const t = String(s || '').replace(/\s+/g, ' ').trim();
+          return (!Q.test(t) && W.test(t.replace(B, ' ').trim())) || (!!SITE && SITE.test(t)); }; })();
+      const ICON = e => {
+        const c = x => typeof x.className === 'string' ? x.className : (x.getAttribute('class') || '');
+        const bits = [c(e), e.id || '', e.getAttribute('data-testid') || '', e.getAttribute('data-icon') || '', e.getAttribute('data-action') || ''];
+        e.querySelectorAll('svg, i, span, use, img, title').forEach(x => bits.push(c(x), x.getAttribute('data-icon') || '',
+            x.getAttribute('data-testid') || '', x.getAttribute('aria-label') || '', x.getAttribute('alt') || '',
+            (x.getAttribute('href') || x.getAttribute('xlink:href') || '').slice(0, 80), x.tagName.toLowerCase() === 'title' ? x.textContent : ''));
+        let t = bits.join(' ').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[-_.:#\/]+/g, ' ').replace(/\s+/g, ' ').trim();
+        if (e.hasAttribute('aria-expanded') || e.hasAttribute('aria-controls')) t = t.replace(/\badd\b/gi, ' ');   // a + that opens a section
+        return t; };""".replace("__WORDS__", json.dumps(NEVER_WORDS)).replace(
+    "__BUT__", json.dumps(NEVER_BUT)).replace("__ASKS__", json.dumps(NEVER_ASKS))
+
+
+def with_never(js):
+    """A page script with the list in it (at its /*NEVER*/ mark)."""
+    return js.replace("/*NEVER*/", NEVER_JS, 1)
+
+
+# ---- requests: what only reads, and what would change something ----
+# A link or a request by GET that changes something all the same: a whole part of the address is a
+# doing word, an 'action=' says so, or it carries the site's own 'this changes something' key.
+CHANGES_ADDRESS = re.compile(
+    r"/(log[-_]?out|log[-_]?off|sign[-_]?out|sign[-_]?off|delete|remove|destroy|(un)?subscribe|cancel|deactivate|"
+    r"(un)?enroll?|purchase|checkout|cart|basket|pay|billing|upgrade|renew|add|toggle\w*|complete|completion|(un)?like|vote|"
+    r"(un)?follow|join|leave|accept|decline|approve|dismiss|archive|restore|publish|pause|reset|submit|save|update|"
+    r"(un)?favou?rite|(un)?bookmark|mark[-_][\w-]+|add[-_]to[-_][\w-]+)(\.(php|aspx?|jsp|do|cgi))?(?=/|\?|$)|"
+    r"[?&](action|do|op|cmd|task|method)=([\w-]*[_-])?(delete|remove|cancel|log-?out|log-?off|destroy|complete|mark|add|"
+    r"toggle|subscribe|unsubscribe|enroll?|like|vote|follow|save|update|favou?rite|bookmark|submit)([^a-z]|$)|"
+    r"[?&](add-to-cart|_wpnonce|sesskey|csrf\w*|xsrf\w*|authenticity_token|_token)=", re.I)
+# Requests that are not a GET but only ask for something: known addresses ...
+KNOWN_READS = re.compile(
+    r"/views/ajax$|/youtubei/v1/(player|next|browse|search|guide)$|/_?m?search$|/queries$|"
+    r"firestore\.v1(beta1)?\.Firestore/(Listen|RunQuery|BatchGetDocuments)|:(runQuery|batchGet|listen)$", re.I)
+# ... and the words in the name of what is asked for.
+READ_WORDS = set("get load loadmore fetch list search msearch filter find query queries paginate pagination browse lookup "
+                 "more suggest autocomplete".split())
+CHANGE_WORDS = set("save update delete destroy add remove submit complete completed completion mark done view views viewed track "
+                   "tracking vote like unlike rate rating send enrol enroll unenrol unenroll order set create edit insert put "
+                   "toggle follow unfollow favourite favorite bookmark share assign progress log event events cancel pay buy "
+                   "purchase cart checkout subscribe unsubscribe upload publish reset finish start stop register join logout "
+                   "signout logoff write mutation statement heartbeat seen visited record".split())
+PAGE_FIELDS = re.compile(r"^(page|paged|pageno|page_?num(ber)?|offset|skip|start|cursor|after|before|limit|size|per_?page|"
+                         r"page_?size|first|last|count|sort(_?by)?|order(_?by)?|dir|direction|filters?|q|search|draw|length)$", re.I)
+
+
+def words_of(name):
+    """'core_course_get_contents', 'loadMorePosts' -> its words."""
+    return set(re.findall(r"[a-z]+", re.sub(r"([a-z])([A-Z])", r"\1 \2", name or "").lower()))
+
+
+def request_body(text):
+    """What a request sends: its fields (from a form or JSON), or the text itself."""
+    text = text or ""
+    if text.lstrip()[:1] in ("{", "["):
+        try:
+            return json.loads(text)
+        except ValueError:
+            return text
+    if "=" in text and "\n" not in text:
+        return {k: v[0] if len(v) == 1 else v for k, v in parse_qs(text, keep_blank_values=True).items()}
+    return text
+
+
+def only_reads(url, text):
+    """A request that is not a GET, but clearly only asks for something (a search, the next page of a
+    list, a GraphQL query). When in doubt: no."""
+    try:
+        u = urlparse(url)
+        if KNOWN_READS.search(u.path):
+            return True
+        body = request_body(text)
+        rows = body if isinstance(body, list) else [body]
+        rows = [r for r in rows if isinstance(r, dict)]
+        docs = [r["query"] for r in rows if isinstance(r.get("query"), str)
+                and re.match(r"\s*(#[^\n]*\n\s*)*(\{|query\b|fragment\b|mutation\b|subscription\b)", r["query"])]
+        if docs:                                     # GraphQL says itself whether it changes something
+            return len(docs) == len(rows) and not any(re.search(r"\b(mutation|subscription)\b", d) for d in docs)
+        path = words_of(" ".join(u.path.split("/")[-2:]))
+        if path & CHANGE_WORDS:
+            return False
+        names = [v for k, v in parse_qs(u.query).items() if NAME_FIELD.match(k)]
+        names = [str(x) for v in names for x in v]
+        names += [str(v) for r in rows for k, v in r.items() if NAME_FIELD.match(k) and isinstance(v, (str, int))]
+        if names:
+            return all(words_of(x) & READ_WORDS and not words_of(x) & CHANGE_WORDS for x in names)
+        return bool(path & READ_WORDS)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+NAME_FIELD = re.compile(r"^(action|method|methodname|op|operation|operationname|cmd|func|function|info|do|task)$", re.I)
+
+
+def same_question(a, b):
+    """Two requests (method, address, body) that differ only in the page, the order or the search words."""
+    def plain(x):
+        if isinstance(x, dict):
+            return {k: plain(v) for k, v in x.items() if not PAGE_FIELDS.match(str(k))}
+        return [plain(v) for v in x] if isinstance(x, list) else x
+    ua, ub = urlparse(a[1]), urlparse(b[1])
+    return (a[0] == b[0] and (ua.netloc, ua.path) == (ub.netloc, ub.path)
+            and plain(parse_qs(ua.query)) == plain(parse_qs(ub.query))
+            and plain(request_body(a[2])) == plain(request_body(b[2])))
+
+
+# Put into every page before its own scripts. What a page sends as it is left ('viewed', 'time on
+# page', progress) goes out past every guard, so it is silenced here: the page never hears that it is
+# left, and its parting messages go nowhere. The sign-in page keeps its own requests. After a press,
+# messages over an open connection (a WebSocket) are held as well.
+QUIET_LEAVE_JS = r"""(() => {
+  const KEY = Symbol.for('cerebro.gate');
+  if (window[KEY]) return;
+  const gate = {hold: false, held: 0};
+  try { Object.defineProperty(window, KEY, {value: gate}); } catch (e) { return; }
+  for (const t of ['pagehide', 'unload', 'beforeunload', 'visibilitychange', 'freeze'])
+    window.addEventListener(t, e => { e.stopImmediatePropagation(); }, true);
+  try { Navigator.prototype.sendBeacon = function () { return true; }; } catch (e) {}
+  const signIn = () => { try { return !!document.querySelector('input[type=password]'); } catch (e) { return false; } };
+  const f = window.fetch;
+  if (f) window.fetch = function (input, init) {
+    try {
+      const req = typeof Request !== 'undefined' && input instanceof Request ? input : null;
+      const m = String((init && init.method) || (req && req.method) || 'GET').toUpperCase();
+      const keep = init && 'keepalive' in init ? init.keepalive : !!(req && req.keepalive);
+      if (keep && m !== 'GET' && m !== 'HEAD' && !signIn()) return Promise.resolve(new Response(null, {status: 204}));
+    } catch (e) {}
+    return f.apply(this, arguments);
+  };
+  try {
+    const send = WebSocket.prototype.send;
+    WebSocket.prototype.send = function () { if (gate.hold) { gate.held++; return; } return send.apply(this, arguments); };
+  } catch (e) {}
+})();"""
+
+# Buttons it presses to get files and videos (unless they say something on the list above).
 DL_LABEL = re.compile(
     r"download|\.(pdf|docx?|pptx?|xlsx?|zip)\b|\b(pdf|docx?|pptx?|xlsx?|zip|word|powerpoint|"
     r"excel)\b|editable|resource pack|unit pack|lesson pack|all resources|\bexport\b|\bprint(able)?\b|"
@@ -151,12 +344,6 @@ DL_LABEL = re.compile(
 VIDEO_LABEL = re.compile(
     r"\b(watch|play|view|open)\b[^|]{0,30}\b(video|clip|demo|demonstration|tutorial|film|cpd)\b|"
     r"^\s*(watch|play|▶|►)\s*(now|video)?\s*$", re.I)
-# ... unless the label says it does something to your account.
-CLICK_SKIP = re.compile(
-    r"delete|remove|log ?out|sign ?out|\bbuy\b|\bpay\b|purchase|cancel|unenrol|submit|"
-    r"\bsend\b|reset|\bshare\b|e-?mail|invite|assign|favou?rite|bookmark|\blike\b|\brate\b|"
-    r"follow|upload|\bedit\b|rename|duplicate|copy to|move to|\bmark\b|complete (lesson|unit|"
-    r"activity|task)|subscribe|upgrade|feedback|report a", re.I)
 
 # Other services: their links / players are listed, not copied.
 THIRD_PARTY = re.compile(
@@ -1029,14 +1216,11 @@ class SkipFile(Exception):
     """A file deliberately left out (e.g. a tiny image)."""
 
 
-# Clickable things the agent never tries while exploring a page.
-EXPLORE_SKIP = re.compile(
-    r"delete|remove|log ?out|sign ?out|\bbuy\b|\bpay\b|purchase|cancel|unenrol|submit|\bsend\b|"
-    r"reset|\bshare\b|e-?mail|invite|assign|favou?rite|bookmark|\blike\b|\brate\b|follow|upload|"
-    r"\bedit\b|rename|duplicate|\bcopy\b|move to|\bmark\b|complete|subscribe|upgrade|feedback|"
-    r"report|print|\bclose\b|dismiss|accept|agree|decline|cookie|consent|\bchat\b|\bsave\b|"
-    r"start (quiz|test|exam|assessment)|\bbegin\b|finish|answer|vote|\bjoin\b|enrol|register|"
-    r"add to|clear|undo|restore|archive|unlock|checkout|basket|\bcart\b", re.I)
+# Clickable things the agent never tries while exploring a page: the shared list, and what leads
+# nowhere (other steps deal with those).
+EXPLORE_SKIP = NeverPress(
+    r"delete|remove|\bbuy\b|\bpay\b|purchase|unenrol|submit|assign|\brate\b|\bcopy\b|report|print|\bclose\b|dismiss|"
+    r"accept|agree|decline|cookie|consent|\bchat\b|\bbegin\b|answer|clear|undo|archive|\bcart\b")
 
 DOC_CATS = ["PDF", "Word", "PowerPoint", "Excel", "ZIP packs", "Other documents"]
 SLIDES_CAT = "Presentations"
@@ -1439,6 +1623,8 @@ class _Agent(threading.local):
         self.hls_children = set()                  # quality versions of a stream: saved once, as the best
         self.pending_dl, self.dialog_msgs, self.intercepted = [], [], []
         self.guard_page, self.guard_strict, self.current_page = "", False, None
+        self.gate_ctx, self.gate_after, self.gate_look, self.gate_take = None, set(), False, False
+        self.gate_held, self.gate_said, self.own_posts, self.gate_signing = [], ("", None), [], ""
 
 
 def default_agents():
@@ -1666,6 +1852,10 @@ class FrameView:
 
 class NotAFile(Exception):
     """What came back is a web page (or nothing), not the file."""
+
+
+class NotPressed(Exception):
+    """A button that is left alone: it would change something, or nobody can tell what it does."""
 
 
 class NeedBrowser(Exception):
@@ -2057,17 +2247,24 @@ class KapowAgent(SiteAgent):
         g.flags["kapow_pm"] = sorted(pm)
         return added
 
-    PREP_JS = r"""() => {
-      const out = {closed: [], pm: false};
+    SHUT_JS = r"""() => {
+      const out = [];
       const vis = e => { const r = e.getBoundingClientRect(); return r.width > 2 && r.height > 2; };
-      const click = e => { try { e.click(); return true; } catch (x) { return false; } };
+      const mark = (e, what) => { if (e.hasAttribute('data-cb-shut')) return; e.setAttribute('data-cb-shut', String(out.length)); out.push(what); };
+      document.querySelectorAll('[data-cb-shut]').forEach(e => e.removeAttribute('data-cb-shut'));
       const lab = e => ((e.innerText || '').trim() || e.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
       // 1. pop-ups: cookies (necessary only), the tour, tips, the connection check
       for (const id of ['CybotCookiebotDialogBodyButtonDecline', 'CybotCookiebotDialogBodyLevelButtonLevelOptinDeclineAll']) {
-        const b = document.getElementById(id); if (b && vis(b)) { click(b); out.closed.push('cookies'); } }
+        const b = document.getElementById(id); if (b && vis(b)) mark(b, 'cookies'); }
       document.querySelectorAll('button, [role=button], a:not([href]), a[href="#"]').forEach(b => {
-        if (/^got it!?$/i.test(lab(b)) && vis(b)) { click(b); out.closed.push('tour'); } });
-      document.querySelectorAll('[aria-label="Connection check"] button').forEach(b => { if (vis(b)) { click(b); out.closed.push('connection check'); } });
+        if (/^got it!?$/i.test(lab(b)) && vis(b)) mark(b, 'tour'); });
+      document.querySelectorAll('[aria-label="Connection check"] button').forEach(b => { if (vis(b)) mark(b, 'connection check'); });
+      return out;
+    }"""
+    PREP_JS = r"""() => {
+      const out = {pm: false};
+      const lab = e => ((e.innerText || '').trim() || e.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+      document.querySelectorAll('[data-cb-shut]').forEach(e => e.removeAttribute('data-cb-shut'));
       // 2. what never works without the internet: the live chat, the Translate button
       document.querySelectorAll('[aria-label="Chat Widget"], iframe[title*="chat" i]').forEach(e => e.remove());
       document.querySelectorAll('body *').forEach(e => {
@@ -2090,11 +2287,21 @@ class KapowAgent(SiteAgent):
 
     def prepare(self, page, url, depth):
         try:
+            shut = len(page.evaluate(self.SHUT_JS) or [])
+        except Exception:  # noqa: BLE001
+            shut = 0
+        for k in range(shut):
+            try:
+                self.g.press(page, page.locator(f'[data-cb-shut="{k}"]').first, how="script",
+                             settle=lambda: self.g.calm(page, 300, 40))
+            except Exception:  # noqa: BLE001
+                continue
+        if shut:
+            self.g.calm(page, 500, 40)
+        try:
             res = page.evaluate(self.PREP_JS) or {}
         except Exception:  # noqa: BLE001
             res = {}
-        if res.get("closed"):
-            self.g.calm(page, 800, 80)
         if res.get("pm") or url in self.pm_pages:
             return "presentation"
         return "page"
@@ -2124,12 +2331,13 @@ class KapowAgent(SiteAgent):
       }
       return null;
     }"""
-    PM_PRESS_JS = r"""(rx) => {
+    PM_MARK_JS = r"""(rx) => {
       const R = new RegExp(rx, 'i');
+      document.querySelectorAll('[data-cb-pmstep]').forEach(e => e.removeAttribute('data-cb-pmstep'));
       for (const e of document.querySelectorAll('button, [role=button], a, div, span, p')) {
         if (e.children.length > 3) continue;
         const t = (e.innerText || '').trim();
-        if (R.test(t)) { const r = e.getBoundingClientRect(); if (r.width > 4 && r.height > 4) { e.click(); return true; } }
+        if (R.test(t)) { const r = e.getBoundingClientRect(); if (r.width > 4 && r.height > 4) { e.setAttribute('data-cb-pmstep', ''); return true; } }
       }
       return false;
     }"""
@@ -2161,7 +2369,8 @@ class KapowAgent(SiteAgent):
                 try:
                     if page.evaluate(self.PM_COUNTER_JS):
                         break                        # already teaching
-                    if page.evaluate(self.PM_PRESS_JS, rx):
+                    if page.evaluate(self.PM_MARK_JS, rx):
+                        g.press(page, page.locator("[data-cb-pmstep]").first, how="script", look=False)
                         break
                     if any(page.evaluate(self.PM_SEES_JS, later) for later in steps[k + 1:]):
                         break                        # this step is already behind it
@@ -2190,13 +2399,13 @@ class KapowAgent(SiteAgent):
                 n = page.evaluate(self.PM_OVERLAYS_JS)
                 for j in range(n):
                     try:
-                        page.locator(f'[data-cb-pmov="{j}"]').first.click(timeout=2000)
+                        g.press(page, page.locator(f'[data-cb-pmov="{j}"]').first, look=False, timeout=2000)
                         page.wait_for_timeout(700)
                         shot = page.screenshot(type="jpeg", quality=88)
                         name = page.locator(f'[data-cb-pmov="{j}"]').first.get_attribute("alt") or ""
                         ex.append(("", "", shot, name.replace(" icon", "")))
-                        page.keyboard.press("Escape")
-                        page.locator(f'[data-cb-pmov="{j}"]').first.click(timeout=2000)
+                        g.press_key(page, "Escape")
+                        g.press(page, page.locator(f'[data-cb-pmov="{j}"]').first, look=False, timeout=2000)
                         page.wait_for_timeout(400)
                     except Exception:  # noqa: BLE001
                         continue
@@ -2208,9 +2417,9 @@ class KapowAgent(SiteAgent):
                 try:
                     page.evaluate(self.PM_COUNTER_JS)
                     if how == "button":
-                        page.locator("[data-cb-pmnext]").first.click(timeout=3000)
+                        g.press(page, page.locator("[data-cb-pmnext]").first, look=False)
                     else:
-                        page.keyboard.press("ArrowRight")
+                        g.press_key(page, "ArrowRight")
                 except Exception:  # noqa: BLE001
                     continue
                 for _ in range(25):
@@ -2259,6 +2468,10 @@ class Grabber:
             self.site = site_agent_for(self.start, self)
         else:
             self.site = next((c(self) for c in SITE_AGENTS if c.name.lower() == choice), None)
+        if self.site and self.site.SKIP_CLICK:          # what its agent never presses: in the page scripts too
+            for name in ("GATE_LABEL_JS", "EXPAND_MARK_JS", "ICON_TOGGLE_JS", "TABS_MARK_JS", "LIVE_FIND_JS"):
+                setattr(self, name, getattr(self, name).replace(
+                    "SITE = null", f"SITE = new RegExp({json.dumps(self.site.SKIP_CLICK.pattern)}, 'i')", 1))
         self.prefix = args.only_under or ""
         self.out = Path(args.out).expanduser().resolve()
         self.out.mkdir(parents=True, exist_ok=True)
@@ -3060,7 +3273,7 @@ class Grabber:
                 for i in range(min(loc.count(), 4)):
                     el = loc.nth(i)
                     if el.is_visible():
-                        el.click(timeout=5000)
+                        self.press_sign_in(el)
                         try:
                             page.wait_for_load_state("domcontentloaded", timeout=15000)
                         except Exception:  # noqa: BLE001
@@ -3080,8 +3293,8 @@ class Grabber:
             raise RuntimeError("couldn't find the sign-in form on the page")
         try:
             if pw_box is None:                          # two-step: the username first
-                user_box.fill(user, timeout=8000)
-                user_box.press("Enter", timeout=5000)
+                self.press_sign_in(user_box, "fill", user, timeout=8000)
+                self.press_sign_in(user_box, "enter")
                 end = time.monotonic() + 20
                 while time.monotonic() < end:
                     page.wait_for_timeout(500)
@@ -3092,18 +3305,18 @@ class Grabber:
                     raise RuntimeError("the site didn't ask for a password after the username (a code, or "
                                        "'choose account'?)")
             elif user_box is not None:
-                user_box.fill(user, timeout=8000)
+                self.press_sign_in(user_box, "fill", user, timeout=8000)
             try:                                        # "remember me": the site keeps you signed in longer
                 form = pw_box.locator("xpath=ancestor::form[1]")
                 box = form.locator("input[type=checkbox][name*=remember i], input[type=checkbox][id*=remember i], "
                                    "input[type=checkbox][name*=keep i], input[type=checkbox][id*=keep i]").first
                 if box.count() and box.is_visible() and not box.is_checked():
-                    box.check(timeout=3000)
+                    self.press_sign_in(box, "tick", timeout=3000)
             except Exception:  # noqa: BLE001
                 pass
-            pw_box.fill(pw, timeout=8000)
+            self.press_sign_in(pw_box, "fill", pw, timeout=8000)
             before = page.url
-            pw_box.press("Enter", timeout=5000)
+            self.press_sign_in(pw_box, "enter")
             page.wait_for_timeout(2500)
             try:
                 still = page.url == before and pw_box.is_visible()
@@ -3115,7 +3328,7 @@ class Grabber:
                 if not btn.count():
                     btn = page.get_by_role("button", name=re.compile(r"log\s?in|sign\s?in|continue|submit|next", re.I)).first
                 if btn.count():
-                    btn.click(timeout=5000)
+                    self.press_sign_in(btn)
         except PWTimeout as e:
             raise RuntimeError("the sign-in form didn't react") from e
         try:
@@ -3138,6 +3351,7 @@ class Grabber:
         not counted (they never carry the site's content), so a page with a looping video or a
         chat widget is done in a moment instead of 15 seconds. It never waits longer than
         waiting for the whole network to go quiet would."""
+        self.gate_rest()                             # (no pressed page is open any more: the guard is off)
         end = time.monotonic() + 15
         watched = getattr(page, "_sg_net", None) is not None
         while True:
@@ -3282,8 +3496,9 @@ class Grabber:
                     return
                 before = page.evaluate(size)
                 self.click_mark = len(self.responses)
-                page.locator("[data-sg-more]").first.click(timeout=3000)
-                self.calm(page, 2500, 250)
+                got = self.press(page, page.locator("[data-sg-more]").first, settle=lambda: self.calm(page, 2500, 250))
+                if self.note_press(url, depth, "", got):
+                    return                            # a link to another page: it's on the list now
                 if not self.same_page(page.url, url):
                     self.note_page(page.url, url, depth)
                     self.back_to(page, url)
@@ -3294,7 +3509,7 @@ class Grabber:
             except Exception:  # noqa: BLE001
                 return
 
-    EXPAND_MARK_JS = r"""() => {
+    EXPAND_MARK_JS = with_never(r"""() => { /*NEVER*/
       document.querySelectorAll('[data-sg-x]').forEach(e => e.removeAttribute('data-sg-x'));
       const MORE = /show more|see more|read more|expand|show all|view more/i;
       const BAD = /submit|send|delete|remove|log ?out|sign ?out|buy|pay|purchase|cancel|reset|unenrol|subscribe/i;
@@ -3302,7 +3517,8 @@ class Grabber:
       for (const e of document.querySelectorAll('[aria-expanded=false], button, [role=button]')) {
         const lab = (e.innerText || '') + ' ' + (e.getAttribute('aria-label') || '');
         if (e.getAttribute('aria-expanded') !== 'false' && !MORE.test(lab)) continue;
-        if (BAD.test(lab)) continue;
+        if (BAD.test(lab) || NEVER(e.innerText) || NEVER(e.getAttribute('aria-label')) || NEVER(e.getAttribute('title')) ||
+            (!/\p{L}{2,}/u.test(lab) && NEVER(ICON(e)))) continue;
         if (e.closest('header, nav, [role=navigation], [role=menubar], [role=banner], [role=menu], [role=tablist]')
             || e.hasAttribute('aria-haspopup')) continue;
         if (e.tagName === 'A') { const h = (e.getAttribute('href') || '').trim();
@@ -3314,7 +3530,7 @@ class Grabber:
         if (i >= 300) break;
       }
       return i;
-    }"""
+    }""")
 
     def open_hidden_sections(self, page, url=None, depth=0):
         """Open accordions and 'show more' / 'read more' sections - never menus, forms or
@@ -3331,8 +3547,8 @@ class Grabber:
                 el = page.locator(f'[data-sg-x="{i}"]').first
                 if el.count() and el.is_visible():
                     self.click_mark = len(self.responses)
-                    el.click(timeout=1500, no_wait_after=True)
-                    self.calm(page, 400, 60)
+                    got = self.press(page, el, timeout=1500, settle=lambda: self.calm(page, 400, 60))
+                    self.note_press(start, depth, "", got)
                     if not self.same_page(page.url, start):
                         self.note_page(page.url, start, depth)
                         self.back_to(page, start)
@@ -3341,10 +3557,10 @@ class Grabber:
                 continue
         self.open_icon_toggles(page, url, depth)
 
-    ICON_TOGGLE_JS = r"""() => {
+    ICON_TOGGLE_JS = with_never(r"""() => { /*NEVER*/
       document.querySelectorAll('[data-sg-xi]').forEach(e => e.removeAttribute('data-sg-xi'));
       const RX = /chevron|caret|arrow[-_ ]?down|angle[-_ ]?down|expand|accordion|toggle|collaps|disclosure|show[-_ ]?(more|video|content|section)|\bopen\b|plus|drop[-_ ]?down/i;
-      const NO = /close|dismiss|remove|delete|menu|hamburger|\bnav|user|account|profile|search|cart|basket|notif|bell|setting|share|like|heart|star|bookmark|favou?rite|left|right|prev|next|back|\bup\b|log ?out|sign|play|pause|volume|mute|full ?-?screen|download|print|edit|copy|interactive/i;
+      const NO = /close|dismiss|remove|delete|menu|hamburger|\bnav|user|account|profile|search|cart|basket|notif|bell|setting|share|like|heart|star|bookmark|favou?rite|left|right|prev|next|back|\bup\b|log ?out|sign|play|pause|volume|mute|full ?-?screen|download|print|edit|copy|interactive|complet|\bdone\b|\bcheck|\bmark|follow|planner|enrol|\bsave/i;
       const descr = e => {
         const bits = [e.getAttribute('aria-label') || '', e.getAttribute('title') || '',
                       typeof e.className === 'string' ? e.className : '', e.getAttribute('data-testid') || '',
@@ -3365,13 +3581,13 @@ class Grabber:
         if (r.width < 8 || r.height < 8 || r.width > 120 || r.height > 120) continue;
         if (e.checkVisibility && !e.checkVisibility({visibilityProperty: true, opacityProperty: true})) continue;
         const d = descr(e);
-        if (NO.test(d)) continue;
+        if (NO.test(d) || NEVER(e.getAttribute('aria-label')) || NEVER(e.getAttribute('title')) || NEVER(ICON(e))) continue;
         if (!RX.test(d) && !hidden(e.getAttribute('aria-controls'))) continue;
         e.setAttribute('data-sg-xi', String(i++));
         if (i >= 100) break;
       }
       return i;
-    }"""
+    }""")
 
     def open_icon_toggles(self, page, url=None, depth=0):
         """Round ⌄ / + buttons with no words that open a section (e.g. the one hiding a video).
@@ -3389,15 +3605,14 @@ class Grabber:
                     continue
                 before = page.evaluate(size)
                 self.click_mark = len(self.responses)
-                el.click(timeout=1500)
-                self.calm(page, 600, 150)
+                got = self.press(page, el, timeout=1500, settle=lambda: self.calm(page, 600, 150))
+                self.note_press(start, depth, "", got)
                 if not self.same_page(page.url, start):
                     self.note_page(page.url, start, depth)
                     self.back_to(page, start)
                     return
                 if page.evaluate(size) < before - 5:          # it closed something: open it again
-                    el.click(timeout=1500)
-                    page.wait_for_timeout(300)
+                    self.press(page, el, timeout=1500, settle=lambda: page.wait_for_timeout(300))
             except Exception:  # noqa: BLE001
                 continue
 
@@ -3673,7 +3888,7 @@ class Grabber:
 
     @staticmethod
     def add_via(it, via):
-        if it is not None and via:
+        if it is not None and via and via.get("finder") != "none":
             vias = it.setdefault("vias", [])
             if via not in vias and len(vias) < 20:
                 vias.append(via)
@@ -3710,7 +3925,7 @@ class Grabber:
                 self.add_item(n, k or "documents", url, text, how="link")
             elif not same_site:
                 self.add_outside(n, url, text)
-            elif self.in_scope(n):
+            elif self.in_scope(n) and not (CHANGES_ADDRESS.search(n) and NEVER_PRESS.search(text)):
                 pu = urlparse(n)
                 if DOWNLOADISH.search(pu.path + ("?" + pu.query if pu.query else "")):
                     self.add_item(n, "documents", url, text, how="link", maybe_page=True)
@@ -3747,20 +3962,32 @@ class Grabber:
           if (e.closest('a[href], form')) return false;
           const lab = [typeof e.className === 'string' ? e.className : '', e.getAttribute('aria-label') || '', e.getAttribute('title') || ''].join(' ');
           return RX.test(lab) && !/playlist|display|replay|autoplay|player-?(wrap|container)/i.test(lab); }).slice(0, 5);
-      for (const b of btns) { try { b.click(); n++; await sleep(300); } catch (e) {} }
-      if (btns.length) await sleep(2000);
-      document.querySelectorAll('video').forEach(v => { try { v.pause(); } catch (e) {} });
-      return n;
+      document.querySelectorAll('[data-cb-play]').forEach(e => e.removeAttribute('data-cb-play'));
+      btns.forEach((b, i) => b.setAttribute('data-cb-play', String(i)));
+      return [n, btns.length];
     }"""
+    PAUSE_JS = r"""() => { document.querySelectorAll('[data-cb-play]').forEach(e => e.removeAttribute('data-cb-play'));
+      document.querySelectorAll('video').forEach(v => { try { v.pause(); } catch (e) {} }); }"""
 
-    def play_videos(self, page):
+    def play_videos(self, page, url=None, depth=0):
         """Like a video-download browser extension, for the site's OWN videos: play each one
         for a moment so the browser asks for its file, which the network capture then sees.
         Vimeo / YouTube players are left alone - those videos stay streamed."""
         n = 0
         for fr in self.link_frames(page):
             try:
-                n += fr.evaluate(self.PLAY_JS) or 0
+                played, buttons = fr.evaluate(self.PLAY_JS) or (0, 0)
+                n += played
+                for k in range(buttons):              # a file it asks for is noted, not fetched
+                    try:
+                        got = self.press(page, fr.locator(f'[data-cb-play="{k}"]').first, how="script",
+                                         settle=lambda: page.wait_for_timeout(300 if k < buttons - 1 else 2000))
+                        self.note_press(url or self.canon(strip_frag(page.url)), depth, "", got)
+                        n += 1
+                    except Exception:  # noqa: BLE001
+                        continue
+                if buttons:
+                    fr.evaluate(self.PAUSE_JS)
             except Exception:  # noqa: BLE001
                 pass
         if n:
@@ -4320,78 +4547,220 @@ class Grabber:
     def click_skip(self, label):
         if self.site and self.site.skip_click(label):
             return True
-        m = CLICK_SKIP.search(label)
-        if m and m.group(0).lower() == "print" and "download" in label.lower():
-            return False
-        return bool(m)
+        return bool(NEVER_PRESS.search(label))
 
     def wanted_button(self, c, tried):
         return (c["key"] not in tried and not self.click_skip(c["label"])
                 and bool(DL_LABEL.search(c["label"]) or VIDEO_LABEL.search(c["label"])))
 
+    # ---------- the gate: every press in the whole program goes through here ----------
+    # 1. What the button says is read first; if it is on the list (NEVER_WORDS), it is not pressed.
+    # 2. While it is pressed the guard stops every request that would change something or fetch a
+    #    file, before it leaves; what was stopped is noted instead. Until the page is left, whatever
+    #    it still sends because of the press is stopped too, if it would change something.
+    # 3. Anything going wrong in here means: not pressed, not sent.
+    # tests/fix_checks_v2_never_press.py fails if anything is pressed outside these functions.
+    GATE_LABEL_JS = with_never(r"""(e) => { /*NEVER*/
+      if (!e || e.nodeType !== 1) return {says: [], icon: '', href: '', submit: false, toggle: false};
+      const q = 'a, button, summary, input, label, [role=button], [role=tab], [role=menuitem], [role=option], [role=link], [role=switch], [role=checkbox], [onclick]';
+      const b = e.closest(q) || e;
+      const says = [], add = t => { t = (t || '').replace(/\s+/g, ' ').trim(); if (t && !says.includes(t)) says.push(t); };
+      for (const x of b === e ? [e] : [e, b]) {
+        const t = (x.innerText || '').trim();
+        if (t.length <= 100 || (x === b && x.matches('a, button, [role=button], [role=menuitem]'))) add(t.slice(0, 100));
+        for (const a of ['aria-label', 'title', 'alt', 'data-original-title', 'data-tooltip']) add(x.getAttribute(a));
+        if (/^(INPUT)$/.test(x.tagName) && /^(button|submit|image|reset)$/i.test(x.type)) add(x.value);
+      }
+      const words = says.some(t => /\p{L}{2,}/u.test(t));
+      const kind = (b.getAttribute('type') || '').toLowerCase();    // (without a type it may do anything: the guard sees to it)
+      return {says, icon: words ? '' : ICON(b),
+              href: b.tagName === 'A' ? (b.getAttribute('href') || '') : '',
+              submit: !!b.form && b.form.method !== 'dialog' && /^(submit|image|reset)$/.test(kind),
+              toggle: !words && (b.matches('[role=switch], [role=checkbox]') || (b.tagName === 'INPUT' && /^(checkbox|radio)$/i.test(b.type)))};
+    }""")
+    GATE_PRESS_JS = """(e) => { try { e.scrollIntoView({block: 'center'}); } catch (x) {} e.click(); }"""
+    GATE_HOLD_JS = """(on) => { const g = window[Symbol.for('cerebro.gate')]; if (g) g.hold = on;
+      for (let i = 0; i < window.length; i++) { try { const h = window[i][Symbol.for('cerebro.gate')]; if (h) h.hold = on; } catch (x) {} } }"""
+
+    def never(self, info):
+        """Why this button is not pressed ('' = it may be)."""
+        for t in info["says"]:
+            if NEVER_PRESS.search(t) or (self.site and self.site.skip_click(t)):
+                return t
+        if info["icon"] and NEVER_PRESS.search(info["icon"]):
+            return "an icon: " + info["icon"][:60]
+        if info["submit"] and not any(button_gives_file(t, "") for t in info["says"]):
+            return "it sends a form"
+        if info["toggle"]:
+            return "a switch that doesn't say what it does"
+        href = info["href"]
+        if href and (DANGEROUS.search(href) or (re.match(r"javascript:", href, re.I) and NEVER_PRESS.search(
+                re.sub(r"[^A-Za-z]+", " ", re.sub(r"([a-z])([A-Z])", r"\1 \2", href[11:]))))):
+            return "its link: " + href[:80]
+        return ""
+
+    @staticmethod
+    def label_at(tab, at):
+        """The element under a point of the window, also inside a frame (None: nothing there)."""
+        fr, x0, y0 = tab.main_frame, 0, 0
+        for _ in range(6):
+            el = fr.evaluate_handle("([x, y]) => document.elementFromPoint(x, y)", [at[0] - x0, at[1] - y0]).as_element()
+            inside = el.content_frame() if el else None
+            if inside is None:
+                return el
+            box = el.bounding_box()
+            fr, x0, y0 = inside, box["x"], box["y"]
+        raise NotPressed("too many frames in each other")
+
+    def gate_on(self, page):
+        """The guard is on from here until the page is left. Returns the real window (tab)."""
+        tab = page.page if isinstance(page, FrameView) else page
+        if self.gate_ctx is not tab.context:
+            tab.context.route("**/*", self.guard)
+            self.gate_ctx = tab.context
+        tab.evaluate(self.GATE_HOLD_JS, not self.gate_take)
+        self.gate_after.add(tab)
+        return tab
+
+    def gate_rest(self):
+        """No pressed page is open any more: the guard is taken off until the next press."""
+        self.gate_after = {p for p in self.gate_after if not p.is_closed()}
+        self.note_held()
+        if self.gate_ctx is None or self.gate_look or self.gate_after:
+            return
+        try:
+            self.gate_ctx.unroute("**/*", self.guard)
+        except Exception:  # noqa: BLE001
+            pass
+        self.gate_ctx = None
+
     def guard(self, route):
-        """While a button is pressed during mapping: stop any file request before it
-        reaches the site (so mapping never uses your allowance) and note where it went."""
+        """Every request a pressed page makes. While the press lasts (gate_look), files and other
+        pages are stopped before they reach the site and noted, so mapping never uses your
+        allowance. Until the page is left, whatever would change something is stopped."""
         try:
             req = route.request
             u = req.url
-            if not u.startswith("http"):
-                return route.continue_()
+            if not u.startswith("http") or TRACKER_URL.search(u):
+                return route.fallback()
+            tab, main = None, True
+            try:
+                main, tab = req.frame.parent_frame is None, req.frame.page
+            except Exception:  # noqa: BLE001
+                pass                                  # a tab that is only just opening, or a worker
+            look, take = self.gate_look, self.gate_take
+            if not look and tab is not None and tab not in self.gate_after:
+                return route.fallback()               # another page's own requests
             nav = req.is_navigation_request()
+            method = (req.headers.get("x-http-method-override") or req.method).upper()
             k = kind_of(u)
-            filey = k in COUNTED or (k is None and bool(DOWNLOADISH.search(u)))
-            if getattr(self, "guard_strict", False) and req.method not in ("GET", "HEAD"):
-                # a button with only an icon: nothing it sends may change anything on the site
-                if filey:
-                    self.intercepted.append((u, req.method, nav))
+            if method not in ("GET", "HEAD", "OPTIONS"):
+                try:
+                    body = req.post_data or ""
+                except Exception:  # noqa: BLE001
+                    body = "?"                        # not text: a file, or something packed
+                if take:                              # the one real download of this button
+                    if not CHANGES_ADDRESS.search(urlparse(u).path):
+                        return route.fallback()
+                elif not nav and (only_reads(u, body) or self.asked_before(method, u, body)):
+                    return route.fallback()
+                elif not nav and TRACKING_REQUEST.search(urlparse(u).path + "?" + urlparse(u).query) \
+                        and not STRONG_DOWNLOAD.search(urlparse(u).path):
+                    return route.fulfill(status=200, content_type="application/json", body="{}")   # ('viewed', progress)
+                self.gate_held.append(u)
+                self.intercepted.append((u, method, nav))
+                return route.fulfill(status=204, body="") if nav else route.abort()
+            if nav and main:
+                changes = bool(CHANGES_ADDRESS.search(u)) and not take
+                if look and strip_frag(u) != strip_frag(self.guard_page) \
+                        or changes and req.headers.get("referer"):   # (without it: the program itself opens a page)
+                    if changes:
+                        self.gate_held.append(u)
+                    self.intercepted.append((u, method, nav))
+                    return route.fulfill(status=204, body="")     # no content: the page stays as it is
+                if tab is not None:
+                    self.gate_after.discard(tab)      # it is left: what comes now is the next page's own
+                return route.fallback()
+            if not take and k != "images" and ext_of(u) not in DESIGN_EXT and CHANGES_ADDRESS.search(u) \
+                    and req.resource_type not in ("script", "stylesheet", "font"):
+                self.gate_held.append(u)
                 return route.abort()
-            if nav and strip_frag(u) != strip_frag(self.guard_page):
-                self.intercepted.append((u, req.method, nav))
-                return route.fulfill(status=204, body="")     # no content: the page stays as it is
-            if filey and not nav:
-                self.intercepted.append((u, req.method, nav))
-                return route.abort()
-            return route.continue_()
+            if look:
+                if self.guard_strict:
+                    held = k in COUNTED or (k is None and bool(DOWNLOADISH.search(u)))
+                    if nav and strip_frag(u) != strip_frag(self.guard_page):
+                        self.intercepted.append((u, method, nav))
+                        return route.fulfill(status=204, body="")
+                else:                                 # a tab or a section: only what surely is a file
+                    held = (k in COUNTED and k != "stream" and not is_player(u)) or (
+                        k is None and req.resource_type in ("xhr", "fetch", "document", "other")
+                        and bool(STRONG_DOWNLOAD.search(u)))
+                if held:
+                    self.intercepted.append((u, method, nav))
+                    return route.abort()
+            return route.fallback()
         except Exception:  # noqa: BLE001
             try:
-                route.continue_()
+                route.abort()                         # in doubt it doesn't leave
             except Exception:  # noqa: BLE001
                 pass
 
-    def guarded_click(self, page, ctx, locator, wait_ms, strict=False, least=250):
-        """Click with the guard on. Returns (intercepted requests, browser downloads, new tabs).
-        strict: also stop everything else the button sends except plain reads (icon-only buttons)."""
-        self.guard_strict = strict
-        self.intercepted = []
-        self.guard_page = page.url
-        before_pages, before_dl = len(ctx.pages), len(self.pending_dl)
-        ctx.route("**/*", self.guard)
+    def asked_before(self, method, u, body):
+        """Did the page ask the same by itself while it loaded - for another page of the list, say?"""
+        pu = urlparse(u)
+        return (not TRACKING_REQUEST.search(pu.path + "?" + pu.query) and not CHANGES_ADDRESS.search(u)
+                and not words_of(" ".join(pu.path.split("/")[-2:])) & CHANGE_WORDS
+                and any(same_question((method, u, body), x) for x in self.own_posts))
+
+    def note_own_post(self, r):
+        """What a page sends by itself (nobody pressed anything): see asked_before."""
         try:
-            locator.scroll_into_view_if_needed(timeout=2000)
-            locator.click(timeout=3000)
-            w = getattr(page, "_sg_net", None)
-            clicked = time.monotonic()
-            waited = 0
-            while waited < wait_ms:
-                page.wait_for_timeout(100)
-                waited += 100
-                if self.intercepted or len(self.pending_dl) > before_dl:
-                    page.wait_for_timeout(300)
-                    break
-                # nothing asked for since the press, no new tab, same address: it did nothing more
-                if (w is not None and waited >= least and not self.loading(page) and w[1][0] < clicked
-                        and len(ctx.pages) == before_pages and page.url == self.guard_page):
-                    break
-                if w is not None and waited >= least + 100 and not self.loading(page) \
-                        and time.monotonic() - w[1][0] > 0.3 \
-                        and len(ctx.pages) == before_pages and page.url == self.guard_page:
-                    break
+            if (r.method in ("GET", "HEAD", "OPTIONS") or self.gate_look or self.gate_after
+                    or SENSITIVE_URL.search(r.url) or r.frame.page.url == self.gate_signing):
+                return                                # (nothing of a sign-in is remembered)
+            self.own_posts = self.own_posts[-40:] + [(r.method, r.url, r.post_data or "")]
+        except Exception:  # noqa: BLE001
+            pass
+
+    def press(self, page, target, how="mouse", settle=None, look=True, take=False, strict=False, words=True,
+              timeout=3000, force=False):
+        """The only way anything on a page is pressed. target: a locator, or a point (x, y) of the
+        window. how: 'mouse', or 'script' (an element something else covers).
+        look: the press is only to see what it does - files and pages it asks for are stopped and
+        noted until settle() returns; otherwise only what would change something is stopped.
+        take: the real download of this button. strict: frames are stopped as well.
+        words=False: don't go by its words (a presentation from another service).
+        Returns (stopped requests, browser downloads, new tabs); raises NotPressed if it may not be."""
+        self.note_held()                              # what the last press still sent later on
+        self.gate_take = take
+        tab = self.gate_on(page)
+        if isinstance(target, tuple):
+            el = self.label_at(tab, target)
+            info = el.evaluate(self.GATE_LABEL_JS) if el else None
+        else:
+            info = target.evaluate(self.GATE_LABEL_JS, timeout=timeout)
+        why = self.never(info) if info and words else ""
+        if why:
+            raise NotPressed(why)
+        ctx = tab.context
+        before_pages, before_dl = len(ctx.pages), len(self.pending_dl)
+        self.intercepted, self.guard_page = [], tab.url
+        self.gate_said = (tab.url, info)
+        self.gate_look, self.guard_strict = look, strict
+        try:
+            if isinstance(target, tuple):
+                tab.mouse.click(*target)
+            elif how == "script":
+                target.evaluate(self.GATE_PRESS_JS, timeout=timeout)
+            else:
+                target.click(timeout=timeout, force=force)
+            if settle:
+                settle()
         finally:
-            self.guard_strict = False
-            try:
-                ctx.unroute("**/*", self.guard)
-            except Exception:  # noqa: BLE001
-                pass
+            self.gate_look = self.guard_strict = False
+            self.note_held()
+        if not look:
+            return [], [], ctx.pages[before_pages:]
         dls = self.pending_dl[before_dl:]
         del self.pending_dl[before_dl:]
         for d in dls:                         # a file made in the browser itself: note its name only
@@ -4400,6 +4769,79 @@ class Grabber:
             except Exception:  # noqa: BLE001
                 pass
         return list(self.intercepted), dls, ctx.pages[before_pages:]
+
+    def press_key(self, page, key):
+        """Escape and the arrows: they close and step. Keys that press a button are not used."""
+        if key not in ("Escape", "ArrowLeft", "ArrowRight"):
+            raise NotPressed(f"the {key} key")
+        self.gate_take = False
+        self.gate_on(page).keyboard.press(key)
+
+    def press_sign_in(self, target, how="click", text=None, timeout=5000):
+        """Signing in, with what you typed: the one press that is meant to send something. Only
+        the sign-in form's own boxes and button come here."""
+        self.gate_after.discard(target.page)
+        self.gate_signing = target.page.url
+        if how == "fill":
+            target.fill(text, timeout=timeout)
+        elif how == "enter":
+            target.press("Enter", timeout=timeout)
+        elif how == "tick":
+            target.check(timeout=timeout)
+        else:
+            target.click(timeout=timeout)
+
+    def note_held(self):
+        """A press asked the site to change something and was stopped: into the report."""
+        held, self.gate_held = self.gate_held, []
+        page_url, info = self.gate_said
+        label = next(iter((info or {}).get("says") or []), "") or "a button without words"
+        held = [u for u in held if not button_gives_file(label, u)]
+        rows = getattr(self, "stats", {}).setdefault("held", []) if held and page_url else None
+        if rows is None or len(rows) >= 500:
+            return
+        row = [self.canon(strip_frag(page_url)), label[:100], held[0][:300]]
+        if not any(r[:2] == row[:2] for r in rows):
+            rows.append(row)
+            log(f"  '{label[:50]}' wanted to send something to the site: that was stopped")
+
+    def guarded_click(self, page, ctx, locator, wait_ms, strict=False, least=250):
+        """Press a button to see what it gives. Returns (stopped requests, browser downloads, new tabs)."""
+        before_pages, before_dl, start = len(ctx.pages), len(self.pending_dl), page.url
+        locator.scroll_into_view_if_needed(timeout=2000)
+
+        def settle():
+            w = getattr(page, "_sg_net", None)
+            clicked = time.monotonic()
+            waited = 0
+            while waited < wait_ms:
+                page.wait_for_timeout(100)
+                waited += 100
+                if self.intercepted or len(self.pending_dl) > before_dl:
+                    page.wait_for_timeout(300)
+                    if not self.pending_dl[before_dl:] and all(x[1] != "GET" for x in self.intercepted):
+                        page.wait_for_timeout(500)    # it first tells the site something: the file comes after
+                    break
+                # nothing asked for since the press, no new tab, same address: it did nothing more
+                if (w is not None and waited >= least and not self.loading(page) and w[1][0] < clicked
+                        and len(ctx.pages) == before_pages and page.url == start):
+                    break
+                if w is not None and waited >= least + 100 and not self.loading(page) \
+                        and time.monotonic() - w[1][0] > 0.3 \
+                        and len(ctx.pages) == before_pages and page.url == start:
+                    break
+        got, dls, new = self.press(page, locator, settle=settle, strict=True)
+        if dls or any(m == "GET" and (kind_of(u) or DOWNLOADISH.search(u)) for u, m, _ in got):
+            got = [x for x in got if x[1] == "GET"]    # the file itself is known: no need to press for it
+        return got, dls, new
+    # ---------- the end of the gate ----------
+
+    def note_press(self, url, depth, label, got):
+        """What a press on a tab, a section or an arrow asked for: pages and files go on the lists.
+        Returns the page's address if it was a link to another page after all."""
+        self.record_target(url, depth, {"page": url, "key": label, "label": label, "finder": "none"}, *got)
+        return next((n for u, m, nav in got[0] if nav and m == "GET" for n in [normalize(u)]
+                     if n and kind_of(n) is None and not DOWNLOADISH.search(n)), None)
 
     def record_target(self, page_url, depth, via, intercepted, dls, popups):
         """Put what a pressed button would give on the list. Returns how many files."""
@@ -4411,10 +4853,12 @@ class Grabber:
             if method != "GET":
                 # a request the page sent when pressed: a file only if the button or the address says
                 # so - opening a section or playing a video also sends some (progress, analytics)
-                if not button_gives_file(via.get("label"), n):
+                if via.get("finder") == "none" or not button_gives_file(via.get("label"), n):
                     continue
                 it = self.add_item(None, "documents", page_url, via["label"], how="button",
                                    iid=f"button:{page_url}|{via['key']}", post=n)
+            elif nav and kind_of(n) is None and CHANGES_ADDRESS.search(n):
+                continue                      # pressing it was stopped: it isn't opened as a page either
             elif (nav and urlparse(n).netloc.lower() in self.allowed_hosts and kind_of(n) is None
                   and not DOWNLOADISH.search(n)):
                 self.queue_page(n, page_url, depth + 1)          # the button just opens a page
@@ -4510,11 +4954,11 @@ class Grabber:
                 for x in opened:     # items of a menu this button opened
                     parents[x["key"]] = parents.get(c["key"], c["key"])
                 if not opened:
-                    page.keyboard.press("Escape")
+                    self.press_key(page, "Escape")
             except Exception:  # noqa: BLE001
                 pass
         try:
-            page.keyboard.press("Escape")
+            self.press_key(page, "Escape")
         except Exception:  # noqa: BLE001
             pass
         if clicks:
@@ -4608,23 +5052,24 @@ class Grabber:
             try:
                 if abs(page.evaluate(size) - before) > 50:      # a window or section opened
                     self.record_found(self.collect(self.link_frames(page)), url, depth)
-                page.keyboard.press("Escape")
+                self.press_key(page, "Escape")
             except Exception:  # noqa: BLE001
                 pass
         if clicks:
             log(f"  tried {clicks} other clickable item(s) to see where they lead")
 
     # ---------- tabs ----------
-    TABS_MARK_JS = r"""() => {
+    TABS_MARK_JS = with_never(r"""() => { /*NEVER*/
       document.querySelectorAll('[data-sg-tab]').forEach(e => e.removeAttribute('data-sg-tab'));
       const vis = e => { const r = e.getBoundingClientRect();
           return r.width >= 4 && r.height >= 4 && (!e.checkVisibility || e.checkVisibility({visibilityProperty: true})); };
       const realLink = e => { if (e.tagName !== 'A') return false; const h = (e.getAttribute('href') || '').trim();
                               return !!h && h[0] !== '#' && !/^javascript:/i.test(h); };
       const label = e => (e.innerText || e.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ');
+      const no = e => NEVER(label(e)) || NEVER(e.getAttribute('aria-label')) || NEVER(e.getAttribute('title'));
       const picked = new Set();
       document.querySelectorAll('[role=tab], [data-toggle=tab], [data-bs-toggle=tab], [data-toggle=pill], [data-bs-toggle=pill], .nav-tabs a, .nav-tabs button, .tabs a[href^="#"], .tabs button')
-        .forEach(e => { if (vis(e) && !realLink(e)) picked.add(e); });
+        .forEach(e => { if (vis(e) && !realLink(e) && !no(e)) picked.add(e); });
       // rows of short buttons where one looks selected: pills, segmented controls, section switchers
       const BAD = /log ?out|sign ?out|delete|remove|submit|share|assign|favou?rite|bookmark|\blike\b|download|print all|e-?mail|\bbuy\b|\bpay\b|edit|copy|full ?-?screen|interactive elements|hotspot/i;
       const ACTIVE = /(^|[-_\s])(active|selected|current|is-active|is-selected|checked|on)([-_\s]|$)/i;
@@ -4645,7 +5090,7 @@ class Grabber:
         groups.get(p).push(e);
       });
       for (const [p, els] of groups) {
-        if (els.length < 2 || els.length > 15 || els.some(e => BAD.test(label(e)))) continue;
+        if (els.length < 2 || els.length > 15 || els.some(e => BAD.test(label(e)) || no(e))) continue;
         const tops = els.map(e => e.getBoundingClientRect().top);
         if (Math.max(...tops) - Math.min(...tops) > 120) continue;          // a row (it may wrap)
         let active = els.filter(isActive);
@@ -4667,7 +5112,7 @@ class Grabber:
         if (++i >= 25) break;
       }
       return out;
-    }"""
+    }""")
 
     STATE_JS = r"""() => { const t = document.body ? document.body.innerText : ''; let h = 0;
       for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0; return t.length + ':' + h; }"""
@@ -4679,12 +5124,15 @@ class Grabber:
             if k >= len(marks):
                 return None
             label = marks[k]["label"] or f"Tab {k + 1}"
-            if TAB_SKIP.search(label):
+            if self.click_skip(label):
                 return None
             before = strip_frag(page.url)
             self.click_mark = len(self.responses)
-            page.locator(f'[data-sg-tab="{k}"]').first.click(timeout=2500)
-            self.calm(page, 1200, 200)
+            got = self.press(page, page.locator(f'[data-sg-tab="{k}"]').first, timeout=2500,
+                             settle=lambda: self.calm(page, 1200, 200))
+            to = self.note_press(url, depth, label, got)
+            if to:                                   # it is a link: that page is visited on its own
+                return ("page", self.canon(to)) if self.in_scope(to) else None
             now = strip_frag(page.url)
             if now != before:
                 n = normalize(now)
@@ -4978,7 +5426,8 @@ class Grabber:
                      typeof e.className === 'string' ? e.className : ''].join(' ');
         return /close|dismiss|×|✕|✖/i.test(lab) || /^\s*x\s*$/i.test((e.innerText || '').trim());
       });
-      if (c) { c.click(); return true; }
+      document.querySelectorAll('[data-cb-close]').forEach(e => e.removeAttribute('data-cb-close'));
+      if (c) { c.setAttribute('data-cb-close', ''); return true; }
       return false;
     }"""
 
@@ -5210,14 +5659,15 @@ class Grabber:
 
     def advance(self, pg, fr, how):
         if how == "api":
+            self.gate_on(pg)
             return bool(fr.evaluate(self.API_NEXT_JS))
         if how == "key":
-            pg.keyboard.press("ArrowRight")
+            self.press_key(pg, "ArrowRight")
             return True
         if how in ("button", "start"):              # a 'next' arrow, or 'Get started' on the cover
             if not (fr.evaluate(self.NEXT_MARK_JS, False) if how == "button" else fr.evaluate(self.START_MARK_JS)):
                 return False
-            fr.locator("[data-sg-next]").first.click(timeout=3000)
+            self.press(pg, fr.locator("[data-sg-next]").first, look=False)
             return True
         return False
 
@@ -5226,7 +5676,7 @@ class Grabber:
             cnt = (det or {}).get("counter")
             if cnt and cnt[0] > 1:                   # it remembered where it was: back to the start
                 for _ in range(min(cnt[0] - 1, self.a.max_slides)):
-                    pg.keyboard.press("ArrowLeft")
+                    self.press_key(pg, "ArrowLeft")
                     pg.wait_for_timeout(150)
             fr.evaluate(self.FOCUS_JS)
             pg.wait_for_timeout(600)
@@ -5331,7 +5781,7 @@ class Grabber:
                 if (b) { b.scrollIntoView({block: 'center'}); b.setAttribute('data-sg-slides', '1'); } }""")
             return pg, fr, {}, popup
         before_pages = len(ctx.pages)
-        fr.locator("[data-sg-present]").first.click(timeout=3000)
+        self.press(page, fr.locator("[data-sg-present]").first, look=False)
         page.wait_for_timeout(2000)
         if len(ctx.pages) > before_pages:
             popup = ctx.pages[-1]
@@ -5376,11 +5826,11 @@ class Grabber:
         for how in ("key", "button"):
             try:
                 if how == "key":
-                    pg.keyboard.press("ArrowLeft")
+                    self.press_key(pg, "ArrowLeft")
                 else:
                     if not fr.evaluate(self.NEXT_MARK_JS, True):
                         continue
-                    fr.locator("[data-sg-next]").first.click(timeout=3000)
+                    self.press(pg, fr.locator("[data-sg-next]").first, look=False)
             except Exception:  # noqa: BLE001
                 continue
             pg.wait_for_timeout(self.a.slide_wait)
@@ -5424,7 +5874,7 @@ class Grabber:
         for _ in range(2):           # if they were on already, the first press hid them
             try:
                 fr.evaluate(self.HOTSPOT_JS, "before")
-                tog.locator("[data-sg-ie]").first.click(timeout=2000)
+                self.press(pg, tog.locator("[data-sg-ie]").first, look=False, timeout=2000)
                 pg.wait_for_timeout(600)
                 n = fr.evaluate(self.HOTSPOT_JS, "after")
             except Exception:  # noqa: BLE001
@@ -5436,10 +5886,10 @@ class Grabber:
     def spots_off(self, pg, fr, tog):
         try:
             fr.evaluate(self.HOTSPOT_JS, "before")
-            tog.locator("[data-sg-ie]").first.click(timeout=2000)
+            self.press(pg, tog.locator("[data-sg-ie]").first, look=False, timeout=2000)
             pg.wait_for_timeout(400)
             if fr.evaluate(self.HOTSPOT_JS, "after"):          # that showed them: press once more
-                tog.locator("[data-sg-ie]").first.click(timeout=2000)
+                self.press(pg, tog.locator("[data-sg-ie]").first, look=False, timeout=2000)
                 pg.wait_for_timeout(400)
         except Exception:  # noqa: BLE001
             pass
@@ -5459,12 +5909,15 @@ class Grabber:
         for step in ("button", "again", "escape"):
             try:
                 if step == "button":
-                    if not any(f.evaluate(self.CLOSE_NEW_JS) for f in [fr] + ([pg.main_frame] if pg.main_frame != fr else [])):
+                    f = next((f for f in [fr] + ([pg.main_frame] if pg.main_frame != fr else [])
+                              if f.evaluate(self.CLOSE_NEW_JS)), None)
+                    if f is None:
                         continue
+                    self.press(pg, f.locator("[data-cb-close]").first, how="script", look=False)
                 elif step == "again":
-                    pg.mouse.click(*at)
+                    self.press(pg, at, look=False)
                 else:
-                    pg.keyboard.press("Escape")
+                    self.press_key(pg, "Escape")
             except Exception:  # noqa: BLE001
                 continue
             pg.wait_for_timeout(450)
@@ -5483,8 +5936,8 @@ class Grabber:
         self.found_in_decks = getattr(self, "found_in_decks", 0) + n
         return n
 
-    def note_intercepted(self, url):
-        for u, method, nav in self.intercepted:
+    def note_intercepted(self, url, intercepted):
+        for u, method, nav in intercepted:
             n = normalize(u)
             if not n or method != "GET":
                 continue
@@ -5494,7 +5947,6 @@ class Grabber:
                 before = len(self.items)
                 self.add_item(n, kind_of(n) or "documents", url, "from a presentation", how="link")
                 self.found_in_decks = getattr(self, "found_in_decks", 0) + len(self.items) - before
-        self.intercepted = []
 
     def slide_extras(self, pg, fr, tog, cur, start, url):
         """Open each interactive element on this slide and keep a picture of what it shows.
@@ -5513,12 +5965,8 @@ class Grabber:
             spots.append((b["x"] + b["width"] / 2, b["y"] + b["height"] / 2) if b else None)
         base = self.view_now(pg, fr)
         base_items = self.deck_items(fr)
-        ctx = pg.context
         pics = []
-        before_pages = len(ctx.pages)
-        self.intercepted = []
-        self.guard_page = pg.url
-        ctx.route("**/*", self.guard)               # nothing an element opens may download or leave the page
+        held = []
         try:
             for k in range(start, len(spots)):
                 at = spots[k]
@@ -5526,9 +5974,12 @@ class Grabber:
                     continue
                 for f in [fr] + ([pg.main_frame] if pg.main_frame != fr else []):
                     f.evaluate(self.POPUP_MARK_JS)
-                pg.mouse.click(*at)
-                pg.wait_for_timeout(900)
-                for p in ctx.pages[before_pages:]:
+                try:                          # nothing an element opens may download or leave the page
+                    got = self.press(pg, at, strict=True, settle=lambda: pg.wait_for_timeout(900))
+                except NotPressed:
+                    continue
+                held += got[0]
+                for p in got[2]:
                     self.close_page(p)
                 now = self.view_now(pg, fr)
                 if not now or self.same_view(now, base):
@@ -5554,11 +6005,7 @@ class Grabber:
                 if not self.close_popup(pg, fr, at, base):
                     return pics, k + 1, None                  # it won't close: show the slide again
         finally:
-            try:
-                ctx.unroute("**/*", self.guard)
-            except Exception:  # noqa: BLE001
-                pass
-            self.note_intercepted(url)
+            self.note_intercepted(url, held)
         self.spots_off(pg, fr, tog)
         return pics, None, None
 
@@ -5674,7 +6121,7 @@ class Grabber:
                     pass
                 self.add_deck_item(url, tab, {"kind": "button", "n": nth, "frame": furl}, ident, n_slides)
                 try:
-                    page.keyboard.press("Escape")
+                    self.press_key(page, "Escape")
                 except Exception:  # noqa: BLE001
                     pass
                 if not self.same_page(page.url, url):
@@ -5738,8 +6185,6 @@ class Grabber:
         }
         return out;
       };
-      cb.press = (g, k) => { const e = document.querySelector('[data-cbc="' + g + ':' + k + '"]'); if (!e) return false;
-        try { e.scrollIntoView({block: 'center'}); } catch (x) {} e.click(); return true; };
       cb.rec = (g, k) => {
         const G = cb.grp(g); const out = {changed: 0, structural: false, ids: []};
         if (G.kind === 'pager') cb.markPager(g);
@@ -5795,7 +6240,7 @@ class Grabber:
       return true;
     }"""
 
-    LIVE_FIND_JS = r"""() => {
+    LIVE_FIND_JS = with_never(r"""() => { /*NEVER*/
       const cb = window.__cb;
       const vis = e => { const r = e.getBoundingClientRect(); return r.width >= 6 && r.height >= 6 && (!e.checkVisibility || e.checkVisibility({visibilityProperty: true})); };
       const lab = e => ((e.innerText || '').trim() || e.getAttribute('aria-label') || e.getAttribute('title') || '').replace(/\s+/g, ' ').trim();
@@ -5864,7 +6309,7 @@ class Grabber:
         if (!/^(BUTTON|SUMMARY)$/.test(e.tagName) && !e.getAttribute('role') && par && par !== document.body && ptr(par) && !realLink(par)) continue;
         if (e.querySelector('a[href], input, select, textarea, iframe, video, button')) continue;
         const t = lab(e);
-        if (!t || t.length > 90 || BAD.test(t)) continue;
+        if (!t || t.length > 90 || BAD.test(t) || NEVER(t) || NEVER(e.getAttribute('aria-label')) || NEVER(e.getAttribute('title'))) continue;
         if (e.getBoundingClientRect().height > 260) continue;          // a whole card, not a button
         cands.push(e);
       }
@@ -5875,7 +6320,7 @@ class Grabber:
         else els.forEach(e => take('toggle', [e]));
       }
       return groups;
-    }"""
+    }""")
 
     def live_parts_on(self):
         return not self.a.no_live_parts and (bool(self.site) or bool(self.a.live_parts))
@@ -5941,9 +6386,16 @@ class Grabber:
         ev = page.evaluate
 
         def press(k, label=False):
-            if not ev("([g, k]) => window.__cb.press(g, k)", [g, k]):
+            el = page.locator(f'[data-cbc="{g}:{k}"]').first
+            if not el.count():
                 return False
-            self.live_settle(page, 4000 if kind == "pager" else 2500)
+            try:
+                got = self.press(page, el, how="script",
+                                 settle=lambda: self.live_settle(page, 4000 if kind == "pager" else 2500))
+            except NotPressed:
+                return False
+            if self.note_press(url, depth, "", got):
+                raise RuntimeError("it went to another page")
             if not self.same_page(page.url, start):
                 self.note_page(page.url, start, depth)
                 self.back_to(page, start)
@@ -6163,18 +6615,17 @@ class Grabber:
         """Press a marked Genially button: its picture first, then the button, then by script -
         a see-through layer often lies over its buttons - until changed() says it worked."""
         sel = f'[data-cbg="{i}"]'
+        words = self.g_words(pg)
         try:
             pic = pg.locator(f"{sel} img, {sel} svg").count() > 0
         except Exception:  # noqa: BLE001
             pic = False
-        script = lambda: pg.evaluate("(s) => { const e = document.querySelector(s); if (e) e.click(); }", sel)
+        def go(what=sel, **k):
+            return lambda: self.press(pg, pg.locator(what).first, look=False, words=words, timeout=2000, **k)
         if pic:
-            tries = (lambda: pg.locator(f"{sel} img, {sel} svg").first.click(timeout=2000),
-                     lambda: pg.locator(sel).first.click(timeout=2000),
-                     lambda: pg.locator(sel).first.click(timeout=2000, force=True), script)
+            tries = (go(f"{sel} img, {sel} svg"), go(), go(force=True), go(how="script"))
         else:
-            tries = (script, lambda: pg.locator(sel).first.click(timeout=2000),
-                     lambda: pg.locator(sel).first.click(timeout=2000, force=True))
+            tries = (go(how="script"), go(), go(force=True))
         for t in tries:
             try:
                 t()
@@ -6187,6 +6638,12 @@ class Grabber:
                     return True
         self.g_top(pg)
         return False
+
+    def g_words(self, pg):
+        """Do the words on a presentation's buttons count? On the site's own pages yes; one from another
+        service (Genially) isn't signed in to anything, and its buttons say what the slide is about."""
+        fr = pg.frame if isinstance(pg, FrameView) else pg.main_frame
+        return urlparse(fr.url or "").netloc.lower() in self.allowed_hosts
 
     @staticmethod
     def g_top(pg):
@@ -6213,11 +6670,12 @@ class Grabber:
         for how in ("close", "escape", "again"):
             try:
                 if how == "close":
-                    pg.locator('[role=dialog] [aria-label*="close" i], [role=dialog] button').first.click(timeout=1500, force=True)
+                    self.press(pg, pg.locator('[role=dialog] [aria-label*="close" i], [role=dialog] button').first,
+                               look=False, words=self.g_words(pg), timeout=1500, force=True)
                 elif how == "escape":
-                    pg.keyboard.press("Escape")
+                    self.press_key(pg, "Escape")
                 else:
-                    pg.mouse.click(5, 5)
+                    self.press(pg, (5, 5), look=False)
             except Exception:  # noqa: BLE001
                 continue
             for _ in range(10):
@@ -7670,7 +8128,7 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
         self.harvest(page, url, folder)
         self.record_found(self.collect(self.link_frames(page)), url, depth)
         if not self.a.no_videos:
-            self.play_videos(page)
+            self.play_videos(page, url, depth)
             self.harvest(page, url, folder)
 
         live = None
@@ -7728,7 +8186,7 @@ Tick them off as you go &ndash; this page remembers the ticks.</p></div></header
                     quiz.append(q)
             self.record_found(self.collect(self.link_frames(page)), url, depth)
             if not self.a.no_videos:
-                self.play_videos(page)
+                self.play_videos(page, url, depth)
             self.screenshot(page, folder / f"screenshot - tab {k + 1} {safe_name(label, 40)}.png")
             snap = self.snapshot(page, url, f"tab_{k + 1}.html")
             if snap:
@@ -8632,6 +9090,10 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                 continue
             if urlparse(n).netloc.lower() not in (self.host, self.twin):
                 continue
+            if not self.in_scope(n):
+                log(f"--add: not opened (it could sign you out or change something, or --skip / --only-under "
+                    f"leaves it out): {n}")
+                continue
             with self.qlock:
                 self.seen.discard(n)
                 self.seen.add(n)
@@ -9318,7 +9780,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
             if c[field] == key:
                 el = page.locator(f'[{attr}="{c["i"]}"]').first
                 el.scroll_into_view_if_needed(timeout=2000)
-                el.click(timeout=3000)
+                self.press(page, el, look=False, take=True)
                 return True
         raise NotAFile("the button is not on the page any more")
 
@@ -10364,6 +10826,9 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                                                  for it in failed], len(failed))
         section("Files waiting for the next run" + (" (download allowance)" if self.limit_hit else ""),
                 [f"{self.item_name(it)} ({it.get('url') or 'button'})" for it in waiting], len(waiting))
+        held = self.stats.get("held") or []
+        section("Buttons that wanted to send something to the site (stopped, so nothing on your account changed)",
+                [f"'{label}' on {pg}" for pg, label, _ in held], len(held))
         section("Protected videos (only the site's owner can provide these)",
                 [f"{it.get('url')} (on {it.get('page')})" for it in protected], len(protected))
         (self.out / "NOT_SAVED.md").write_text("\n".join(rep), "utf-8")
@@ -10415,6 +10880,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
             page = ctx.new_page()
             self.user_agent = ctx_args["user_agent"]
         ctx.add_init_script("window.print = function () {};")   # no print dialogs
+        ctx.add_init_script(QUIET_LEAVE_JS)                     # nothing sent as a page is left
         if not getattr(self.a, "keep_trackers", False):         # analytics, ads, chat widgets: never
             def no_tracker(route):                              # part of the site's content
                 try:
@@ -10429,7 +10895,8 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
             try:
                 if d.type == "beforeunload":
                     d.accept()
-                elif (d.type == "confirm" and re.search(r"download", msg, re.I) and not
+                elif (d.type == "confirm" and re.search(r"download", msg, re.I)
+                      and (self.gate_take or not NEVER_PRESS.search(msg)) and not
                       re.search(r"delete|remove|cancel|purchase|\bpay|\bbuy|subscribe|upgrade", msg, re.I)):
                     d.accept()                      # "Download this resource?"
                 else:
@@ -10444,10 +10911,12 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
             self.watch_net(p)
             p.on("dialog", on_dialog)
             p.on("response", lambda r: self.responses.append(r))
+            p.on("request", self.note_own_post)
             p.on("download", lambda d: self.pending_dl.append(d))
         page._sg = True
         self.watch_net(page)
         page.on("response", lambda r: self.responses.append(r))
+        page.on("request", self.note_own_post)
         page.on("download", lambda d: self.pending_dl.append(d))
         page.on("dialog", on_dialog)
         ctx.on("page", on_page)
@@ -10664,7 +11133,8 @@ def _per_agent(name):
 
 
 for _name in ("responses", "harvested", "page_rows", "page_seen", "page_src_saved", "drop", "click_mark",
-              "pending_dl", "dialog_msgs", "intercepted", "guard_page", "guard_strict", "current_page", "hls_children"):
+              "pending_dl", "dialog_msgs", "intercepted", "guard_page", "guard_strict", "current_page", "hls_children", "gate_ctx",
+              "gate_after", "gate_look", "gate_take", "gate_held", "gate_said", "own_posts", "gate_signing"):
     setattr(Grabber, _name, _per_agent(_name))
 
 
