@@ -182,6 +182,9 @@ class Recorder:
             self._new_page(p)
             self._environment(p)
         context.on("response", self._response)
+        store.ensure_table("CREATE TABLE IF NOT EXISTS script_errors(page TEXT, text TEXT, PRIMARY KEY(page, text));")
+        context.on("weberror", lambda e: self._script_error(quiet(lambda: e.page), quiet(lambda: str(e.error))))
+        context.on("console", lambda m: m.type == "error" and self._script_error(quiet(lambda: m.page), m.text))
         context.route("**/*", self._route)
         context.route_web_socket(re.compile(".*"), self._socket)
 
@@ -236,6 +239,7 @@ class Recorder:
         for stream in list(self.streams.values()):
             self._save_stream(stream)
         self._snapshot_storage()
+        self._save_gate_report()
         return self.store.checkpoint(final=final)
 
     def close(self):
@@ -246,6 +250,24 @@ class Recorder:
         self.closed = True
         self.pool.shutdown(wait=False, cancel_futures=True)
         return left
+
+    def _script_error(self, page, text):
+        """An error in the site's own scripts while it is live: the same one on the copy is no fault of the copy."""
+        if text and not self.closed:
+            quiet(self.store.run, "INSERT OR IGNORE INTO script_errors VALUES(?,?)",
+                  (self.store.redact(page_name(self._page_address(page))), self.store.redact(text[:500])))
+
+    def _save_gate_report(self):
+        """What the gate did not press, send or download, for the player to mark (store.get_meta("gate_report"),
+        JSON: {"refused": [...], "held": [...], "counted": [...]}). An earlier recording's list is kept too."""
+        new = quiet(self.gate.report) if hasattr(self.gate, "report") else None
+        if not new:
+            return
+        old = json.loads(self.store.get_meta("gate_report") or "{}")
+        for name, entries in new.items():
+            key = [(e.get("page"), e.get("find"), e.get("label"), e.get("address")) for e in entries]
+            new[name] = [e for e in old.get(name, []) if (e.get("page"), e.get("find"), e.get("label"), e.get("address")) not in key] + entries
+        self.store.set_meta("gate_report", json.dumps(new))
 
     # ------------------------------------------------------------------ pages
     def _new_page(self, page):
@@ -700,9 +722,10 @@ class Recorder:
                     (k, v) for k, v in r.get("headers", {}).items() if k.lower().startswith("access-control-")], b"",
                     page=address, resource_type="eventsource", body_state="stream", visit=self.visits.get(page, 0),
                     press=self.press)
-                self.streams[key] = {"number": number, "text": [], "saved": 0}
+                self.streams[key] = {"number": number, "text": [], "saved": 0, "since": e.get("timestamp") or 0}
         elif what == "Network.eventSourceMessageReceived" and key in self.streams:
-            t = []
+            # how long after the start it came: a comment, which every reader of a stream skips
+            t = [f": +{self._stream_ms(key, e)}"]
             if e.get("eventId"):
                 t.append(f"id: {e['eventId']}")
             if e.get("eventName") and e["eventName"] != "message":
@@ -710,7 +733,13 @@ class Recorder:
             t += ["data: " + line for line in e.get("data", "").split("\n")]
             self.streams[key]["text"].append("\n".join(t) + "\n\n")
         elif what in ("Network.loadingFinished", "Network.loadingFailed") and key in self.streams:
+            if not e.get("canceled"):              # the site ended it; the page would now connect again
+                self.streams[key]["text"].append(f": end {self._stream_ms(key, e)}\n\n")
             self._save_stream(self.streams.pop(key))
+
+    def _stream_ms(self, key, e):
+        since = self.streams[key]["since"]
+        return max(0, round((e.get("timestamp", since) - since) * 1000)) if since else 0
 
     def _save_stream(self, s):
         if len(s["text"]) == s["saved"]:

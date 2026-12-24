@@ -7,7 +7,8 @@
     replay.misses        [Miss] asked for and not in the copy, that matter (page, data, picture, script, socket)
     replay.quiet         [Miss] asked for and not in the copy, that do not matter (statistics, prefetch, beacons)
     replay.held          [Miss] held back by the safety gate during capture, so rightly not in the copy
-    replay.approximate   [Miss] answered with the nearest recording (only with nearest=True)
+    replay.approximate   [Miss] answered with the nearest recording (only with nearest=True), and pictures
+                         that were saved in another size than the one asked for
     replay.answered      how many requests were answered from the copy
     replay.reset()       empty those lists
 
@@ -34,6 +35,7 @@ from urllib.parse import urljoin, urlsplit
 
 from .canon import canonical_key
 from .recorder import NO_LAST_MESSAGES_JS, part_answer
+from .standins import AGAIN, CLOCK_MORE_JS, STREAMS_JS, service_worker_js, workers_of
 from .store import page_name, variant_of
 from .wire import SAY_JS, RedirectTap, header, launch_browser, offline_args, one_line_headers, quiet, stub_page  # noqa: F401
 
@@ -204,14 +206,21 @@ def answer(store, method, address, headers=None, body=None, resource_type="", pa
         if entry:
             got = store.find("GET", entry, document=True)
             x = got.exchange
+    if x is None and resource_type == "image" and method == "GET":
+        x = other_size(store, address)
+        if x:
+            got = got._replace(rung="size")
     if x is None:
         return Reply(0, [], b"", "miss", None)
     if not x["status"] or x["body_state"] in ("failed", "missing"):
         return Reply(0, [], b"", "failed", x)      # the real site gave no answer either
     captured = store.environment().get("capture_time")
     out = [(k, _tidy_cookie(v, captured) if k.lower() == "set-cookie" else v) for k, v in x["headers"]]
-    if x["resource_type"] == "eventsource" and nth:
-        return Reply(204, [], b"", got.rung, x)    # the stream was played already: stop asking again
+    if x["resource_type"] == "eventsource":
+        played = _streams(store, x, page)
+        if nth >= len(played) and (resource_type == "eventsource" or AGAIN in headers.get("accept", "")):
+            return Reply(204, [], b"", got.rung, x)    # everything was played already: stop asking again
+        x = played[min(nth, len(played) - 1)]
     if x["status"] == 200 and x["body"]:
         if headers.get("range"):
             status, out, data = part_answer(store, out, x["body"], x["size"], headers["range"], resource_type == "media")
@@ -219,6 +228,71 @@ def answer(store, method, address, headers=None, body=None, resource_type="", pa
         if method == "HEAD":
             return Reply(200, out, b"", got.rung, x)
     return Reply(x["status"], out, store.read_body(x["body"]) if x["body"] and method != "HEAD" else b"", got.rung, x)
+
+
+def _streams(store, x, page):
+    """The recordings of an event stream, one for each time a page connected to it: those of the visit
+    that heard the most (a visit that was cut short heard only the beginning)."""
+    rows = store.exchanges("key=? AND resource_type='eventsource' AND status=200", (x["key"],))
+    here = page_name(page)
+    rows = [r for r in rows if r["page"] == here] or rows
+    visits = {}
+    for r in rows:
+        visits.setdefault((r["page"], r["visit"]), []).append(r)
+    return max(visits.values(), key=lambda v: sum(r["size"] for r in v)) if visits else [x]
+
+
+# The ways an address says how big a picture should be. A bare number ("photo-481.jpg") is not among
+# them: that may well be another picture. For those the page itself is asked (see _SIZES_JS).
+_SIZE_FIELD = re.compile(r"^(?:(?:w|h|width|height|s|sz|q|quality|dpr|imwidth|imheight|imw|wid|hei|cw|ch|mw|mh|maxwidth|maxheight)="
+                         r"[\d.]+(?:px)?|(?:size|fit|crop|resize|format|fm|auto|rect|scale|strip|sharp|usm|zoom)=.*)$", re.I)
+_SIZE_PART = re.compile(r"(?<![a-z0-9])(?:\d{2,4}x\d{2,4}|\d{3,4}w|\d{2,4}px|(?:w|h|width|height)[_=-]\d{2,4}|"
+                        r"small|medium|large|thumb|thumbnail|xlarge|original|full)(?![a-z0-9])|"
+                        r"(?<=[=/])s\d{2,4}(?:-[a-z]{1,2})*(?=/|$)|(?<=,)(?:q|dpr|c|f)_[\w.]+|(?<=/)(?:q|c|f)_[\w.]+(?=,)|@\d(?:\.\d)?x", re.I)
+
+
+def _any_size(address):
+    """(the address without what says how big the picture is, the biggest number in what was left out)."""
+    p = urlsplit(address)
+    fields = [f for f in p.query.split("&") if f]
+    said = " ".join(f for f in fields if _SIZE_FIELD.match(f)) + " " + " ".join(_SIZE_PART.findall(p.path))
+    path = re.sub(r"[-_/,]*#[-_/,#]*", "/", _SIZE_PART.sub("#", p.path)).replace("/.", ".")
+    rest = "&".join(sorted(f for f in fields if not _SIZE_FIELD.match(f)))
+    return (p.netloc.lower(), path, rest), max([int(n) for n in re.findall(r"\d+", said) if len(n) < 5] or [0])
+
+
+def other_size(store, address, same=()):
+    """The same picture as it was saved in another size: an exchange, or None. same: addresses that are
+    known to be this picture in other sizes (a page's own srcset)."""
+    name, want = _any_size(address)
+    found = []
+    for a in same:
+        x = store.find("GET", a).exchange
+        if x and x["status"] == 200 and x["body"]:
+            found.append((max([int(n) for n in re.findall(r"\d+", a) if 1 < len(n) < 5] or [0]), x))
+    if found:
+        want = max([int(n) for n in re.findall(r"\d+", address) if 1 < len(n) < 5] or [0])
+    elif not same:
+        start = address.split("?")[0]
+        start = start[:start.find("/", 8) + 1]
+        for r in store.rows("SELECT id, address FROM exchanges WHERE resource_type='image' AND status=200 AND body<>'' "
+                            "AND substr(address, 1, ?)=?", (len(start), start)):
+            n, size = _any_size(r["address"])
+            if n == name:
+                found.append((size, store.exchange(r["id"])))
+    if not found:
+        return None
+    bigger = [f for f in found if f[0] >= want]    # shrinking a big one looks better than blowing up a small one
+    return min(bigger, key=lambda f: f[0])[1] if bigger else max(found, key=lambda f: f[0])[1]
+
+
+# The other sizes a page itself offers for one of its pictures.
+_SIZES_JS = """u => { const out = new Set(), of = s => (s || '').split(/,\\s+|\\s+\\S+,\\s*/).map(x => x.trim().split(/\\s+/)[0]).filter(Boolean)
+    .map(x => { try { return new URL(x, document.baseURI).href; } catch (e) { return ''; } });
+  for (const i of document.querySelectorAll('img')) { const all = [i.src, ...of(i.srcset)];
+    if (i.parentElement && i.parentElement.tagName === 'PICTURE') for (const s of i.parentElement.querySelectorAll('source')) all.push(...of(s.srcset));
+    if (all.includes(u) || i.currentSrc === u) all.forEach(a => a && a !== u && out.add(a)); }
+  return [...out]; }"""
 
 
 def entry_document(store, address):
@@ -252,9 +326,12 @@ class Replay:
         self.asked, self.visit = {}, {}
         self.worker_sockets = {}
         when = store.environment().get("capture_time")
-        prologue = _CLOCK_JS % int(when) if clock and when else ""
+        prologue = _CLOCK_JS % int(when) + CLOCK_MORE_JS if clock and when else ""
         if prologue:
             context.add_init_script(prologue)
+        context.add_init_script(service_worker_js(workers_of(store)))
+        prologue += STREAMS_JS
+        context.add_init_script(STREAMS_JS)
         context.add_init_script(NO_LAST_MESSAGES_JS)
         session = store.storage().get("sessionStorage")
         if session:
@@ -332,12 +409,19 @@ class Replay:
         if r.rung == "failed":
             self._note(self.failed, "failed", method, address, here, kind, "the site did not answer this either")
             return None
+        if r.rung == "miss" and kind == "image" and page is not None:
+            same = quiet(page.evaluate, _SIZES_JS, address) if page.url.startswith("http") else None
+            x = other_size(self.store, address, same) if same else None
+            if x:
+                r = Reply(200, x["headers"], self.store.read_body(x["body"]), "size", x)
         if r.rung == "miss":
             return self._missed(method, address, headers, body, kind, here)
         with self.lock:
             self.answered += 1
         if r.rung == "nearest":
             self._note(self.approximate, "approximate", method, address, here, kind, "answered with a similar recording")
+        if r.rung == "size":
+            self._note(self.approximate, "picture", method, address, here, kind, "shown in another size")
         return r.status, r.headers, r.body
 
     def _missed(self, method, address, headers, body, kind, here):
@@ -393,6 +477,9 @@ class Replay:
             shown = data if isinstance(data, str) else f"{len(data)} bytes"
             self._note(self.misses, "socket", "SOCKET", address, page, "websocket", f"a message not in the copy: {shown[:120]}")
             return []
+        if talk.guessed:
+            talk.guessed = False
+            self._note(self.approximate, "socket", "SOCKET", address, page, "websocket", "answered with a similar recording")
         return got
 
     def _told(self, page, what, e):
@@ -422,11 +509,13 @@ class Replay:
 
 class Talk:
     """A recorded socket conversation. Each message of the page is found among the recorded ones, and
-    what the site sent after that one is sent again."""
+    what the site sent after that one is sent again. Messages often carry the time or a number made up
+    on the spot: those may differ, and are put into the recorded answers as the page expects them."""
 
     def __init__(self, frames, others=()):
         self.frames, self.others = frames, [s["frames"] for s in others]
-        self.used = set()
+        self.used, self.now = set(), {}            # now: a made-up value when recorded -> the page's present one
+        self.guessed = False                       # the last answer was one of several that differ
 
     @staticmethod
     def _after(frames, i):
@@ -438,28 +527,89 @@ class Talk:
         return out
 
     @staticmethod
-    def _same(a, b):
-        if a == b:
-            return True
+    def _parsed(text):
+        """The value in a message like {"a": 1} or 42["a", 1], with what stands before it."""
+        m = re.match(r"([^\[{]{0,24})([\[{].*)\Z", text, re.S) if isinstance(text, str) else None
         try:
-            return isinstance(a, str) and isinstance(b, str) and a[:1] in "[{" and json.loads(a) == json.loads(b)
+            return (m[1], json.loads(m[2])) if m else None
         except ValueError:
+            return None
+
+    @classmethod
+    def _same(cls, a, b):
+        return a == b or (cls._parsed(a) is not None and cls._parsed(a) == cls._parsed(b))
+
+    @classmethod
+    def _alike(cls, a, b):
+        """{recorded value: present value} when the two differ only in times and made-up numbers, or None."""
+        one, two, swaps = cls._parsed(a), cls._parsed(b), {}
+
+        def walk(x, y):
+            if x == y and type(x) is type(y):
+                return True
+            if isinstance(x, dict) and isinstance(y, dict):
+                return x.keys() == y.keys() and all(walk(x[k], y[k]) for k in x)
+            if isinstance(x, list) and isinstance(y, list):
+                return len(x) == len(y) and all(map(walk, x, y))
+            if _made_up(x) and _made_up(y) and isinstance(x, str) == isinstance(y, str):
+                swaps[str(x)] = str(y)
+                return True
             return False
+        return swaps if one and two and one[0] == two[0] and walk(one[1], two[1]) else None
+
+    def _give(self, frames, i):
+        out = self._after(frames, i)
+        for old, new in self.now.items():
+            out = [d.replace(old, new) if isinstance(d, str) else d for d in out]
+        return out
 
     def opening(self):
         return self._after(self.frames, 0)
 
     def reply(self, data):
+        self.guessed = False
         for again in (False, True):                # a message sent twice gets its second answer, then the last
             for i, (direction, d, _ms) in enumerate(self.frames):
                 if direction == "out" and (again or i not in self.used) and self._same(d, data):
                     self.used.add(i)
-                    return self._after(self.frames, i + 1)
+                    return self._give(self.frames, i + 1)
         for frames in self.others:
             for i, (direction, d, _ms) in enumerate(frames):
                 if direction == "out" and self._same(d, data):
-                    return self._after(frames, i + 1)
-        return None
+                    return self._give(frames, i + 1)
+        near = [(frames is not self.frames or i in self.used, n, i, frames, swaps)
+                for n, frames in enumerate([self.frames] + self.others) for i, (direction, d, _ms) in enumerate(frames)
+                if direction == "out" for swaps in [self._alike(d, data)] if swaps is not None]
+        if not near:
+            return None
+        late, _, i, frames, swaps = min(near, key=lambda c: c[:3])
+        if frames is self.frames:
+            self.used.add(i)
+        mine = self._after(frames, i + 1)
+        self.guessed = late and any(not self._equal(mine, self._after(c[3], c[2] + 1)) for c in near)
+        self.now.update(swaps)
+        return self._give(frames, i + 1)
+
+    @classmethod
+    def _equal(cls, a, b):
+        return len(a) == len(b) and all(x == y or cls._alike(x, y) is not None for x, y in zip(a, b))
+
+
+def _made_up(v):
+    """A time, or a number or name made up on the spot: it is different every time a page is opened.
+    Strict on purpose: "lesson-12" and "lesson-13" are two different things."""
+    if isinstance(v, bool) or v is None:
+        return False
+    if isinstance(v, str) and re.fullmatch(r"\d{10,16}", v):
+        v = int(v)
+    if isinstance(v, (int, float)):                # seconds, thousandths or millionths since 1970; or 0.123456
+        return v != int(v) or any(1.4e9 * k < v < 2.6e9 * k for k in (1, 1e3, 1e6))
+    if not isinstance(v, str):
+        return False
+    if re.fullmatch(r"[0-9a-f]{8}-[0-9a-f-]{27}|\d{4}-\d\d-\d\dT[\d:.]+(Z|[+-][\d:]+)?", v, re.I):
+        return True
+    turns = len(re.findall(r"(?<=[a-z])(?=\d)|(?<=\d)(?=[a-z])", v, re.I))
+    return bool(re.fullmatch(r"[\w-]{8,64}", v)) and turns >= 4
 
 
 def answer_from_store(context, store, nearest=False, clock=True, on_miss=None):
