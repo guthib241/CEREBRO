@@ -122,9 +122,12 @@ COUNTED = {"documents", "videos", "audio", "stream"}      # what counts toward a
 # The site telling us the download limit is used up.
 LIMIT_HIT = re.compile(
     r"(you('ve| have)|you) (reached|hit|used( up)?|exceeded) (your|the|all( of)? your) "
-    r"(\w+ ){0,3}(limit|allowance|quota|downloads)|limit (has been |was )?(reached|exceeded)|"
+    r"(\w+ ){0,3}(limit|allowance|quota|downloads)|(?<!time )(?<!size )limit (has been |was )?(reached|exceeded)|"
     r"quota (has been )?(exceeded|reached)|too many downloads|no (more )?downloads? (left|remaining)|"
     r"downloads? remaining:? ?0\b|out of downloads", re.I)
+# The site asking for fewer requests at a time: not the download limit, a short wait is enough.
+TOO_FAST = re.compile(r"\brate[ -]?limit(ed| (has been |was )?(exceeded|reached))\b|exceeded (the|your) rate[ -]?limit|"
+                      r"too many requests", re.I)
 
 
 class LimitReached(Exception):
@@ -1023,6 +1026,7 @@ def img_diff(a, b):
 # What the mapping step knows. A folder mapped by an older version is mapped again (2: section
 # buttons, Print buttons, arrow buttons, 'Get started' presentations and interactive elements).
 MAPPER = 2
+RUN_KEY = uuid.uuid4().hex          # --limit-period run: this start of the program, until it closes
 
 
 class SkipFile(Exception):
@@ -2288,6 +2292,7 @@ class Grabber:
         self.asset_fail = set()
         self.source_known = SafeDict()
         self.lock = threading.Lock()        # the download allowance
+        self.on_their_way = {}              # downloads going on now: lane (thread) -> the period they count in
         self.qlock = threading.RLock()      # the list of pages to visit, and the list of files
         self.io_lock = threading.Lock()     # saving progress
         self.file_lock = threading.Lock()   # putting a finished file in its place
@@ -2337,9 +2342,15 @@ class Grabber:
 
     # ---------- progress (so a stopped run can resume) ----------
     def load_state(self):
-        s = {}
+        s, allowance = {}, {}
         if self.state_file.exists() and not self.a.restart:
             s = json.loads(self.state_file.read_text("utf-8"))
+            allowance = s.get("allowance", {})
+        elif self.state_file.exists():                 # --restart: the site still counts what it already sent
+            try:
+                allowance = json.loads(self.state_file.read_text("utf-8")).get("allowance") or {}
+            except (OSError, ValueError, AttributeError):
+                log("The progress saved before can't be read, so the downloads already made can't be counted.")
         old_version = bool(s) and "phase" not in s
         self.phase = s.get("phase", "map")
         self.queue = s.get("queue", [[self.start, None, 0]]) if not old_version else [[self.start, None, 0]]
@@ -2398,7 +2409,6 @@ class Grabber:
         self.page_tries = SafeDict(s.get("page_tries", {}))
         self.stats = {"buttons": 0, "clicks": 0, "cap_pages": [], "explore_cap_pages": []}
         self.stats.update(s.get("stats", {}) if not old_version else {})
-        allowance = s.get("allowance", {})
         self.period = self.period_key()
         self.dl_used = allowance.get("used", 0) if allowance.get("period") == self.period else 0
         if old_version:
@@ -2607,6 +2617,8 @@ class Grabber:
             self._save_state()
 
     def _save_state(self):
+        with self.lock:
+            period, used = self.period, self.dl_used     # read once: a download starting now is saved next time
         tmp = self.state_file.with_suffix(".tmp")
         queue = [list(q) for q in list(self.queue)]
         for u, job in list(self.working.items()):   # pages agents are on right now: done again next time
@@ -2618,10 +2630,10 @@ class Grabber:
             "skipped": self.skipped, "embeds": self.embeds, "outside": self.outside,
             "explored": sorted(self.explored)[-200000:], "decks_done": self.decks_done,
             "flags": self.flags, "stats": self.stats, "prints": self.prints, "page_tries": self.page_tries,
-            "allowance": {"period": self.period, "used": self.dl_used},
+            "allowance": {"period": period, "used": used},
         }), "utf-8")
         tmp.replace(self.state_file)
-        self._saved_at, self._saved_used = time.monotonic(), self.dl_used
+        self._saved_at, self._saved_used = time.monotonic(), used
 
     def save_state_soon(self):
         """While mapping: save at most every 10 seconds, but at once after anything that used
@@ -3774,7 +3786,7 @@ class Grabber:
         if period == "week":
             return time.strftime("%G-W%V")
         if period == "run":
-            return uuid.uuid4().hex
+            return RUN_KEY
         return time.strftime("%Y-%m-%d")
 
     def period_key(self):
@@ -3783,23 +3795,54 @@ class Grabber:
     def downloads_allowed(self):
         return not self.limit_hit and not (self.a.max_downloads and self.dl_used >= self.a.max_downloads)
 
-    def reserve_download(self):
-        """May one more file be downloaded now? Keeps within your allowance."""
-        with self.lock:
-            if self.limit_hit:
-                return False
-            if self.a.max_downloads and self.dl_used >= self.a.max_downloads:
-                self.on_limit(self.allowance_reason())
-                return False
-            self.dl_used += 1
-            return True
+    def new_period(self):
+        """A new day (week, month) has started: a fresh allowance. (Call it holding self.lock.)"""
+        key = self.period_key()
+        if key != self.period:
+            self.period, self.dl_used = key, 0
 
-    def release_download(self):
+    def allowance_back(self):
+        """Your own allowance was used up, but there is room again (a new day): carry on."""
         with self.lock:
-            self.dl_used = max(0, self.dl_used - 1)
+            self.new_period()
+            if self.limit_hit and self.limit_hit == self.allowance_reason() and self.dl_used < self.a.max_downloads:
+                self.limit_hit = None
+                return True
+        return False
+
+    def reserve_download(self):
+        """May one more file be downloaded now? Keeps within your allowance. Every download that
+        counts takes its unit here, and release_download ends it. When the last unit is taken by
+        a file still on its way, this waits: if that one fails, its unit is free again."""
+        me = threading.get_ident()
+        while True:
+            with self.lock:
+                if self.limit_hit:
+                    return False
+                self.new_period()
+                if not self.a.max_downloads or self.dl_used < self.a.max_downloads:
+                    self.dl_used += 1
+                    self.on_their_way[me] = self.period
+                    return True
+                if all(lane == me for lane in self.on_their_way):
+                    self.on_limit(self.allowance_reason())
+                    return False
+            if STOP.halt.is_set():
+                return False
+            STOP.check()
+            time.sleep(0.2)
+
+    def release_download(self, saved=False):
+        """The end of this lane's download. A file that was saved keeps its unit; anything else
+        gives it back. A file that took no unit (taken from a pack, an image) changes nothing."""
+        with self.lock:
+            period = self.on_their_way.pop(threading.get_ident(), None)
+            if period == self.period and not saved:       # (yesterday's unit is not taken off today)
+                self.dl_used = max(0, self.dl_used - 1)
 
     def count_downloads(self, n):
         with self.lock:
+            self.new_period()
             self.dl_used += n
             if self.a.max_downloads and self.dl_used >= self.a.max_downloads:
                 self.on_limit(self.allowance_reason())
@@ -3940,10 +3983,12 @@ class Grabber:
                 time.sleep(min(30.0, 1.5 * tries * tries))
                 continue
             with r:
-                if r.status_code == 429:                   # "slow down": every agent waits, then again
+                refusal = self.peek(r) if r.status_code in (400, 401, 403) else ""
+                if r.status_code == 429 or (len(refusal) < 4000 and TOO_FAST.search(refusal)):
+                    # "slow down": every agent waits, then again
                     slow += 1
                     if slow > 4:
-                        self.on_limit("the site keeps saying 'too many requests' (HTTP 429)")
+                        self.on_limit(f"the site keeps saying 'too many requests' (HTTP {r.status_code})")
                         raise LimitReached()
                     ra = r.headers.get("retry-after", "")
                     wait = min(int(ra), 120) if ra.isdigit() else 20 * slow
@@ -3959,7 +4004,7 @@ class Grabber:
                 if r.status_code >= 400:
                     if tmp is not None:
                         tmp.unlink(missing_ok=True)
-                    msg = self.limit_message(self.peek(r))
+                    msg = self.limit_message(refusal or self.peek(r))
                     if msg:
                         self.on_limit(f'the site says "{msg}"')
                         raise LimitReached()
@@ -6541,8 +6586,10 @@ class Grabber:
             raise LimitReached()
         title = it.get("deck_title") or re.sub(r"^presentation:\s*|\s*\(\d+ slides\)$", "", it.get("name") or "").strip() \
             or "Presentation"
-        deck = len(self.decks_done.setdefault(url, [])) + 1
-        self.decks_done[url].append(f"genially:{key}")
+        ident, decks = f"genially:{key}", self.decks_done.setdefault(url, [])
+        if ident not in decks:                           # (a second try keeps its number)
+            decks.append(ident)
+        deck = decks.index(ident) + 1
         own = f"g:{key}"                                 # its own folder, whenever and however often saved
         res = self.write_slides(slides, folder, url, title, deck, extras, it, inline=True, dir_key=own)
         d = self.deck_dir(folder, url, own, title)
@@ -6636,6 +6683,8 @@ class Grabber:
                     raise RuntimeError("the same presentation is being saved from another page - next round")
                 busy[fp] = url
         if not self.reserve_download():                  # a saved presentation counts as one download
+            if fp:
+                (self.flags.get("deck_busy") or {}).pop(fp, None)
             raise LimitReached()
         extras = [[] for _ in slides]
         if has_spots:
@@ -6659,6 +6708,9 @@ class Grabber:
             title = name
         try:
             res = self.write_slides(slides, folder, url, title, deck, extras, it)
+        except Exception:                                # half written: the next try saves all of it
+            (self.flags.get("deck_pdf") or {}).pop(f"{url}|{deck}", None)
+            raise
         finally:
             if fp:
                 (self.flags.get("deck_busy") or {}).pop(fp, None)
@@ -8684,6 +8736,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         self.drop_false_buttons()
         self.decks_catch_up()
         self.found_in_decks = 0
+        self.allowance_back()                        # (used up while mapping, and it is a new day now)
         for rnd in range(4):
             todo = [it for it in self.items.values()
                     if it["status"] in ("listed", "failed") and it.get("tries", 0) < (3 if rnd == 0 else 1)
@@ -8739,7 +8792,17 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
     def redo_slides(self):
         """--redo-slides: every presentation is saved again from the start, with what this version
         does. The copy saved before stays (and the offline pages keep showing it) until the new
-        one is in."""
+        one is in. When the run stops before the end (the allowance, a sign-in, Ctrl+C), the same
+        command carries on with the ones still waiting instead of doing all of them again."""
+        try:
+            version = sha1_file(Path(__file__))[:12]     # (a newer version does all of them again)
+        except (OSError, NameError):
+            version = f"mapper {MAPPER}"
+        if self.flags.get("redo_slides") == version:
+            n = sum(1 for it in self.items.values() if self.is_slide(it) and it.get("status") in ("listed", "failed"))
+            log(f"--redo-slides: carrying on - {n} presentation(s) still to save again.")
+            return
+        self.flags["redo_slides"] = version
         n = 0
         for it in self.items.values():
             if not self.is_slide(it) or it.get("status") not in ("saved", "failed"):
@@ -8753,11 +8816,28 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         if n:
             log(f"--redo-slides: {n} presentation(s) will be saved again from the start.")
 
+    def redo_over(self):
+        """The run got to its end: when nothing waits for a next run, --redo-slides is finished,
+        and giving it once more later means doing it all once more."""
+        if self.flags.get("redo_slides") and not self.limit_hit and not any(
+                it["status"] in ("listed", "failed") and it.get("tries", 0) < 3 and self.in_this_run(it)
+                and not self.video_last(it) for it in self.items.values()):
+            self.flags.pop("redo_slides", None)
+            self.a.redo_slides = False
+
     @staticmethod
     def video_last(it):
         """Streamed videos (the site's own player, Vimeo, YouTube, Wistia ...) are saved in one
         go at the very end, after every page and every other file."""
         return it.get("how") == "player" or it.get("kind") == "stream"
+
+    def videos_left(self):
+        """Is a streamed video still to get, one that this run's options allow?"""
+        if self.a.no_videos:
+            return False
+        return any(self.video_last(it) and it["status"] in ("listed", "failed") and it.get("tries", 0) < 3
+                   and (it.get("kind") == "stream" or not self.a.no_player_videos)
+                   for it in self.items.values())
 
     def download_streams(self, page, ctx):
         """All the videos the site streams in its own player, together, at the end: a few
@@ -8802,6 +8882,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
             for f, it in zip(futs, todo):
                 while not f.done():
                     self.download_progress()
+                    self.save_state_soon()
                     time.sleep(0.3)
                 if f.result() == "browser" and it["status"] != "saved":
                     it["status"] = "failed"
@@ -8890,6 +8971,8 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                         return
                     continue
                 self.download_progress()
+                if time.monotonic() - getattr(self, "_saved_at", 0) >= 10:
+                    self.save_state()                 # (a power cut: the files and the count so far are kept)
                 time.sleep(0.2)
                 continue
             if it["status"] == "saved" or (self.limit_hit and it["kind"] != "images"):
@@ -9085,7 +9168,6 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         "browser" when one is needed after all (a button, an expired link, a login page)."""
         folder = self.folder_for(it["page"]) if it.get("page") else self.out / "site" / "_other"
         counted = it["kind"] in COUNTED          # (a presentation is counted when it is saved)
-        reserved = False
         used_net = True
         it["tries"] = it.get("tries", 0) + 1
         try:
@@ -9116,7 +9198,6 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                         it["tries"] -= 1
                         used_net = False
                         return None
-                    reserved = True
                 info = self.get_item_http(it, folder) if page is None else self.get_item(it, page, ctx, folder)
             it.update(status="saved", path=info["path"], size=info["bytes"],
                       why=f"taken from {info['pack']}" if info.get("pack") else "")
@@ -9130,33 +9211,21 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                 log(f"DOWNLOAD {progress_bar(i, total)}  {i}/{total} saved {category(it)}: "
                     f"{Path(info['path']).name} ({info['bytes'] / 1e6:.1f} MB)")
         except NeedBrowser:
-            if reserved:
-                self.release_download()
             it["tries"] -= 1
             return "browser"
         except LimitReached:
-            if reserved:
-                self.release_download()
             it["tries"] -= 1
             it["status"] = "listed"
         except SignInAgain:
-            if reserved:
-                self.release_download()
             it["tries"] -= 1
             it["status"] = "listed"
             raise
         except KeyboardInterrupt:
-            if reserved:
-                self.release_download()
             it["tries"] -= 1
             raise
         except NoFileButton as e:
-            if reserved:
-                self.release_download()
             it.update(status="not-a-file", why=str(e))
         except (NotAFile, SkipFile) as e:
-            if reserved:
-                self.release_download()
             it["status"] = "not-a-file" if isinstance(e, NotAFile) and it.get("maybe_page") else "skipped"
             it["why"] = str(e)
             if it["status"] == "skipped" and isinstance(e, NotAFile):
@@ -9177,6 +9246,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
             i, total = self.done_count()
             log(f"DOWNLOAD {progress_bar(i, total)}  {i}/{total} could not save {self.item_name(it)}: {msg[:140]}")
         finally:
+            self.release_download(saved=it["status"] == "saved")    # not saved: its unit is free again
             if used_net and self.a.download_delay and page is not None:
                 time.sleep(self.a.download_delay)
         return None
@@ -9890,7 +9960,6 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
             return
         it["tries"] = it.get("tries", 0) + 1
         work = self.tmp_dir / f"player-{uuid.uuid4().hex[:8]}"
-        work.mkdir(parents=True, exist_ok=True)
         opts = {
             "outtmpl": str(work / "%(id)s.%(ext)s"), "quiet": True, "no_warnings": True, "noprogress": True,
             "logger": _Quiet(),
@@ -9904,6 +9973,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         if jar:
             opts["cookiefile"] = str(jar)
         try:
+            work.mkdir(parents=True, exist_ok=True)
             info, direct = None, ""
             if is_wistia(it["url"]):
                 try:
@@ -9949,11 +10019,9 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
             log(f"DOWNLOAD {progress_bar(i, max(total, i))}  {i}/{max(total, i)} saved video: "
                 f"{Path(res['path']).name} ({res['bytes'] / 1e6:.1f} MB)")
         except KeyboardInterrupt:
-            self.release_download()
             it["tries"] -= 1
             raise
         except Exception as e:  # noqa: BLE001
-            self.release_download()
             msg = re.sub(r"\x1b\[[0-9;]*m", "", str(e)).replace("ERROR: ", "")
             it["status"] = "protected" if msg.startswith("protected") else "failed"
             it["why"] = msg[:300]
@@ -9973,6 +10041,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                 except OSError:
                     pass
         finally:
+            self.release_download(saved=it["status"] == "saved")
             shutil.rmtree(work, ignore_errors=True)
             self.save_state_soon()
 
@@ -10457,6 +10526,9 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         """The download limit is used up: wait until it resets, then carry on (True), or
         False when waiting makes no sense."""
         import datetime as dt
+        if self.allowance_back():                   # the new day started while the last files came in
+            log("A fresh allowance has started: carrying on with the downloads.")
+            return True
         reason = str(self.limit_hit or "")
         now = dt.datetime.now()
         if reason.startswith("the site"):
@@ -10485,10 +10557,9 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                 STATUS.show(f"WAITING for the download limit to reset - carrying on in {how_long(end - time.time())}")
             time.sleep(min(30.0, max(1.0, end - time.time())))
         STATUS.done()
-        if self.period_key() != self.period:        # a new day (week, month): a fresh allowance
-            self.period = self.period_key()
-            self.dl_used = 0
-        self.limit_hit = None
+        with self.lock:
+            self.new_period()
+            self.limit_hit = None
         log("Carrying on with the downloads.")
         return True
 
@@ -10545,6 +10616,11 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                                 and not getattr(self.a, "slides_only", False):
                             self.download_streams(page, ctx)    # all streamed videos together, at the end
                             self.download_players()     # Vimeo, YouTube, Wistia: also on a later run
+                            while getattr(self.a, "keep_going", False) and self.limit_hit and self.videos_left():
+                                if not self.wait_for_allowance():
+                                    break
+                                self.download_streams(page, ctx)
+                                self.download_players()
                             if self.phase == "download" and not self.limit_hit and not any(
                                     it["status"] in ("listed", "failed") and it.get("tries", 0) < 3
                                     for it in self.items.values()):
@@ -10552,6 +10628,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                         break
                     log(f"{len(self.queue)} link(s) that looked like files were pages - mapping those too.")
                     self.phase = "map"
+                self.redo_over()
             except KeyboardInterrupt:
                 self.stopped = True
                 log("Stopped. Run the same command again to continue where it left off.")
