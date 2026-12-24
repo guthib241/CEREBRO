@@ -1150,6 +1150,8 @@ class Gate:
             return yes("this site's list says it only reads")
         names = self._names(url, headers, body)
         gql = self._graphql(url, body)
+        if reading and gql is None and not any(writes(n) for n in names):
+            return self._decide_get(url, headers, nav, own, stay)       # a GET that travels as a POST, and says so
         if own:
             return self._decide_own(url, real, body, names, gql, nav, stay)
 
@@ -1205,8 +1207,13 @@ class Gate:
         """Something a page sends by itself while loading. Pages don't show without it, so it goes -
         unless it is a report about the person or plainly changes something."""
         path_name = self._last_name(urlsplit(url).path)
-        for n in [path_name, *names, *(self._operations(body) if gql not in (None, "read") else ())]:
+        inner = [] if set(words_of(path_name)) & READ_TOKENS else [      # '/api/progress/lesson', not '/progress/get'
+            x for x in segments_of(url) if x != path_name and len(words_of(x)) <= 2 and (
+                set(words_of(x)) & PROGRESS_TOKENS - {"complete"})]
+        for n in [path_name, *inner, *names, *(self._operations(body) if gql not in (None, "read") else ())]:
             w = words_of(n)
+            if "-" in n and len(w) > 3:
+                continue                          # a title: '/making-progress-in-maths/'
             if set(w) & READ_TOKENS and not set(w) & OWN_NEVER:
                 continue                          # 'getProgress' asks, it does not report
             report = set(w) & PROGRESS_TOKENS or set(zip(w, w[1:])) & PROGRESS_PAIRS or w == ["collect"] or (
@@ -1283,7 +1290,7 @@ class Gate:
         if body.get("grant_type") in ("refresh_token", "client_credentials"):
             return True
         p = urlsplit(url)
-        return bool(SIGN_IN_PATH.search(p.path)) and not writes(p.path.rsplit("/", 1)[-1])
+        return bool(SIGN_IN_PATH.search(p.path)) and not any(writes(x) for x in p.path.split("/"))
 
     @staticmethod
     def _names(url, headers, body):
