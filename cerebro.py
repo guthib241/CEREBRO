@@ -250,13 +250,50 @@ ABS_URL_IN_TEXT = re.compile("https?://[^\\x00-\\x20\\x7f\"'<>\\\\)\\]\u201c\u20
 
 def ascii_url(u):
     """An address with its non-ASCII letters percent-encoded, as a browser writes it."""
-    return re.sub(r"[^\x00-\x7f]", lambda m: quote(m.group(0)), u)
+    return re.sub(r"[^\x00-\x7f]", lambda m: quote(m.group(0), errors="replace"), u)
 
 
 def unescape_text(t):
     """A page's data as text, its escapes undone ('\\/' and '\\u202f'), so the addresses in it are whole."""
     t = t.replace("\\/", "/")
-    return re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m.group(1), 16)), t) if "\\u" in t else t
+    if "\\u" not in t:
+        return t
+    t = re.sub(r"\\u(d[89ab][0-9a-f]{2})\\u(d[c-f][0-9a-f]{2})",      # an emoji is written as two halves
+               lambda m: chr(0x10000 + ((int(m.group(1), 16) - 0xD800) << 10) + int(m.group(2), 16) - 0xDC00), t,
+               flags=re.I)
+    return re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m.group(1), 16)), t)
+
+
+ADDRESSES_JOINED = re.compile(r"[\u00a0\u202f,;]+(?=https?://)", re.I)
+FILE_END = re.compile(r"\.[A-Za-z0-9]{1,10}(?=[^\x00-\x7f]|[,;])")
+ODD_SPACE = re.compile(r"[\u00a0\u202f\u200b\ufeff]")
+
+
+def one_address(u):
+    """An address found in running text, without the words stuck to it: 'plan.pdf' followed at once by
+    an emoji, a dash or a no-break space is that file. A file's own name may hold any of these."""
+    u = u.rstrip(".,;")
+    if kind_of(u) is None:
+        for m in FILE_END.finditer(u):
+            if kind_of(u[:m.end()]):
+                return u[:m.end()]
+        return ODD_SPACE.split(u)[0].rstrip(".,;")
+    head, mark, rest = u.partition("?")
+    return head + mark + ODD_SPACE.split(rest)[0]
+
+
+def addresses_in(t):
+    """Every web address written in a text (its escapes undone). One that makes no sense is left out, the rest still count."""
+    found = []
+    for m in ABS_URL_IN_TEXT.finditer(t):
+        for u in ADDRESSES_JOINED.split(m.group(0)):
+            try:
+                found.append(ascii_url(one_address(u)))
+            except ValueError:
+                continue
+    return found
+
+
 REL_FILE_IN_TEXT = re.compile(
     r"[\"'](/[^\"'\s<>\\]+?\.(?:pdf|docx?|pptx?|xlsx?|zip|csv|mp3|m4a|mp4|epub)"
     r"(?:\?[^\"'\s<>\\]*)?)[\"']", re.I)
@@ -815,6 +852,15 @@ def safe_name(text, limit=80):
     if WIN_RESERVED.match(text):
         text = "_" + text
     return text
+
+
+def page_part(text):
+    """One part of a page's address as a folder name. A name that had to be cut or changed gets a
+    short code made from the whole of it, so two pages never end up in one folder."""
+    name = safe_name(text, 60)
+    if name == unquote(text) and "\ufffd" not in name:
+        return name
+    return f"{safe_name(text, 50)}__{short_hash(unquote(text, 'latin-1'))}"
 
 
 def short_hash(s, n=8):
@@ -2286,6 +2332,7 @@ class Grabber:
         self.user_agent = "Mozilla/5.0"
         self.max_path = args.max_path or (245 if os.name == "nt" else 1000)
         self.asset_fail = set()
+        self.old_dirs = set()
         self.source_known = SafeDict()
         self.lock = threading.Lock()        # the download allowance
         self.qlock = threading.RLock()      # the list of pages to visit, and the list of files
@@ -2410,6 +2457,10 @@ class Grabber:
             self.page_index[p["url"]] = p
             if p.get("final"):
                 self.page_index.setdefault(p["final"], p)
+        if s:
+            self.old_page_names()
+        else:
+            self.flags["old_names"] = None                # a new copy: no folders with the old names
         self.embed_keys = {(e["page"], e["embed"]) for e in self.embeds}
         self.asset_keys = SafeDict()
         for u, rel in self.assets.items():
@@ -2635,7 +2686,7 @@ class Grabber:
         p = urlparse(url)
         if p.netloc.lower() not in self.allowed_hosts:
             return False
-        if self.prefix and not p.path.startswith(self.prefix):
+        if self.prefix and not (p.path + "/").startswith(self.prefix):     # '/units' is '/units/' too
             return False
         if DANGEROUS.search(p.path + ("?" + p.query if p.query else "")):
             return False
@@ -2746,26 +2797,62 @@ class Grabber:
         short = f"{short_hash(str(rel), 10)}_{stem[:40].rstrip(' .')}{ext}"
         return self.out.joinpath(*rel.parts[:2], "_long", short)
 
-    def url_parts(self, url):
+    def url_parts(self, url, old=None):
+        """The folders of a page. old: the names an earlier version gave (pages it saved keep them)."""
         p = urlparse(url)
-        parts = [safe_name(s, 60) for s in p.path.split("/") if s]
+        if old is None:
+            kept = self.flags.get("old_names")
+            old = bool(kept) and self.canon(url) in kept
+        parts = [safe_name(s, 60) if old else page_part(s) for s in p.path.split("/") if s]
         if p.netloc.lower() not in (self.host, self.twin):
             parts = [safe_name(p.netloc)] + parts
         if p.query:
             parts = parts or ["_home"]
             parts[-1] = f"{parts[-1]}__{short_hash(p.query)}"
+        if not old and tuple(parts) in self.old_dirs:     # an earlier version put another page there
+            parts[-1] = f"{parts[-1][:50]}__{short_hash(p.path)}"
         return parts
 
     def folder_for(self, url):
         parts = self.url_parts(url) or ["_home"]
         return self.fit(self.out.joinpath("site", *parts), self.max_path - 110)
 
-    def offline_dir(self, url):
-        parts = self.url_parts(url)
+    def offline_dir(self, url, old=None):
+        parts = self.url_parts(url, old)
         return self.fit(self.offline.joinpath(*parts), self.max_path - 40) if parts else self.offline
 
-    def offline_page_path(self, url):
-        return self.offline_dir(url) / "index.html"
+    def offline_page_path(self, url, old=None):
+        return self.offline_dir(url, old) / "index.html"
+
+    def old_page_names(self):
+        """A copy an earlier version began: its pages keep their folders. It cut long names without
+        a code, so pages with nearly the same name were saved over each other: those are visited
+        again, each into its own folder."""
+        if "old_names" in self.flags:
+            self.old_dirs = {tuple(self.url_parts(u, True)) for u in self.flags["old_names"] or ()}
+            return
+        kept, by_dir = {}, {}
+        for e in self.pages:
+            if not e.get("same_as"):
+                u = self.canon(e["url"])
+                by_dir.setdefault(tuple(self.url_parts(u, True)), {})[u] = e["url"]
+        again = [e for same in by_dir.values() if len(same) > 1 for e in same.values()]
+        for parts, same in by_dir.items():
+            if len(same) == 1:
+                u = next(iter(same))
+                if list(parts) != self.url_parts(u, False):
+                    kept[u] = 1
+        self.flags["old_names"] = kept
+        self.old_dirs = {tuple(self.url_parts(u, True)) for u in kept}
+        for u in again:
+            e = self.page_index.get(u) or {}
+            self.drop_page(u)
+            self.explored = {k for k in self.explored if not k.startswith(u + "|")}
+            if not any(q[0] == u for q in self.queue):
+                self.queue.append([u, e.get("parent"), e.get("depth", 1)])
+        if again:
+            log(f"{len(again)} page(s) with nearly the same name were saved over each other by an earlier "
+                "version: they are visited again, each into its own folder.")
 
     @staticmethod
     def rel_url(target, from_dir):
@@ -4536,6 +4623,20 @@ class Grabber:
       document.querySelectorAll('[data-sg-e]').forEach(e => e.removeAttribute('data-sg-e'));
       const out = [];
       let i = 0;
+      // buttons with the same words and look are numbered; each keeps its number while the page is open
+      const taken = {};
+      for (const e of document.querySelectorAll('body *'))
+        for (const k in (e.__sgNth || {})) (taken[k] = taken[k] || new Set()).add(e.__sgNth[k]);
+      const number = (e, k) => {
+        const own = e.__sgNth = e.__sgNth || {};
+        if (!(k in own)) {
+          const t = taken[k] = taken[k] || new Set();
+          let n = 0;
+          while (t.has(n)) n++;
+          t.add(own[k] = n);
+        }
+        return own[k];
+      };
       const skipTag = /^(A|INPUT|SELECT|TEXTAREA|OPTION|LABEL|SCRIPT|STYLE|SVG|PATH|USE|HTML|BODY|IFRAME|VIDEO|AUDIO|FORM|IMG|SOURCE|TRACK|CANVAS|BR|HR)$/;
       for (const e of document.querySelectorAll('body *')) {
         if (i >= 500) break;
@@ -4548,16 +4649,18 @@ class Grabber:
         if (e.tagName !== 'BUTTON' && !role && par && getComputedStyle(par).cursor === 'pointer') continue;
         if (e.closest('a[href], form, [role=tablist], [data-sg-tab], [data-cbc]')) continue;
         if (e.querySelector('a[href], input, select, textarea')) continue;
+        const label = ((e.innerText || '').trim().replace(/\s+/g, ' ').slice(0, 100) || e.getAttribute('aria-label') || e.getAttribute('title') || '').trim();
+        if (!/\p{L}{2,}/u.test(label)) continue;          // icons and symbols only: left alone
+        const cls = typeof e.className === 'string' ? e.className.trim().slice(0, 60) : '';
+        const same = e.tagName + '|' + label + '|' + cls;
+        const n = number(e, same);                         // (before the checks below: hidden ones count too)
         if (e.disabled || e.getAttribute('aria-disabled') === 'true' || e.getAttribute('aria-expanded') === 'true') continue;
         const r = e.getBoundingClientRect();
         if (r.width < 10 || r.height < 10) continue;
         if (e.checkVisibility && !e.checkVisibility({visibilityProperty: true, opacityProperty: true})) continue;
-        const label = ((e.innerText || '').trim().replace(/\s+/g, ' ').slice(0, 100) || e.getAttribute('aria-label') || e.getAttribute('title') || '').trim();
-        if (!/\p{L}{2,}/u.test(label)) continue;          // icons and symbols only: left alone
-        const cls = typeof e.className === 'string' ? e.className.trim().slice(0, 60) : '';
         const chrome = !!e.closest('header, nav, footer, aside, [role=banner], [role=navigation], [role=contentinfo]');
         e.setAttribute('data-sg-e', String(i));
-        out.push({i, label, chrome, sig: e.tagName + '|' + label + '|' + cls});
+        out.push({i, label, chrome, same, sig: n ? same + '|#' + n : same});
         i++;
       }
       return out;
@@ -4567,6 +4670,7 @@ class Grabber:
         """Cards, 'Read more' buttons and menus that aren't links: click each one (with the
         guard on) to see if it goes to another page, then come back."""
         clicks = 0
+        idle = Counter()             # buttons that look the same: how many of them did nothing
         size = "() => document.body ? document.body.innerHTML.length : 0"
         while True:
             try:
@@ -4576,6 +4680,8 @@ class Grabber:
             todo = []
             for c in cands:
                 key = c["sig"] if c["chrome"] else f"{url}|{c['sig']}"
+                if idle[c["same"]] >= 3:             # three alike led nowhere: the others don't either
+                    continue
                 if (key not in self.explored and not EXPLORE_SKIP.search(c["label"])
                         and not DL_LABEL.search(c["label"]) and not VIDEO_LABEL.search(c["label"])):
                     todo.append((c, key))
@@ -4608,6 +4714,8 @@ class Grabber:
             try:
                 if abs(page.evaluate(size) - before) > 50:      # a window or section opened
                     self.record_found(self.collect(self.link_frames(page)), url, depth)
+                elif not any(got):
+                    idle[c["same"]] += 1
                 page.keyboard.press("Escape")
             except Exception:  # noqa: BLE001
                 pass
@@ -4714,9 +4822,7 @@ class Grabber:
             return
         if marker in txt:
             return
-        i = txt.lower().rfind("</body>")
-        txt = txt[:i] + snippet + txt[i:] if i >= 0 else txt + snippet
-        path.write_text(txt, "utf-8")
+        path.write_text(Grabber.insert_before_body(txt, snippet), "utf-8")
 
     # ---------- presentations (noted in step 1, saved slide by slide in step 3) ----------
     PRESENT_MARK_JS = r"""(arg) => {
@@ -6972,8 +7078,7 @@ class Grabber:
         found = []
         for t in texts:
             t = unescape_text(t)
-            for m in ABS_URL_IN_TEXT.finditer(t):
-                u = ascii_url(m.group(0).rstrip(".,;"))
+            for u in addresses_in(t):
                 if is_player(u) or self.external(u):
                     if re.search(r"vimeo\.com/(video/)?\d{5,}|watch\?v=|youtu\.be/|/embed/|/file/d/|"
                                  r"/presentation/d/|/document/d/", u):
@@ -6985,7 +7090,10 @@ class Grabber:
                 if k in ("documents", "videos", "audio", "stream"):
                     found.append((u, k))
             for m in REL_FILE_IN_TEXT.finditer(t):
-                u = urljoin(page_url, m.group(1))
+                try:
+                    u = urljoin(page_url, m.group(1))
+                except ValueError:
+                    continue
                 found.append((u, kind_of(u) or "documents"))
         return found
 
@@ -8585,6 +8693,16 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
             return 1
         return {SLIDES_CAT: 2, VIDEO_CAT: 3, "Audio": 4, "Images": 5}.get(cat, 6)
 
+    @staticmethod
+    def csv_cells(t):
+        """The cells of a .csv table, one by one (some countries' Excel puts ; or a tab between them)."""
+        first = next((x for x in t.splitlines() if x.strip()), "")
+        try:
+            return [c for row in csv.reader(io.StringIO(t, newline=""), delimiter=max(",;\t", key=first.count))
+                    for c in row]
+        except csv.Error:                    # not really a table
+            return t.splitlines()
+
     def add_extra(self):
         """--add: addresses given by hand, or read from a file of them (a missing-files list made
         in Excel works as it is). Pages not saved yet are visited and saved like the others, files
@@ -8597,14 +8715,16 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                     if f.suffix.lower() in (".xlsx", ".xlsm"):
                         with zipfile.ZipFile(f) as z:
                             t = "\n".join(z.read(n).decode("utf-8", "replace") for n in z.namelist()
-                                          if n.startswith("xl/") and n.endswith(".xml"))
-                        t = htmllib.unescape(t)
+                                          if n.startswith("xl/") and n.endswith((".xml", ".rels")))
+                        cells = [htmllib.unescape(t)]    # (.rels: the address behind a word like 'Open')
                     else:
-                        t = f.read_text("utf-8", "replace")
+                        t = f.read_text("utf-8-sig", "replace")
+                        cells = self.csv_cells(t) if f.suffix.lower() in (".csv", ".tsv") else [t]
                 except (OSError, zipfile.BadZipFile) as e:
                     log(f"--add: couldn't read {f}: {e}")
                     continue
-                links += [m.group(0).rstrip(".,;") for m in ABS_URL_IN_TEXT.finditer(unescape_text(t))]
+                for cell in cells:
+                    links += addresses_in(unescape_text(cell))
             else:
                 links.append(a)
         pages = files = again = known = 0
@@ -8931,8 +9051,10 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
     # ---------- downloads while mapping (when nothing has to be checked first) ----------
     def early_downloads_allowed(self):
         """Files start downloading while the site is still being mapped - unless you want to
-        check the list first (--review), set a download limit, or only make the list."""
+        check the list first (--review), set a download limit, only make the list, or want only
+        the presentations (--slides-only: those are saved in step 3)."""
         return (self.a.downloads > 0 and not self.a.max_downloads and not self.a.review
+                and not getattr(self.a, "slides_only", False)
                 and not self.a.list_only and not getattr(self.a, "no_early", False))
 
     def start_early_downloads(self):
@@ -9301,7 +9423,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
             try:
                 if "json" in (r.headers.get("content-type") or "") and r.request.resource_type in ("xhr", "fetch"):
                     t = unescape_text(r.body().decode("utf-8", errors="replace"))
-                    cands += [ascii_url(m.group(0)) for m in ABS_URL_IN_TEXT.finditer(t)]
+                    cands += addresses_in(t)
                     cands += [urljoin(it["page"], m.group(1)) for m in REL_FILE_IN_TEXT.finditer(t)]
             except Exception:  # noqa: BLE001
                 continue
@@ -9376,7 +9498,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
     # ---------- step 4: CHECK ----------
     @staticmethod
     def insert_before_body(txt, snippet):
-        i = txt.lower().rfind("</body>")
+        i = max((m.start() for m in re.finditer(r"</body\s*>", txt, re.I)), default=-1)
         return txt[:i] + snippet + txt[i:] if i >= 0 else txt + snippet
 
     @classmethod
@@ -9400,6 +9522,10 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                 p = self.offline_page_path(self.canon(it["url"]))
                 if not p.exists():
                     swap[os.path.normcase(str(p))] = self.out / it["path"]
+                    if self.flags.get("old_names") is not None:      # links an earlier version made
+                        p = self.offline_page_path(self.canon(it["url"]), True)
+                        if not p.exists():
+                            swap.setdefault(os.path.normcase(str(p)), self.out / it["path"])
         attr = re.compile(r'(\s(?:href|src|poster|data)=")([^"]*)(")')
         btn_by_page, vids_by_page = {}, {}
         for it in saved.values():
@@ -9477,6 +9603,7 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
     STYLE_ATTR = re.compile(r'(\sstyle=")([^"]*)(")', re.I)
     STYLE_TAG = re.compile(r"(<style\b[^>]*>)(.*?)(</style>)", re.I | re.S)
     LAZY_IMG = re.compile(r"<img\b[^>]*>", re.I)
+    LOOK_LINK = re.compile(r"<link\b(?=[^>]*\srel=[\"']?[^\"'>]*(?:stylesheet|icon))[^>]*?\shref=\"([^\"]*)\"", re.I)
     EMBED_ATTRS = ("src", "poster", "data", "xlink:href", "data-src", "data-lazy-src", "data-original",
                    "data-bg", "data-background", "data-background-image")
 
@@ -9523,6 +9650,12 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
                 rev[os.path.normcase(str(self.offline_page_path(self.canon(u))))] = u
             except Exception:  # noqa: BLE001
                 continue
+        if self.flags.get("old_names") is not None:       # links an earlier version made
+            for u in sorted(known):
+                try:
+                    rev.setdefault(os.path.normcase(str(self.offline_page_path(self.canon(u), True))), u)
+                except Exception:  # noqa: BLE001
+                    continue
         return rev
 
     def fix_ref(self, value, here, base, idx, rev, missing=None, embed=False):
@@ -9620,6 +9753,9 @@ full details in <b>LIST.csv</b> (opens in Excel)</p>{allowance}</div></header>
         def style_tag(m):
             return m.group(1) + self.fix_css(m.group(2), here, base, idx, rev, missing) + m.group(3)
         txt = self.LAZY_IMG.sub(lazy, txt)
+        if missing is not None:                          # a style file that was never saved: fetch it again
+            for m in self.LOOK_LINK.finditer(txt):
+                self.fix_ref(m.group(1), here, base, idx, rev, missing, True)
         txt = self.REF_ATTR.sub(attr, txt)
         txt = self.SRCSET_ATTR.sub(srcset, txt)
         txt = self.STYLE_ATTR.sub(style_attr, txt)
