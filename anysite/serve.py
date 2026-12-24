@@ -838,10 +838,12 @@ class _Refuse(Exception):
 
 class _Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
-    server_version, sys_version = "CEREBRO", ""
     disable_nagle_algorithm = True
     wbufsize = -1                                  # head and body leave together
     desk = None
+
+    def version_string(self):
+        return "CEREBRO"
 
     def log_message(self, *a):
         pass
@@ -953,7 +955,7 @@ class _Handler(BaseHTTPRequestHandler):
         if self.headers.get("Range"):
             status, lines, data = part_answer(d.store, [], x["body"], x["size"], self.headers["Range"], True)
             if status != 200:
-                more += [(k, v) for k, v in lines if k == "content-range"]
+                more += [("Content-Range", v) for k, v in lines if k == "content-range"]
                 return self._send(status, kind, data, more)
         self._send(200, kind, b"", more, size=x["size"])
         if self.command != "HEAD":
