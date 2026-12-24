@@ -6,10 +6,10 @@ set "CEREBRO_STARTER=1"
 
 if not exist "cerebro.py" goto not_unzipped
 
-rem ---- find Python 3.8 or newer ----
+rem ---- find Python 3.10 or newer ----
 set "PY="
-py -3 -c "import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)" >nul 2>nul && set "PY=py -3"
-if not defined PY python -c "import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)" >nul 2>nul && set "PY=python"
+py -3 -c "import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)" >nul 2>nul && set "PY=py -3"
+if not defined PY python -c "import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)" >nul 2>nul && set "PY=python"
 if not defined PY goto get_python
 :have_python
 
@@ -69,13 +69,13 @@ if errorlevel 1 goto no_python
 echo Python is not installed yet - getting it now (one time only, a few minutes)...
 winget install -e --id Python.Python.3.12 --scope user --accept-source-agreements --accept-package-agreements --silent
 if exist "%LOCALAPPDATA%\Programs\Python\Python312\python.exe" set "PY="%LOCALAPPDATA%\Programs\Python\Python312\python.exe""
-if not defined PY py -3 -c "import sys" >nul 2>nul && set "PY=py -3"
+if not defined PY py -3 -c "import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)" >nul 2>nul && set "PY=py -3"
 if not defined PY goto no_python
 goto have_python
 
 :no_python
 echo.
-echo  Python is not installed yet (or it is older than version 3.8), and it
+echo  Python is not installed yet (or it is older than version 3.10), and it
 echo  couldn't be installed automatically on this computer.
 echo.
 echo  1. Open https://www.python.org/downloads/ and click the big yellow Download button.
