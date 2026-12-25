@@ -35,6 +35,8 @@ import {family, looksLikeFile, retryAfter, Scope, tidyAddress} from './scope.js'
 const USUAL = {pages: 500, bytes: 500e6, steps: null, subdomains: false};
 const AT_ONCE = 3;                                 // pages open at the same time
 const TRIES = 3;
+const OFFLINE = 'This computer is not connected to the internet. What is saved is kept. Carry on when it is connected again.', NO_ANSWER = 'The site does not answer any more. What is saved is kept. Check your internet connection, or wait a while, then carry on.',
+  TROUBLED = 'The site has trouble of its own right now. What is saved is kept. Wait a while, then carry on.', ROBOT = 'The site wants to check that a person is there. What is saved is kept. Open the site yourself, answer its question, then carry on.';
 let run = null, starting = false, ended = {phase: '', why: ''};
 
 class Halt extends Error {}
@@ -89,7 +91,7 @@ class Run {
     Object.assign(this, {copy, capture, gate: capture.gate, set: settings, start: settings.start});
     this.pace = this.gate.link.pace; this.shared = this.gate.link.shared;
     this.jobs = new Map(); this.raw = new Map(); this.writes = new Set(); this.tabs = new Set([tab]); this.free = [tab]; this.told = new Set();
-    this.where = new Scope(this.start, settings); this.halted = null; this.now = new Map(); this.order = 0; this.limit = ''; this.signIn = ''; this.checking = Promise.resolve(); this.lastDone = [];
+    this.where = new Scope(this.start, settings); this.halted = null; this.now = new Map(); this.order = 0; this.limit = ''; this.signIn = ''; this.checking = Promise.resolve(); this.lastDone = []; this.streak = 0; this.problem = '';
     for (const h of settings.hosts || []) this.where.hosts.add(h);
     this.shared.opens = u => this.where.inside(u) && !looksLikeFile(u) && this.gate.addressOk(u).allow && !this.where.extra(u);
     this.shared.inside = u => this.where.sameOwner(u);
@@ -182,7 +184,7 @@ class Run {
 
   over() { return !this.now.size && (this.limit === 'bytes' || !this.all('file', 'todo').length && (this.limit === 'pages' || !this.all('page', 'todo').length)); }
 
-  halt(how, why = '') { this.halted ??= {how, why}; news(); }
+  halt(how, why = '', problem = '') { if (!this.halted) { this.halted = {how, why}; this.problem = problem; } news(); }
   pulse(tab) {
     if (this.halted || this.capture.over || busy() !== 'saving') throw new Halt();
     if (tab && tab.crashed) throw new Error('The page stopped working.');
@@ -224,7 +226,7 @@ class Run {
           if (tab && (tab.closed || tab.crashed)) { const old = tab; tab = null; await this.drop(old); }
           tab ??= await this.newTab();
           await this.one(tab, {...job, address: this.raw.get(this.key(job.kind, job.address)) || job.address}, job);
-        } catch (e) { this.trouble(job, tab, e); }
+        } catch (e) { await this.trouble(job, tab, e); }
         try { if (tab && !tab.closed && !tab.crashed) await leaveTab(this.capture, tab); await this.strays(); } catch (e) { console.warn('CEREBRO:', e.message); }
         this.now.delete(job);
         news();
@@ -232,12 +234,31 @@ class Run {
     } finally { if (tab) this.free.push(tab); }
   }
 
-  trouble(job, tab, e) {
+  async trouble(job, tab, e) {
+    if (!navigator.onLine) this.halt('pause', 'problem', OFFLINE);
     if (e instanceof Halt || this.capture.over || this.halted) return this.later(job, '', 0, false);
     const why = tab && tab.crashed ? 'The page made the browser stop working on it.' : tab && tab.closed ? 'Its tab was closed.' : e instanceof NotAPage ? e.message : 'It could not be opened.';
     console.warn('CEREBRO:', job.address, e.message);
-    if (job.tries + 1 >= TRIES) this.fail(job, why, true); else this.later(job, why, 2 * 3 ** job.tries);
+    if (job.tries + 1 < TRIES) return this.later(job, why, 2 * 3 ** job.tries);
+    this.fail(job, why, true);
+    if (e instanceof NotAPage) await this.everywhere(tab, NO_ANSWER);
   }
+
+  // Several pages in a row failed. Is it the whole site? A page that was in order before says it. Then all stops here, instead of page after
+  // page being given up; those that failed are tried again when the person carries on.
+  everywhere(tab, problem) {
+    this.streak++; this.lately = problem;
+    if (this.streak < 4 || !tab || tab.closed) return;
+    return this.checking = this.checking.catch(() => 0).then(async () => {
+      if (this.halted || this.streak < 4) return;
+      const from = Date.now(), address = this.lastDone[this.lastDone.length - 1] || this.start, bad = await this.opens(tab, address);
+      await this.forget(tab, from, [address, tab.url], true);
+      if (bad && bad.kind !== 'missing') this.halt('pause', 'problem', problem); else this.streak = 0;
+    });
+  }
+
+  // Can this page be opened now? null, or {kind}
+  opens(tab, address) { return new Reveal({capture: this.capture, gate: this.gate, tab, address, shared: this.shared}).open().catch(e => ({kind: e.message})); }
 
   // A tab that a page opened for itself. Its address goes on the list, and it is closed.
   async strays() {
@@ -295,6 +316,7 @@ class Run {
   async done(job, kept, note = '') {
     await this.stored();
     if (job.kind === 'page' && !note) { await this.capture.learn(); this.lastDone.push(job.address); if (this.lastDone.length > 50) this.lastDone.shift(); }
+    this.streak = 0;
     await this.copy.foundAgain(job.address);
     if (job.kind === 'file') await this.fetched(job.address);
     this.put(kept, {state: 'done', reason: '', note});
@@ -323,9 +345,10 @@ class Run {
     if (['busy', 'error'].includes(trouble.kind)) {
       await this.forget(tab, since, [job.address, tab.url]);
       if (job.tries + 1 < TRIES + 1) return this.later(kept, trouble.why, Math.max(2 * 3 ** job.tries, this.pace.rests(job.address) / 1000 + .5));
-      return this.fail(kept, trouble.why, true);
+      this.fail(kept, trouble.why, true);
+      return this.everywhere(tab, TROUBLED);
     }
-    if (trouble.kind === 'robot') { await this.forget(tab, since, [job.address, tab.url]); return this.fail(kept, trouble.why, true); }
+    if (trouble.kind === 'robot') { await this.forget(tab, since, [job.address, tab.url]); this.fail(kept, trouble.why, true); return this.everywhere(tab, ROBOT); }
     await this.stored();
     this.fail(kept, trouble.why);                                           // "no such page" is saved as the site says it, and listed
   }
@@ -340,8 +363,7 @@ class Run {
       if (this.halted) return this.later(kept, '', 0, false);
       const like = this.lastDone.filter(a => family(a) === family(job.address)).pop(), some = [...new Set([like, this.lastDone[this.lastDone.length - 1]])].filter(a => a && a !== job.address);
       for (const address of some) {
-        const from = Date.now(), look = new Reveal({capture: this.capture, gate: this.gate, tab, address, shared: this.shared});
-        const bad = await look.open().catch(e => ({kind: e.message})), now = tab.url;
+        const from = Date.now(), bad = await this.opens(tab, address), now = tab.url;
         await this.forget(tab, from, [address, now], true);
         if (bad && bad.kind === 'sign-in') return this.signedOut(kept, at);
         if (!bad && address === like) break;
@@ -394,7 +416,7 @@ class Run {
       if (f.state !== 'todo') continue;                                     // another tab has taken it in the meantime
       if (this.set.bytes && this.copy.record.bytes >= this.set.bytes) return;
       this.put(f, {state: 'taken'});
-      try { await this.file(tab, {...f, address: this.raw.get(this.key('file', f.address)) || f.address}, f, true); } catch (e) { this.trouble(f, tab, e); }
+      try { await this.file(tab, {...f, address: this.raw.get(this.key('file', f.address)) || f.address}, f, true); } catch (e) { await this.trouble(f, tab, e); }
     }
   }
 
@@ -496,12 +518,19 @@ async function work(r) {
   try {
     r.capture.cache(true);
     await Promise.all(Array.from({length: AT_ONCE}, () => r.worker()));
+    if (r.streak && !r.halted && !r.capture.over) {                         // the last pages failed: that may be the site, and not the end
+      const tab = r.free.find(t => !t.closed);
+      r.streak = 4;
+      if (tab) await r.everywhere(tab, r.lately);
+      r.streak = 0;
+    }
     r.collect();
     for (const f of r.all('file', 'done')) await r.fetched(f.address);
     await Promise.allSettled([...r.writes]);
   } catch (e) { problem = e.message; console.warn('CEREBRO:', e); }
   if (!r.halted && !problem && !r.capture.over && !r.all('page', 'done').length) problem = (r.all('page', 'failed', 'skipped')[0] || {}).reason || 'Not one page could be opened.';      // never "done" with nothing in it
   const how = r.halted ? r.halted.how : r.capture.over || busy() !== 'saving' ? 'cut' : problem ? 'pause' : 'finish', copy = r.copy.id, limits = limitsOf(r.set), numbers = () => count(r);
+  problem ||= r.problem;
   let why = r.halted ? r.halted.why : problem ? 'problem' : '';
   if (how === 'pause' && busy() === 'saving') await pauseCore('');
   else if (how === 'cut') {

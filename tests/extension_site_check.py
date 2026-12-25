@@ -8,6 +8,8 @@ The parts: any of the sites in tests/sites (default: the ones in USUAL), and
   crashed      one of the tabs that save breaks down in the middle; the run goes on without losing its page
   limits       a limit of three pages and a limit on size end the run as they should; carrying on with more gets the rest;
                pausing by hand and carrying on; ending early; a distance from the start; parts of the site with a name of their own
+  silent       the site stops answering in the middle: the run stops and says so instead of giving up page after page, and gets the rest later
+  own-tab      somebody whose sign-in is only known to the tab they are in: the tabs that save know it as well
   forced       everything on the site with the traps is pressed and opened, harmful or not: even then nothing harmful may reach the site
   background   in a browser with a real window (needs Xvfb): the person's tab stays in front and is not touched, and pictures that
                only load on being seen are saved although nobody ever looks at the tabs that save
@@ -42,7 +44,7 @@ from anysite_check import EXPIRED, check_counters, check_files, find_secrets  # 
 from sites.server import Ground  # noqa: E402
 
 USUAL = ["plain", "spa", "hidden", "pictures", "traps", "soft", "paging", "token", "embed", "video", "live", "worker", "downloads", "strict", "odds"]
-PARTS = ["killed", "crashed", "limits", "forced", "background"]
+PARTS = ["killed", "crashed", "limits", "silent", "own-tab", "forced", "background"]
 
 
 class Chrome(core.Chrome):
@@ -64,7 +66,7 @@ class Chrome(core.Chrome):
 
     def site(self, what, **more):
         got = self.desk.evaluate("m => chrome.runtime.sendMessage(m)", {"what": "site." + what, **more})
-        if got is None or got.get("problem"):
+        if got is None or got.get("problem") and what != "state":
             raise RuntimeError(f"site.{what}: {got and got['problem']}")
         return got
 
@@ -207,6 +209,8 @@ class Many:
                     n = int(path[3:])
                     time.sleep(0.25)
                     data = f"<title>Page {n}</title><h1>Page {n}</h1><p id=t>waiting</p><script>fetch('/d/{n}.json').then(r => r.json()).then(d => t.textContent = d.words)</script>" + (f"<a href=/n/{n + 1}>next</a>" if n not in (7, 14) else "")
+                elif path == "/mine":
+                    data = "<title>Mine</title><h1>Mine</h1><p id=t></p><script>if (sessionStorage.ticket) fetch('/d/99.json').then(r => r.json()).then(d => t.textContent = d.words); else document.body.innerHTML = '<h1>Please sign in</h1><form><input type=password></form>'</script>"
                 elif path.startswith("/d/"):
                     kind, data = "application/json", json.dumps({"words": "The words of page " + path[3:].split(".")[0]})
                 else:
@@ -302,6 +306,55 @@ def killed(playwright, name, work, options, log):
         chrome.desk.wait_for_timeout(5000)
         if chrome.site("state")["phase"] == "saving" or len(many.asked) != at:
             wrong.append("a run that the person had paused went on by itself")
+    finally:
+        chrome.close()
+        many.close()
+    return wrong, []
+
+
+def silent(playwright, name, work, options, log):
+    wrong = []
+    many = Many(options.port)
+    chrome = Chrome(playwright, work, options.port, log)
+    try:
+        first, number = chrome.new_tab("http://many.test/")
+        copy = chrome.site("start", tab=number)["copy"]
+        chrome.until(lambda s: s["done"] >= 3, 60, log)
+        many.close()
+        s = chrome.until(ended, 180, log)
+        if (s["phase"], s["why"]) != ("paused", "problem") or "does not answer" not in s["problem"]:
+            wrong.append(f"it did not stop and say why: {json.dumps(s)[:400]}")
+        many = Many(options.port)
+        chrome.site("start", tab=number, copy=copy)
+        s = chrome.until(ended, 120, log)
+        if s["phase"] != "done" or s["why"] or s["failed"]:
+            wrong.append(f"it did not end well: {json.dumps(s)[:400]}")
+        complete(chrome, copy, wrong)
+        told = [x for x in chrome.ask("notSaved", copy=copy)["list"] if "/n/" in x["address"]]
+        if told:
+            wrong.append(f"pages that were saved in the end are still told to be missing: {told[:3]}")
+    finally:
+        chrome.close()
+        many.close()
+    return wrong, []
+
+
+def own_tab(playwright, name, work, options, log):
+    wrong = []
+    many = Many(options.port)
+    chrome = Chrome(playwright, work, options.port, log)
+    try:
+        first, number = chrome.new_tab("http://many.test/mine")
+        first.evaluate("() => { sessionStorage.ticket = 'a ticket for one tab'; }")
+        first.reload()
+        copy = chrome.site("start", tab=number)["copy"]
+        s = chrome.until(ended, 60, log)
+        if s["phase"] != "done" or not s["done"]:
+            wrong.append(f"it did not end well: {json.dumps(s)[:400]}")
+        if not chrome.run("async (S, id) => !!(await (await S.copy(id)).find({address: 'http://many.test/d/99.json'})).exchange", copy):
+            wrong.append("the page that needs the sign-in of the tab was not saved as the person sees it")
+        if first.url != "http://many.test/mine" or first.evaluate("() => sessionStorage.length") != 1:
+            wrong.append("the person's own tab was changed")
     finally:
         chrome.close()
         many.close()
@@ -499,7 +552,7 @@ def main():
     ap.add_argument("--patience", type=float, default=12)
     options = ap.parse_args()
     log = (lambda s: print("     ", s, flush=True)) if options.talk else (lambda s: None)
-    does = {"killed": killed, "crashed": crashed, "limits": limits, "forced": forced, "background": background}
+    does = {"killed": killed, "crashed": crashed, "limits": limits, "silent": silent, "own-tab": own_tab, "forced": forced, "background": background}
     work, bad = Path(tempfile.mkdtemp(prefix="site-check-")), 0
     try:
         for part in options.parts or USUAL + PARTS:
