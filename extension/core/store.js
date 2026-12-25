@@ -389,6 +389,24 @@ export class Copy {
   }
 
   exchange(id) { return this.store.get('exchanges', id); }
+  // Another body for an exchange that was still growing (a live stream). The one it had goes when nothing else uses it.
+  async replaceBody(id, bytes, contentType = '') {
+    const sha = await this.addBody(bytes, contentType), size = await this.bodySize(sha);
+    let was = null;
+    await this.fix('exchanges', id, x => { was = x.body; Object.assign(x, {body: sha, size}); });
+    if (!was || was === sha) return;
+    const others = await this.store.step(['exchanges'], 'readonly', async of => await ask(of('exchanges').index('body').count([this.id, was])) + await ask(of('exchanges').index('asked').count([this.id, was])));
+    if (others) return;
+    await this.store.removing(async () => {
+      await this.store.step(['uses', 'copies'], 'readwrite', async of => {
+        const u = await ask(of('uses').get([this.id, was])), r = await ask(of('copies').get(this.id));
+        of('uses').delete([this.id, was]);
+        if (u && r) of('copies').put({...r, bytes: Math.max(0, r.bytes - u.size)});
+      });
+      await this.store.dropUnused([was]);
+    });
+  }
+
   updateExchange(id, values) { return this.fix('exchanges', id, x => Object.assign(x, values)); }
 
   // Up to limit of them in the order they were saved, after the one with this id.

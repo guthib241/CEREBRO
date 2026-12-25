@@ -1,5 +1,5 @@
 // One browser tab that CEREBRO has taken over through the browser's debugger, with its frames and workers.
-// What is done with the requests is decided in save.js and open.js.
+// What is done with the requests is decided in capture.js and replay.js (or extension/local).
 
 export const send = (where, method, params) => chrome.debugger.sendCommand(where, method, params || {});
 export const soft = p => p.catch(() => null);      // the page may be gone by now

@@ -2,7 +2,7 @@
 // leaves, CEREBRO is asked whether it may (nothing that changes the account is sent); when the answer comes,
 // it is read whole and handed to CEREBRO before the page gets it, so nothing is lost when the page moves on.
 import {ask, fromBase64, LinkDown} from './link.js';
-import {bodyOf, mayI, one, pairs, pause, reply, said, send, soft, Tab, web, within} from './tab.js';
+import {bodyOf, mayI, one, pairs, pause, reply, said, send, soft, Tab, web, within} from '../core/tab.js';
 
 const SMALL_PIECES = 8 << 20;                      // a film up to this size, asked for from the start, is read on the way
 const TOO_BIG = 48 << 20;                          // bigger answers are fetched a piece at a time instead

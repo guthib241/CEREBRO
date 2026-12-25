@@ -1,7 +1,7 @@
 // "Open my copy". Every request of the tab is answered by CEREBRO from the saved copy, at the site's own
 // addresses. What is not in the copy is refused and listed. Nothing goes to the real site.
 import {ask, askBytes, fromBase64, LinkDown, toBase64} from './link.js';
-import {bodyOf, mayI, reply, said, send, soft, Tab, web} from './tab.js';
+import {bodyOf, mayI, reply, said, send, soft, Tab, web} from '../core/tab.js';
 
 const text = s => toBase64(new TextEncoder().encode(s));
 

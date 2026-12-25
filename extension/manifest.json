@@ -11,7 +11,8 @@
     "tabs",
     "webNavigation",
     "declarativeNetRequest",
-    "storage"
+    "storage",
+    "unlimitedStorage"
   ],
   "host_permissions": [
     "http://127.0.0.1/*"
