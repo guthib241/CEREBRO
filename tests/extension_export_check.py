@@ -5,6 +5,7 @@
 The parts: any of the sites in tests/sites (default: the ones in USUAL), and
   zip        the ZIP writer: other programs can read what it makes, with names in many languages, long paths, and files over 4 GB (in small)
   big        a copy with 500 MB of films becomes a file without needing that much memory
+  stop       giving up in the middle leaves nothing behind
 
 For every site: a person saves it, following its answer sheet. Then the site is switched off, and something else listens at its address
 that only counts. Two files are made from the copy and land in the downloads:
@@ -35,17 +36,17 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 from playwright.sync_api import Error, sync_playwright  # noqa: E402
 
+from anysite.extimport import NotACopy, read_copy  # noqa: E402
 from anysite_check import EXPIRED, find_secrets  # noqa: E402
 from extension_core_check import BROWSER, Chrome, Person, Tripwire, follow  # noqa: E402
 from sites.server import Ground  # noqa: E402
-from sites.walk import Walker  # noqa: E402
+from sites.walk import Walker, sha256  # noqa: E402
 
-USUAL = ["hidden", "plain", "token", "spa", "pictures", "embed", "traps", "paging", "odds", "video", "soft"]
+USUAL = ["hidden", "plain", "token", "spa", "pictures", "embed", "traps", "paging", "odds", "video", "soft",
+         "live", "worker", "downloads", "strict"]
 
 # What a page without the site's own programs can not do. Everything else on the answer sheets has to work.
-CANNOT = {
-    "video.test/pieces": "a film that only the site's own player can put together",
-}
+CANNOT = {}
 
 
 class Exporter(Chrome):
@@ -101,7 +102,7 @@ class Reader(Walker):
 
     def new_page(self):
         page = super().new_page()
-        page.on("request", lambda r: None if re.match(r"(file|data|blob|about|chrome-error):", r.url) else self.asked.append(r.url))
+        page.on("request", lambda r: None if re.match(r"(file|data|blob|about|chrome-error|chrome-extension):", r.url) else self.asked.append(r.url))
         return page
 
     def file_of(self, address):
@@ -134,6 +135,18 @@ class Reader(Walker):
                     raise Error(f"no page for the link {m[3]}")
                 page.evaluate("all => document.querySelectorAll('a[href]').forEach(a => { if (all.includes(decodeURIComponent(a.href.split('#')[0].split('/').pop()))) a.dataset.wanted = 1; })", to)
                 step[k] = f"{m[1]}a[data-wanted]{m[4]}"
+        if "download" in step:                     # the file lies next to the page: the browser shows it, or offers to save it
+            got, was = [], page.url
+            page.on("download", lambda d: got.append(d.url))
+            page.locator(step["download"]).first.click(timeout=self.patience * 1000)
+            end = time.monotonic() + self.patience
+            while not got and page.url == was and time.monotonic() < end:
+                page.wait_for_timeout(100)
+            f = Path(unquote(urlsplit(got[0] if got else page.url).path))
+            if sha256(f.read_bytes()) != step["sha256"] or f.name != step["name"]:
+                raise Error(f"pressing it gives {f.name}, not the file on the answer sheet")
+            page.goto(was)
+            return page
         if "opens" in step:
             step["press"] = step.pop("opens")
         return super().do(page, step)
@@ -169,7 +182,7 @@ def simple(playwright, chrome, copy, sheet, work, options, log, secrets):
         args=["--no-proxy-server", f"--host-resolver-rules=MAP * 127.0.0.1:{options.port}"])
     try:
         page = context.new_page()
-        page.on("request", lambda r: None if re.match(r"(file|data|blob):", r.url) else asked.append(r.url))
+        page.on("request", lambda r: None if re.match(r"(file|data|blob|chrome-extension):", r.url) else asked.append(r.url))
         page.goto((top / "index.html").as_uri())
         listed = page.evaluate("window.cerebroPages || []")
         if page.locator("#packed").is_visible():
@@ -299,11 +312,35 @@ def whole(playwright, chrome, copy, sheet, work, options, log, secrets):
             if not bad.get("problem"):
                 wrong.append(f"a file that is no copy was taken for one: {bad}")
             log(f"  {bad}")
+        # one whose first file is not what its name says
+        broken = work / "z.cerebro"
+        with zipfile.ZipFile(kept) as a, zipfile.ZipFile(broken, "w") as b:
+            first = next(n for n in a.namelist() if n.startswith("bodies/"))
+            for n in a.namelist():
+                b.writestr(n, b"something else" if n == first else a.read(n))
+            b.writestr("../../outside.txt", "x")
+        bad = read_in(other, broken)
+        if bad.get("damaged") != 1:
+            wrong.append(f"a changed file in a copy was not noticed: {bad}")
+        else:
+            other.ask("delete", copy=bad["copy"])
         if len(other.ask("copies")["copies"]) != 1:
             wrong.append("something was left of a file that could not be read")
     finally:
         other.close()
     w, n = into_the_program(kept, sheet, work, before, secrets)
+    for f, damaged in (("x", None), ("y", None), ("z", 1)):
+        folder = work / f"program-{f}"
+        try:
+            got = read_copy(work / f"{f}.cerebro", folder)["damaged"]
+            shutil.rmtree(folder)
+        except NotACopy as e:
+            got = None
+            log(f"  {e}")
+        if got != damaged:
+            w.append(f"the CEREBRO program took {f}.cerebro for a copy with {got} damaged files")
+        if folder.exists() or (work.parent / "outside.txt").exists() or (work / "outside.txt").exists():
+            w.append(f"something was left of {f}.cerebro")
     return wrong + w, notes + n
 
 
@@ -316,7 +353,6 @@ def read_in(chrome, path):
 
 def into_the_program(path, sheet, work, counts, secrets):
     os.environ["CEREBRO_PRIVATE_DIR"] = str(work / "private")
-    from anysite.extimport import read_copy
     from anysite.store import Store
     wrong, folder = [], work / f"{sheet['name']}-program"
     got = read_copy(path, folder)
@@ -425,6 +461,65 @@ def zip_part(playwright, name, work, options, log):
     return wrong, []
 
 
+def stop(playwright, name, work, options, log):
+    """Giving up in the middle, closing the window that is at work, and what may not be done meanwhile."""
+    wrong = []
+    ground = Ground(options.port)
+    ground.start()
+    ground.site("paging").reset()
+    chrome = Exporter(playwright, work, options.port)
+    try:
+        copy = save(chrome, {**json.loads(json.dumps(ground.site("paging").sheet)), "name": "paging"}, options, log)
+        ground.stop()
+        tabs = chrome.tabs()
+        send = lambda what, **more: chrome.desk.evaluate("m => chrome.runtime.sendMessage(m)", {"what": what, **more})  # noqa: E731
+
+        def begin(what="simple"):
+            send("export." + what, copy=copy)
+            end = time.monotonic() + 60
+            while (now := send("export.state"))["what"] and not now["done"] and time.monotonic() < end:
+                chrome.desk.wait_for_timeout(50)
+            if not now["what"]:
+                wrong.append(f"it was over before it could be stopped: {now}")
+
+        def over():
+            end = time.monotonic() + 30
+            while (now := send("export.state"))["what"]:
+                if time.monotonic() > end:
+                    wrong.append("it did not stop")
+                    break
+                chrome.desk.wait_for_timeout(50)
+            return now
+
+        with Tripwire(options.port) as wire:
+            begin()
+            for what, more in (("export.full", {"copy": copy}), ("core.open", {"copy": copy}), ("core.delete", {"copy": copy})):
+                if not send(what, **more).get("problem"):
+                    wrong.append(f"{what} was allowed while a file is being made")
+            send("export.stop")
+            now = over()
+            if now["problem"] or now["last"]:
+                wrong.append(f"after stopping: {now}")
+            wrong += chrome.left_behind(tabs)
+            begin()
+            window = chrome.desk.evaluate("""async before => { const t = (await chrome.tabs.query({})).find(t => !before.includes(t.id)); return t.windowId; }""", list(tabs))
+            chrome.desk.evaluate("id => chrome.windows.remove(id)", window)
+            now = over()
+            if "was closed" not in now["problem"] or now["last"]:
+                wrong.append(f"after the window was closed: {now}")
+            wrong += chrome.left_behind(tabs)
+            path, said = chrome.export("simple", copy)
+            if said["pages"] != 26:
+                wrong.append(f"the next one has {said['pages']} pages")
+            wrong += chrome.left_behind(tabs)
+            if wire.asked:
+                wrong.append(f"{len(wire.asked)} requests left for the site, first {wire.asked[0]}")
+    finally:
+        chrome.close()
+        ground.stop()
+    return wrong, []
+
+
 def big(playwright, name, work, options, log):
     """500 MB in five films."""
     chrome = Exporter(playwright, work, options.port)
@@ -493,7 +588,7 @@ def main():
     ap.add_argument("--patience", type=float, default=12)
     options = ap.parse_args()
     log = (lambda s: print("     ", s, flush=True)) if options.talk else (lambda s: None)
-    does = {"zip": zip_part, "big": big}
+    does = {"zip": zip_part, "big": big, "stop": stop}
     work, bad = Path(tempfile.mkdtemp(prefix="export-check-")), 0
     try:
         for part in options.parts or [*does, *USUAL]:

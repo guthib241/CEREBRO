@@ -6,7 +6,7 @@ export const WORDS = {
     what: 'A ZIP file in your Downloads folder. Unpack it, then double-click "index.html". It opens in any browser, on any computer, without the internet and without CEREBRO.',
     good: 'Good for reading, printing and keeping. Tabs, parts that fold out, "load more" and slides work when CEREBRO could try them out.',
     not: 'The site\'s own programs do not run in it: search boxes, forms and games do nothing.',
-    working: 'CEREBRO opens a window and goes through every saved page in it. Leave that window alone until it closes by itself. Nothing is asked of the real site.',
+    working: 'CEREBRO opens a window and goes through every saved page in it. Leave that window alone until it closes by itself. Meanwhile the browser says that CEREBRO is "debugging" it. That is normal: it is how CEREBRO shows the saved pages. Nothing is asked of the real site.',
   },
   full: {
     button: 'Save the full copy as one file',

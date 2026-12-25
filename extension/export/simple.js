@@ -270,7 +270,8 @@ class Work {
         const to = work.linked.get(address) || {away: address}, hash = address.includes('#') && !/#[/!]/.test(address) ? address.slice(address.indexOf('#')) : '';
         if (to.page) return {saved: true, file: near(to.page.file) + hash};
         if (to.path) return {file: near(to.path) + hash};
-        if (!work.dead.has(address)) work.dead.set(address, page.address);
+        const name = address.replace(/#(?![/!]).*$/, '');
+        if (!work.dead.has(name)) work.dead.set(name, page.address);
         return {away: address};
       },
       part(inside, at) {

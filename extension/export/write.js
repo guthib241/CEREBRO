@@ -97,8 +97,8 @@ export class Files {
   }
 
   nameOf(x, address, type) {
-    const said = /filename\*=(?:[\w-]+'[\w-]*')([^;]+)|filename="?([^";]+)/i.exec(one(x.headers, 'content-disposition')), last = new URL(address).pathname.split('/').filter(Boolean).pop() || '';
-    const full = said ? safely(() => decodeURIComponent(said[1] || said[2])) || said[2] : safely(() => decodeURIComponent(last)) || last;
+    const head = one(x.headers, 'content-disposition'), last = new URL(address).pathname.split('/').filter(Boolean).pop() || '';
+    const said = (/filename\*=[\w-]+'[\w-]*'([^;]+)/i.exec(head) || /filename="?([^";]+)/i.exec(head) || [])[1] || last, full = safely(() => decodeURIComponent(said)) || said;
     const m = /^(.*)\.([a-z0-9]{1,8})$/i.exec(full), want = ENDINGS[type];
     // Browsers go by the ending when a file is opened from a folder, so it has to be the right one.
     const right = m && want && (m[2].toLowerCase() === want || want === 'jpg' && /^jpe?g$/i.test(m[2]) || want === 'mp4' && /^m4v$/i.test(m[2]) || want === 'txt' && !/^(html?|xhtml|svg|php|aspx?)$/i.test(m[2]));
