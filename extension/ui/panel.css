@@ -63,6 +63,7 @@ button small { display: block; line-height: 1.35; }
 
 .notice { background: var(--note-back); border-radius: 8px; padding: 12px 14px; margin: 0 0 14px; }
 .notice.bad { background: var(--bad-back); }
+.notice.good { background: var(--mist); }
 .notice h2, .notice h1 { margin: 0 0 4px; font-size: 15px; }
 .notice p:last-child { margin-bottom: 0; }
 #trouble { margin: 14px 16px 0; }

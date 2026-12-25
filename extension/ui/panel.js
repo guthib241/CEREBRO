@@ -132,7 +132,7 @@ const drawing = {
 
   halted() {
     const h = halt, kind = {signed_out: 'out', problem: 'cut'}[h.kind] || h.kind, c = h.copy && (copies || []).find(x => x.id === h.copy);
-    put('halted-title', t(kind === 'full' && !h.copy ? 'room_title' : (kind || 'paused') + '_title'));
+    put('halted-title', t(kind === 'full' && !h.copy ? 'room_title' : h.text ? 'told_title' : (kind || 'paused') + '_title'));
     put('halted-text', h.text || t(kind || 'paused'));
     put('halted-name', c ? [c.name, many('pages', c.counts.pages), size(c.counts.bytes)].join(', ') : '');
     show('halted-out', kind === 'out'); show('halted-room', kind === 'full');
@@ -163,7 +163,7 @@ const drawing = {
     const c = seen.core, lost = (c.lists && c.lists.missing) || [];
     put('open-name', c.copy ? c.copy.name : '');
     show('open-lost', lost.length);
-    if (lost.length) drawMissing($('open-missing'), [], lost);
+    if (lost.length) drawMissing($('open-missing'), [], lost, true);
     $('open-close').disabled = busy;
   },
 
@@ -196,6 +196,7 @@ function face(box, c) {
   box.replaceChildren(picture(c.id) ? make('img', {class: 'picture', src: picture(c.id), alt: ''}) : make('span', {class: 'letter picture', 'aria-hidden': 'true'}, letter(host(c.start))));
 }
 
+const kindOf = f => f.problem ? 'bad' : 'good';
 const folderBusy = () => !!seen.folder.busy;
 const folderFor = id => { const f = seen.folder; return (f.copy || folderOf) === id && (f.busy || f.file || f.problem) ? f : null; };
 function folderState(box, id) {
@@ -203,7 +204,7 @@ function folderState(box, id) {
   show(box.id, !!f);
   if (!f || box.dataset.now === key) return;
   box.dataset.now = key;
-  box.className = 'notice' + (f.problem ? ' bad' : '');
+  box.className = 'notice ' + kindOf(f);
   const at = document.activeElement?.dataset?.key;
   box.replaceChildren(...folderWords(f));
   if (at) box.querySelector(`[data-key="${at}"]`)?.focus();
@@ -247,7 +248,7 @@ function drawCopies() {
       mine === 'rename' && make('form', {class: 'ask', on: {submit: e => { e.preventDefault(); press(() => rename(c.id, e.target.elements.name.value.trim()))(); }}},
         make('label', {}, t('copy_new_name'), make('input', {type: 'text', name: 'name', 'data-key': 'newname', value: c.name, maxlength: 200, autocomplete: 'off'})),
         make('p', {}), make('button', {class: 'second', 'data-key': 'savename', disabled: busy}, t('save_name'))),
-      folderFor(c.id) && make('div', {class: 'notice' + (f.problem ? ' bad' : '')}, folderWords(f)));
+      folderFor(c.id) && make('div', {class: 'notice ' + kindOf(f)}, folderWords(f)));
   }));
   if (focus) { const e = list.querySelector(`[data-key="${CSS.escape(focus)}"]`); if (e) { if (typed !== undefined && e.tagName === 'INPUT') e.value = typed; e.focus(); } }
 }
@@ -413,7 +414,7 @@ for (const [id, p] of [['to-save', 'save'], ['to-copies', 'copies'], ['to-settin
   place = p; asking = null; wrong = null; adding = null;
   draw();
   if (p === 'copies') { await readCopies(); draw(); }
-  if (p === 'settings') { const s = await ask('state'); put('program-now', t(s && s.connected ? 'program_on' : 'program_off')); show('program-go', !(s && s.connected)); }
+  if (p === 'settings') { const s = await ask('state'); put('program-now', t(s && s.connected ? 'program_on' : 'program_off')); put('program-go', t(s && s.connected ? 'program_open' : 'program_go')); }
 });
 
 $('file').addEventListener('change', press(async () => {

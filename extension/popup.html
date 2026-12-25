@@ -2,65 +2,66 @@
 <html lang="en">
 <meta charset="utf-8">
 <title>CEREBRO</title>
+<link rel="stylesheet" href="ui/panel.css">
 <link rel="stylesheet" href="popup.css">
+<body>
+<!-- The window for the CEREBRO program on this computer. Nobody needs it: the side panel (ui/panel.html) does everything by itself. Words: _locales, as in the panel. -->
 <header><img src="icons/32.png" alt="" width="24" height="24"><h1>CEREBRO</h1><span id="link" class="link"></span></header>
 <main id="main">
 
   <section id="connect" hidden>
-    <p id="why">CEREBRO is not connected yet.</p>
+    <p id="why"></p>
     <ol>
-      <li>Start CEREBRO on this computer:<br><code>python cerebro_any.py serve MyCopy</code></li>
-      <li>It opens a page in the browser that connects by itself.</li>
+      <li><span data-t="p_start"></span><br><code>python cerebro_any.py serve MyCopy</code></li>
+      <li data-t="p_connects"></li>
     </ol>
     <details>
-      <summary>It opened in another browser</summary>
+      <summary data-t="p_other"></summary>
       <form id="paste">
-        <label for="address">Paste the address that CEREBRO shows:</label>
+        <label for="address" data-t="p_paste"></label>
         <input id="address" type="text" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:47600/...">
-        <button class="small">Connect</button>
+        <button class="small" data-t="p_connect"></button>
       </form>
     </details>
   </section>
 
   <section id="ready" hidden>
     <p class="copy"><b id="name"></b><span id="amount"></span></p>
-    <button id="save" class="big">Save this site<small id="site"></small></button>
-    <button id="open" class="big second">Open my copy<small id="startpage"></small></button>
-    <p class="hint">Saving loads this page once more. Then just look around: whatever you open is saved. Nothing you press can change your account while it saves.</p>
+    <button id="save" class="big main"><span data-t="p_save"></span><small id="site"></small></button>
+    <button id="open" class="big second"><span data-t="open_copy"></span><small id="startpage"></small></button>
+    <p class="hint" data-t="p_save_hint"></p>
   </section>
 
   <section id="saving" hidden>
-    <p class="now"><span class="dot"></span><b>Saving</b> <span id="where"></span></p>
-    <p class="numbers"><b id="n-pages">0</b> pages<b id="n-files">0</b> requests<b id="n-size">0 MB</b></p>
-    <p class="hint">Go through the site as you normally would. Open every page and press every tab and arrow you want to have in the copy.</p>
-    <button id="finish" class="big">Finish and write the copy</button>
+    <p class="now"><span class="dot"></span><b data-t="p_saving"></b> <span id="where"></span></p>
+    <p class="numbers"><b id="n-pages"></b><b id="n-files"></b><b id="n-size"></b></p>
+    <p class="hint" data-t="p_saving_hint"></p>
+    <button id="finish" class="big" data-t="finish"></button>
   </section>
 
   <section id="finishing" hidden>
-    <p class="now"><span class="dot"></span><b id="step">Finishing...</b></p>
-    <p class="hint">Leave the browser open for a moment. A tab may come and go by itself.</p>
+    <p class="now"><span class="dot"></span><b id="step"></b></p>
+    <p class="hint" data-t="finishing_hint"></p>
   </section>
 
   <section id="opened" hidden>
-    <p class="now"><span class="dot green"></span><b>Your copy is open</b></p>
-    <p class="hint">Everything in its window comes from this computer. The real site is not asked for anything.</p>
-    <p class="numbers"><b id="n-answered">0</b> answered<b id="n-missing">0</b> not in the copy</p>
-    <button id="close" class="big">Close the copy</button>
+    <p class="now"><span class="dot green"></span><b data-t="open_title"></b></p>
+    <p class="hint" data-t="open_text"></p>
+        <button id="close" class="big" data-t="close_copy"></button>
   </section>
 
   <section id="private" class="box" hidden>
-    <b>One setting first</b>
-    <p>The copy opens in a private window, so it never gets mixed up with the real site.</p>
-    <ol><li>Press the button below.</li><li>Switch on <b>Allow in Incognito</b> (in Edge: <b>Allow in InPrivate</b>).</li><li>Come back and press "Open my copy" again.</li></ol>
-    <button id="settings" class="small">Show the setting</button>
-    <button id="here" class="small plain">Open it in an ordinary window instead</button>
+    <b data-t="p_private_title"></b>
+    <p data-t="p_private"></p>
+    <ol><li data-t="p_private_1"></li><li data-t="p_private_2"></li><li data-t="p_private_3"></li></ol>
+    <button id="settings" class="small" data-t="p_private_go"></button>
+    <button id="here" class="small plain" data-t="p_private_no"></button>
   </section>
 
   <p id="problem" class="box bad" role="alert" hidden></p>
   <p id="last" class="box good" role="status" hidden></p>
-  <details id="held" hidden><summary></summary><ul></ul></details>
-  <details id="lost" hidden><summary></summary><ul></ul></details>
-  <a id="list" href="#" hidden>All saved pages</a>
+  <section id="missing" hidden><h2 data-t="missing_title"></h2><div id="missing-list" class="missing"></div></section>
+  <a id="list" href="#" hidden data-t="p_list"></a>
 </main>
 <script type="module" src="popup.js"></script>
 </html>

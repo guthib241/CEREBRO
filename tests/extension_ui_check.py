@@ -45,7 +45,7 @@ PARTS = ["words", "screens", "page", "look", "site", "linked", "restart", "signe
 class Panel:
     """The side panel, opened as an ordinary tab, about one tab with a website."""
 
-    def __init__(self, chrome, shots, tab=None, width=360, height=780, stage=None):
+    def __init__(self, chrome, shots, tab=None, width=360, height=780, stage=None, at="ui/panel.html"):
         self.chrome, self.shots = chrome, shots
         self.page = chrome.context.new_page()
         self.page.set_viewport_size({"width": width, "height": height})
@@ -54,7 +54,7 @@ class Panel:
         self.page.on("console", lambda m: self.errors.append(m.text) if m.type == "error" else None)
         if stage:
             self.page.add_init_script(stage)
-        self.page.goto(f"chrome-extension://{chrome.id}/ui/panel.html" + (f"?tab={tab}" if tab else ""))
+        self.page.goto(f"chrome-extension://{chrome.id}/{at}" + (f"?tab={tab}" if tab else ""))
 
     def view(self):
         return self.page.evaluate("() => [...document.querySelectorAll('main > section')].filter(s => !s.hidden).map(s => s.id).join()")
@@ -86,7 +86,7 @@ def messages():
 
 def words(playwright, name, work, options, log):
     wrong, have = [], messages()
-    code = {f.name: f.read_text("utf-8") for f in [*(EXT / "ui").glob("*.js"), *(EXT / "ui").glob("*.html"), EXT / "manifest.json"]}
+    code = {f.name: f.read_text("utf-8") for f in [*(EXT / "ui").glob("*.js"), *(EXT / "ui").glob("*.html"), EXT / "popup.html", EXT / "popup.js", EXT / "manifest.json"]}
     text = "\n".join(code.values())
     used = set(re.findall(r'data-t(?:-label)?="(\w+)"', text)) | set(re.findall(r"__MSG_(\w+)__", text))
     wrong += [f"the screens use \"{k}\", which has no words" for k in used if k not in have]
@@ -99,7 +99,7 @@ def words(playwright, name, work, options, log):
             wrong.append(f"\"{k}\" has a technical word, {bad[0]!r}: {v}")
         if "!" in v or "  " in v:
             wrong.append(f"\"{k}\": {v}")
-    loose = re.findall(r">\s*([A-Za-z][^<>{}]{2,})<", re.sub(r"<!--.*?-->|<title>.*?</title>", "", code["panel.html"], flags=re.S))
+    loose = re.findall(r">\s*([A-Za-z][^<>{}]{2,})<", re.sub(r"<!--.*?-->|<title>.*?</title>|<code>.*?</code>|<h1>CEREBRO</h1>", "", code["panel.html"] + code["popup.html"], flags=re.S))
     wrong += [f"words that are not in _locales: {x.strip()!r}" for x in loose]
     return wrong, []
 
@@ -157,6 +157,12 @@ SCREENS = {
     "missing-list": {"copies": MORE, "press": ["My copies", "See what is missing"]},
     "settings": {"press": ["Settings"]},
 }
+# The window for the CEREBRO program: what it is told.
+PROGRAM = {**IDLE, "connected": True, "known": True, "why": "", "privateAllowed": False, "last": None, "copy": {"name": "MyCopy", "start": WEB, "last": WEB, "list": "#", "counts": {**COPY["counts"]}, "losses": [x for x in LIST if not x["held"]], "refused": [x for x in LIST if x["held"]]}}
+WINDOW = {
+    "program-not-there": {**PROGRAM, "connected": False, "known": False, "copy": None}, "program-ready": PROGRAM, "program-saving": {**PROGRAM, "what": "saving"}, "program-finishing": {**PROGRAM, "what": "finishing"},
+    "program-saved": {**PROGRAM, "last": {"done": "saved", "still": []}}, "program-open": {**PROGRAM, "what": "open", "copy": {**PROGRAM["copy"], "open": {"answered": 12, "missing": [{"address": WEB, "kind": "document"}]}}},
+}
 VIEWS = [("first-run", "hello"), ("home", "home"), ("saving", "working"), ("big", "big"), ("paused", "halted"), ("signed-out", "halted"), ("tab-", "halted"), ("cancel", "halted"), ("computer", "halted"), ("done", "done"),
          ("copy-open", "open"), ("copies", "copies"), ("missing", "missing"), ("settings", "settings")]
 STAGE = """(() => {
@@ -171,7 +177,7 @@ STAGE = """(() => {
 
 # Everything that is cut off, has no name, can't be reached, or can't be read.
 JUDGE = """() => {
-  const wrong = [], seen = e => e.getClientRects().length && !e.closest('.aloud'), said = e => (e.innerText || e.getAttribute('aria-label') || e.id || e.tagName).trim().slice(0, 50);
+  const wrong = [], seen = e => e.checkVisibility({contentVisibilityAuto: true, visibilityProperty: true}) && e.getClientRects().length && !e.closest('.aloud'), said = e => (e.innerText || e.getAttribute('aria-label') || e.id || e.tagName).trim().slice(0, 50);
   if (document.documentElement.scrollWidth > innerWidth) wrong.push(`wider than the panel: ${document.documentElement.scrollWidth} of ${innerWidth}`);
   for (const e of document.querySelectorAll('button, select, input, summary')) {
     if (!seen(e)) continue;
@@ -231,6 +237,17 @@ def screens(playwright, name, work, options, log):
                     wrong.append(f"{where}: a technical word, {bad[0]!r}")
                 p.shot(f"{name}" + ("" if (look, width) == ("light", 360) else f"-{look}" if width == 360 else "-narrow"))
                 log(f"  {where}: {p.view()}")
+                p.page.close()
+        for name, now in WINDOW.items():
+            for look in ("light", "dark"):
+                p = Panel(chrome, options.shots, at="popup.html", stage="""(() => { const s = %s; chrome.runtime.sendMessage = async () => s; chrome.tabs.query = async () => [{id: 1, url: %s}]; })()""" % (json.dumps(now), json.dumps(WEB)))
+                p.page.emulate_media(color_scheme=look, reduced_motion="reduce")
+                p.page.wait_for_timeout(400)
+                wrong += [f"{name}, {look}: {x}" for x in p.page.evaluate(JUDGE) + p.errors]
+                bad = re.search(TECHNICAL, p.words(), re.I)
+                if bad:
+                    wrong.append(f"{name}: a technical word, {bad[0]!r}")
+                p.shot(name + ("" if look == "light" else "-dark"))
                 p.page.close()
     finally:
         chrome.close()
@@ -332,11 +349,13 @@ def page(playwright, name, work, options, log):
         p.page.keyboard.type("My rivers")
         p.page.keyboard.press("Enter")
         p.page.get_by_text("My rivers").first.wait_for(timeout=10000)
-        before = j.site.counts["http://plain.test/lessons/1"] if "http://plain.test/lessons/1" in j.site.counts else None
+        before = len(j.site.log)
         p.press("Update: My rivers")
         p.wait("working", 20)
         p.wait("done", 90)
-        log(f"  asked for {before} times before the update; now {dict(j.site.counts).get('http://plain.test/lessons/1')}")
+        log(f"  the site was asked {before} times before the update and {len(j.site.log)} times after it")
+        if len(j.site.log) <= before:
+            wrong.append("updating did not ask the site for anything")
         if len(j.chrome.ask("copies")["copies"]) != 1:
             wrong.append("updating made a second copy")
         j.copy_shows("A river starts at its source.", wrong)

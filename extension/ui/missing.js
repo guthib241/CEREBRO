@@ -34,17 +34,17 @@ function groups(list) {
 // How many things are missing that should be there. A link of the website that leads nowhere is not one of them.
 export const lostOf = list => list.map(why).filter(x => x.where === 'lost' && x.why !== t('why_no_page')).length;
 
-// list: from core.notSaved. asked: what an open copy, or one opened before, did not have.
-export function drawMissing(box, list, asked = []) {
+// list: from core.notSaved. asked: what an open copy, or one opened before, did not have. open: it is open now, and the screen has its own title for that.
+export function drawMissing(box, list, asked = [], open_now = false) {
   const now = JSON.stringify([list, asked]);
   if (box.dataset.now === String(now.length) + now.slice(-300)) return;
   box.dataset.now = String(now.length) + now.slice(-300);
   const open = new Set([...box.querySelectorAll('details[open]')].map(d => d.dataset.key));
   const all = list.map(why), [lost, limit, held] = ['lost', 'limit', 'held'].map(w => all.filter(x => x.where === w)), parts = [];
   if (lost.length) parts.push(make('h3', {}, t('missing_lost')), ...groups(lost));
-  if (asked.length) parts.push(make('h3', {}, t('missing_asked')), make('p', {class: 'quiet'}, t('missing_asked_hint')), ...groups(asked.map(x => ({...x, why: t('why_not_in')}))));
+  if (asked.length) parts.push(!open_now && make('h3', {}, t('missing_asked')), make('p', {class: 'quiet'}, t('missing_asked_hint')), ...groups(asked.map(x => ({...x, why: t('why_not_in')}))));
   if (limit.length) parts.push(make('h3', {}, t('missing_limit')), make('p', {class: 'quiet'}, t('missing_limit_hint')), ...groups(limit));
   if (held.length) parts.push(make('h3', {}, t('missing_held')), make('p', {class: 'quiet'}, t('missing_held_hint')), ...groups(held));
-  box.replaceChildren(...parts.length ? parts : [make('p', {}, t('missing_none'))]);
+  box.replaceChildren(...parts.length ? parts.filter(Boolean) : [make('p', {}, t('missing_none'))]);
   for (const d of box.querySelectorAll('details')) d.open = open.has(d.dataset.key);
 }

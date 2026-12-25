@@ -96,7 +96,7 @@
   "message": "No limit"
  },
  "subdomains": {
-  "message": "Also save its other parts"
+  "message": "Also save its other addresses"
  },
  "subdomains_hint": {
   "message": "Such as $1",
@@ -516,7 +516,7 @@
   "message": "Asked for when you last opened it"
  },
  "missing_asked_hint": {
-  "message": "The copy did not have these. Update the copy, and open the same things while it saves."
+  "message": "You opened these, and the copy did not have them. Update the copy, and open the same things while it saves."
  },
  "on_page": {
   "message": "on $1",
@@ -583,7 +583,7 @@
   "message": "Everything in its tab comes from this computer. The real website is not asked for anything."
  },
  "open_missing": {
-  "message": "What you looked for and the copy does not have"
+  "message": "Not in this copy"
  },
  "close_copy": {
   "message": "Close the copy"
@@ -726,5 +726,71 @@
  },
  "things_other": {
   "message": "$1 things"
+ },
+ "p_start": {
+  "message": "Start the CEREBRO program on this computer:"
+ },
+ "p_connects": {
+  "message": "It opens a page in the browser that connects by itself."
+ },
+ "p_other": {
+  "message": "It opened in another browser"
+ },
+ "p_paste": {
+  "message": "Paste the address that the program shows:"
+ },
+ "p_connect": {
+  "message": "Connect"
+ },
+ "p_again": {
+  "message": "The CEREBRO program is not running on this computer. Start it again:"
+ },
+ "p_empty": {
+  "message": "Nothing saved in it yet."
+ },
+ "p_save": {
+  "message": "Save this website"
+ },
+ "p_save_hint": {
+  "message": "This page is opened once more. Then just look around: whatever you open is saved. Nothing you press can change your account while it saves."
+ },
+ "p_saving": {
+  "message": "Saving"
+ },
+ "p_saving_hint": {
+  "message": "Go through the website as you always do. Open every page and press every tab and arrow you want to have in the copy."
+ },
+ "p_written": {
+  "message": "The copy is saved."
+ },
+ "p_private_title": {
+  "message": "One setting first"
+ },
+ "p_private": {
+  "message": "The copy opens in a private window, so it never gets mixed up with the real website."
+ },
+ "p_private_1": {
+  "message": "Press the button below."
+ },
+ "p_private_2": {
+  "message": "Switch on Allow in Incognito. In Edge it is called Allow in InPrivate."
+ },
+ "p_private_3": {
+  "message": "Come back and press Open my copy again."
+ },
+ "p_private_go": {
+  "message": "Show the setting"
+ },
+ "p_private_no": {
+  "message": "Open it in an ordinary window instead"
+ },
+ "p_list": {
+  "message": "All saved pages"
+ },
+ "p_not_address": {
+  "message": "That is not the address the program shows. Copy all of it, up to the last letter."
+ },
+ "program_open": {
+  "message": "Open its window"
  }
 }

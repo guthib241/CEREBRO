@@ -257,7 +257,7 @@ chrome.runtime.onMessageExternal.addListener((m, sender, answer) => {
     const link = await linked();
     if (m && m.what === 'connect' ? sender.origin !== m.address : !link || sender.origin !== link.address) return answer({problem: 'Not allowed.'});
     if (!serve(['connect', 'open'], m, r => answer(r && r.need === 'private' ? {...r, problem: r.problem ||
-      'CEREBRO needs to be allowed in private windows first. Press the CEREBRO button at the top of the browser: it shows how.'} : r))) answer({problem: 'Not allowed.'});
+      'CEREBRO needs to be allowed in private windows first. Press the CEREBRO button at the top of the browser, then Settings, then Open its window: it shows how.'} : r))) answer({problem: 'Not allowed.'});
   })();
   return true;
 });
