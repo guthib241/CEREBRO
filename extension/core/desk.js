@@ -403,12 +403,12 @@ const about = async (copy, store) => ({...copy, storage: undefined, environment:
 
 // lists: with everything that is not in the copy that is open; what is told by itself (core.changed) has only the numbers.
 export async function state(lists = true) {
-  const out = {what, note: saying, problem, last, by: job ? job.by : '', copy: null, tabs: job ? [...job.tabs.keys()] : []};
-  if (job) {
-    const {id, name, start: from} = job.copy.record;
-    out.copy = {id, name, start: from, counts: await soft(job.copy.counts())};
-    if (job.capture) Object.assign(out, {saved: job.capture.saved, last_address: job.capture.last, carried_on: !!job.cutOff});
-    if (job.replay) Object.assign(out, {shown: job.replay.summary()}, lists ? {lists: job.replay.lists} : {});
+  const now = job, out = {what, note: saying, problem, last, by: now ? now.by : '', copy: null, tabs: now ? [...now.tabs.keys()] : []};
+  if (now) {                                       // it may be over by the time the numbers are counted
+    const {id, name, start: from} = now.copy.record;
+    out.copy = {id, name, start: from, counts: await soft(now.copy.counts())};
+    if (now.capture) Object.assign(out, {saved: now.capture.saved, last_address: now.capture.last, carried_on: !!now.cutOff});
+    if (now.replay) Object.assign(out, {shown: now.replay.summary()}, lists ? {lists: now.replay.lists} : {});
   }
   return out;
 }
