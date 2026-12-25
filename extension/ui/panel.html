@@ -76,6 +76,7 @@
       <div id="n-todo-box"><dt data-t="n_todo"></dt><dd id="n-todo"></dd></div>
       <div><dt data-t="n_size"></dt><dd id="n-size"></dd></div>
     </dl>
+    <div id="over" class="notice" hidden><p id="over-text"></p><button id="over-all" class="plain" data-t="over_all"></button></div>
     <p id="more-found" class="quiet" data-t="more_found"></p>
     <div class="buttons">
       <button id="pause" class="second" data-t="pause"></button>
@@ -89,9 +90,9 @@
     <h1 tabindex="-1" data-t="big_title"></h1>
     <p id="big-text"></p>
     <p id="big-size"></p>
-    <button id="big-first" class="big main"></button>
-    <button id="big-all" class="big second" data-t="big_all"></button>
-    <button id="big-cancel" class="plain" data-t="cancel"></button>
+    <button id="big-all" class="big main" data-t="big_all"></button>
+    <button id="big-first" class="big second"></button>
+    <button id="big-end" class="plain" data-t="big_end"></button>
   </section>
 
   <section id="halted" hidden>
@@ -135,6 +136,8 @@
     <p id="copies-used" class="quiet"></p>
     <div id="copies-none" class="none" hidden><h2 data-t="copies_none_title"></h2><p data-t="copies_none"></p></div>
     <ul id="copies-list"></ul>
+    <div id="add"><button id="add-file" class="row"><b data-t="add_file"></b><small data-t="add_file_hint"></small></button><input id="file" type="file" accept=".cerebro" hidden></div>
+    <p id="add-state" class="notice" role="status" hidden></p>
   </section>
 
   <section id="missing" hidden>

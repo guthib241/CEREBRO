@@ -136,3 +136,6 @@ select, input[type=text] { width: 100%; height: 36px; border: 1px solid var(--ed
 #settings > .plain { display: block; margin-top: 24px; }
 #settings h2:first-of-type { margin-top: 4px; }
 .back { margin-bottom: 8px; }
+.ask .big:last-child { margin-bottom: 0; }
+#add { margin-top: 6px; }
+#add-state { margin-top: 14px; }

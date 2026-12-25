@@ -86,7 +86,7 @@ def words(playwright, name, work, options, log):
     used = set(re.findall(r'data-t(?:-label)?="(\w+)"', text)) | set(re.findall(r"__MSG_(\w+)__", text))
     wrong += [f"the screens use \"{k}\", which has no words" for k in used if k not in have]
     said = set(re.findall(r"['\"`](\w+)['\"`]", text)) | used
-    made = [r"why_\w+", r"reach_\w+", r"working_\w+", r"\w+_title", r"\w+_(one|other)", r"now_\w+"]        # names put together from pieces
+    made = [r"why_\w+", r"left_out_\w+", r"reach_\w+", r"working_\w+", r"\w+_title", r"\w+_(one|other)", r"now_\w+"]        # names put together from pieces
     wrong += [f"\"{k}\" is not used anywhere" for k in have if k not in said and not any(re.fullmatch(m, k) for m in made)]
     for k, v in have.items():
         bad = re.search(TECHNICAL, re.sub(r"\$[1-9]", "", v), re.I)
@@ -109,6 +109,9 @@ LIST = [{"address": "https://birds.example/films/owl.mp4", "reason": "The site d
         {"address": "https://birds.example/map/tiles?x=2&y=7", "reason": "The site did not answer.", "page": "https://birds.example/map", "times": 1, "held": False},
         {"address": "https://birds.example/sounds/" + "very-long-name-" * 9 + ".mp3", "reason": "The answer broke off before it was complete.", "page": "https://birds.example/owls", "times": 1, "held": False},
         {"address": "https://birds.example/api/viewed", "reason": "This would have told the site what you did.", "page": "https://birds.example/owls", "times": 14, "held": True},
+        {"address": "https://birds.example/owls", "reason": 'Needs the live site: "Add to my favourites" was not pressed, because it says "add".', "page": "https://birds.example/owls", "times": 1, "held": True},
+        {"address": "https://birds.example/news", "reason": "The end of a long page: the page goes on without an end.", "page": "https://birds.example/news", "times": 1, "held": True},
+        {"address": "https://birds.example/news/2019", "reason": "Not opened: the number of pages you chose was reached.", "page": "https://birds.example/news", "times": 1, "held": False},
         {"address": "https://birds.example/logout", "reason": "This would sign you out.", "page": "", "times": 1, "held": True}]
 IDLE = {"what": "", "note": "", "problem": "", "last": None, "by": "", "copy": None, "tabs": []}
 RUN = {**IDLE, "what": "saving", "by": "site", "copy": {**COPY, "counts": {**COPY["counts"], "pages": 128, "bytes": 96_300_000}}, "saved": 2210, "tabs": [1]}
@@ -123,10 +126,10 @@ SCREENS = {
     "home-problem": {"core": {**IDLE, "problem": "The browser did not let CEREBRO into this tab. Close its developer tools if they are open, then try again. (Another debugger is attached)"}},
     "saving-page": {"core": {**RUN, "by": "page", "note": "Looking at the whole page...", "saved": 37, "copy": {**COPY, "counts": {**COPY["counts"], "pages": 1, "bytes": 2_100_000}}}},
     "saving-look": {"core": {**RUN, "by": "person", "note": "", "copy": {**COPY, "counts": {**COPY["counts"], "pages": 6}}}},
-    "saving-site-measuring": {"core": RUN, "site": {**SITE, "phase": "measuring", "done": 0, "todo": 0}},
+    "saving-site-over-the-limit": {"core": RUN, "site": {**SITE, "todo": 1130}},
     "saving-site": {"core": RUN, "site": SITE},
     "saving-site-finishing": {"core": {**RUN, "what": "finishing", "note": "Taking your sign-in out of the copy..."}, "site": {**SITE, "phase": "finishing"}},
-    "big-site": {"core": RUN, "site": {**SITE, "phase": "asking", "pages": 4200, "more": True, "size": 3.2 * GB}},
+    "big-site": {"core": RUN, "site": {**SITE, "phase": "saving", "done": 180, "todo": 4020, "limits": {"pages": None, "bytes": None}}, "then": {"phase": "paused"}},
     "paused": {"site": {**SITE, "phase": "paused", "why": ""}},
     "signed-out": {"site": {**SITE, "phase": "paused", "why": "signed_out"}},
     "tab-closed": {"core": {**IDLE, "problem": "The tab was closed, so the saving stopped. What is saved is kept, and you can carry on.", "last": {"done": "paused", "copy": "a"}}},
@@ -135,10 +138,11 @@ SCREENS = {
     "done-whole": {"core": {**IDLE, "last": {"done": "saved", "copy": "c", "left": []}}, "list": [], "copies": MORE},
     "done-some-missing": {"core": {**IDLE, "last": {"done": "saved", "copy": "a", "left": []}}},
     "done-at-the-limit": {"core": {**IDLE, "last": {"done": "saved", "copy": "a", "left": [{"address": "https://birds.example/app.js", "what": "token"}]}}, "site": {**SITE, "phase": "done", "why": "pages"}},
-    "done-making-folder": {"core": {**IDLE, "last": {"done": "saved", "copy": "a", "left": []}}, "folder": {"copy": "a", "busy": True, "done": 0.42}},
-    "done-folder-ready": {"core": {**IDLE, "last": {"done": "saved", "copy": "a", "left": []}}, "folder": {"copy": "a", "file": "The bird book.zip", "open": "Open me.html"}},
+    "done-making-folder": {"core": {**IDLE, "last": {"done": "saved", "copy": "a", "left": []}}, "folder": {"what": "simple", "copy": "a", "done": 42, "total": 100}},
+    "done-folder-ready": {"core": {**IDLE, "last": {"done": "saved", "copy": "a", "left": []}}, "folder": {"what": "", "last": {"what": "simple", "copy": "a", "file": "/home/kim/Downloads/The bird book - offline copy.zip", "left_out": 1}}},
     "copy-open": {"core": {**IDLE, "what": "open", "copy": COPY, "tabs": [1], "lists": {"missing": []}}},
     "copy-open-missing": {"core": {**IDLE, "what": "open", "copy": COPY, "tabs": [1], "lists": {"missing": [{"address": "https://birds.example/puffins", "page": "https://birds.example/", "method": "GET"}]}}},
+    "copies-download": {"copies": MORE, "press": ["My copies", "Download: Pancakes"]},
     "copies": {"copies": MORE, "press": ["My copies"]}, "copies-none": {"copies": [], "press": ["My copies"]},
     "copies-delete": {"copies": MORE, "press": ["My copies", "Delete: Pancakes"]}, "copies-rename": {"copies": MORE, "press": ["My copies", "Rename: Pancakes"]},
     "missing-list": {"copies": MORE, "press": ["My copies", "See what is missing"]},
@@ -147,7 +151,7 @@ SCREENS = {
 STAGE = """(() => {
   const s = %s, answers = {'core.state': s.core, 'site.state': s.site ?? undefined, 'export.state': s.folder, 'core.copies': {copies: s.copies, room: {used: 1.44e9, free: 58e9}}, 'ui.pictures': {},
     'core.notSaved': {list: s.list, opened: null}, state: {connected: false}};
-  chrome.runtime.sendMessage = async m => answers[m.what] ?? undefined;
+  chrome.runtime.sendMessage = async m => { if (m.what === 'site.pause' && s.then) { Object.assign(s.site, s.then); answers['core.state'] = s.idle; } return answers[m.what] ?? undefined; };
   chrome.storage.local.get = async () => ({set: s.set, kinds: {a: 'site', b: 'site', c: 'page'}});
   chrome.storage.local.set = async () => {};
   chrome.tabs.query = async () => [{id: 1, url: s.address, title: s.title}];
@@ -189,7 +193,7 @@ def screens(playwright, name, work, options, log):
     try:
         for name, given in SCREENS.items():
             core = given.get("core", IDLE)
-            made = {"core": core, "site": given.get("site", {"phase": ""}), "folder": given.get("folder", {}), "copies": given.get("copies", [COPY]), "list": given.get("list", LIST),
+            made = {"core": core, "then": given.get("then"), "idle": IDLE, "site": given.get("site", {"phase": ""}), "folder": given.get("folder", {"what": "", "last": None, "problem": ""}), "copies": given.get("copies", [COPY]), "list": given.get("list", LIST),
                     "set": {"welcomed": True, **given.get("set", {})}, "address": given.get("address", WEB), "title": "Owls and where to find them"}
             for look, width in (("light", 360), ("dark", 360), ("light", 250)):
                 p = Panel(chrome, options.shots, width=width, stage=STAGE % json.dumps(made))

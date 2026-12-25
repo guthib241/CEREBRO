@@ -14,7 +14,9 @@
     "declarativeNetRequest",
     "storage",
     "unlimitedStorage",
-    "sidePanel"
+    "sidePanel",
+    "downloads",
+    "offscreen"
   ],
   "host_permissions": [
     "http://127.0.0.1/*"

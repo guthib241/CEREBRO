@@ -33,6 +33,12 @@ async function picture(tabId) {
 }
 
 const messages = {
+  // Before a finished whole site is saved again: its pages wait to be opened once more. The list is the one of site/crawl.js.
+  'ui.renew': async m => {
+    const copy = await (await openStore()).copy(m.copy);
+    for (const {name, value} of await copy.notes('site-page')) if (['done', 'failed'].includes(value.state)) await copy.note('site-page', name, {...value, state: 'todo', reason: '', tries: 0, until: 0});
+    return {};
+  },
   // A paused copy that the person calls finished.
   'ui.keep': async m => { const copy = await (await openStore()).copy(m.copy), left = await copy.clean({final: true}); await copy.update({state: 'done'}); return {left}; },
   'ui.pictures': async m => { const store = await openStore(), out = {}; for (const id of m.copies) out[id] = await (await store.copy(id)).noted('ui', 'picture') || ''; return out; },
