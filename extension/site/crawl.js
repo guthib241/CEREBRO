@@ -187,7 +187,7 @@ class Run {
   halt(how, why = '', problem = '') { if (!this.halted) { this.halted = {how, why}; this.problem = problem; } news(); }
   pulse(tab) {
     if (this.halted || this.capture.over || busy() !== 'saving') throw new Halt();
-    if (tab && tab.crashed) throw new Error('The page stopped working.');
+    if (tab && (tab.crashed || tab.closed)) throw new Error('The page went away.');
   }
 
   later(job, reason, seconds = 0, counts = true) { this.put(job, {state: 'todo', reason, until: Date.now() + seconds * 1000, tries: job.tries + (counts ? 1 : 0)}); }
@@ -304,6 +304,7 @@ class Run {
       await this.capture.pageDone(tab);
       this.collect();
       await this.filesHere(tab, job);                                       // those that a press asked for
+      this.pulse(tab);                                                      // still there? What a closed tab did not say must not pass for "nothing"
     } catch (e) {
       if (e instanceof PageTrouble) return await this.wrong(tab, job, kept, e.trouble, look.since);
       if (e instanceof NotAPage && stage === 'open') return this.notAPage(tab, job, kept, e);

@@ -278,13 +278,13 @@ export class Reveal {
   }
 
   async controls() {
-    const out = {controls: [], links: [], sizes: [], players: 0, title: '', heading: '', words: '', password: false, status: 0};
+    const out = {controls: [], links: [], sizes: [], players: 0, title: '', heading: '', words: '', password: false, status: 0, read: false};
     for (const [name, c] of await this.frames()) {
       const got = await this.ask(c, script(readControls, []));
       if (!got) continue;
       out.controls.push(...got.controls.map(x => ({...x, frame: name}))); out.links.push(...got.links.map(x => ({...x, frame: name}))); out.sizes.push(...got.sizes);
       out.players += got.players;
-      if (!name) Object.assign(out, {title: got.title, heading: got.heading, words: got.words, password: got.password, status: got.status});
+      if (!name) Object.assign(out, {title: got.title, heading: got.heading, words: got.words, password: got.password, status: got.status, read: true});
     }
     return this.found = out;
   }
@@ -306,7 +306,9 @@ export class Reveal {
     this.calm = (this.shared.calm.get(family(this.address)) || 0) >= CALM;
     this.before = await this.steady(this.opened > 0 || this.calm);
     this.opened++;
-    const trouble = whatIsWrong(await this.controls(), this.address, tab.url, this.found.status);
+    for (let i = 0; i < 10 && !(await this.controls()).read && !tab.closed; i++) await pause(300);
+    if (!this.found.read) throw new NotAPage('The page could not be read.');       // never "done" with nothing seen
+    const trouble = whatIsWrong(this.found, this.address, tab.url, this.found.status);
     this.state = []; this.rest = new Map([[key([]), [[], this.sum(this.before)]]]);
     return trouble;
   }
@@ -340,7 +342,7 @@ export class Reveal {
   async everything(between = () => 0) {
     this.gather();
     await this.scroll();
-    await this.controls();
+    if (!(await this.controls()).read) throw new NotAPage('The page could not be read.');
     this.gather();
     await this.otherSizes();
     await this.play();
