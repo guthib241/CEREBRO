@@ -19,7 +19,7 @@
 //   cap.cache(true)                       let the browser use what it has kept from pages saved before (a site with many
 //                                         pages goes faster); what is answered that way and not in the copy is fetched
 //   cap.tabs                              Map: tab number -> Tab (core/tab.js), with url, document, pressed, press, visit
-import {fromBase64, utf8} from './bytes.js';
+import {fromBase64, text, utf8} from './bytes.js';
 import {bodyOf, mayI, one, pairs, pause, send, soft, Tab, web, within} from './tab.js';
 import {addressFamily, canonicalKey, differingFields, isCredential, graphqlOperations, pageName, requestFields} from './key.js';
 import {environment, inject, leaveQuietly, readStorage, recordSockets, sharedAsOwn, speak, watchPassword} from './inpage.js';
@@ -103,21 +103,24 @@ export class Capture {
     const before = e.redirectedRequestId ? tab.asked.get(e.redirectedRequestId) : null, headers = {};
     for (const k in r.headers) headers[k.toLowerCase()] = r.headers[k];
     const body = r.hasPostData || r.postData || r.postDataEntries ? await bodyOf(where, e, fromBase64) : null;
-    if (!['GET', 'HEAD'].includes(r.method)) await pause(60);            // news of a press may still be on its way
     const signing = !!(body && tab.typed && await this.passwordThere(tab));
     if (main && !before) { tab.visit = ++this.visit; tab.loading = true; }
+    const change = !['GET', 'HEAD'].includes(r.method), ask = () => ({method: r.method, address: r.url, headers, body, contentType: info.contentType, type: info.type, page: info.page, frame: tab.frame(e.frameId), nav, main,
+      worker, from: before ? before.url : '', signing, tab: tab.id, loading: !!tab.loading, pressed: tab.pressed ? {label: tab.pressed.label, ago: Date.now() - tab.pressed.at} : null, press: tab.press});
     const info = {id: ++this.count, rid: e.requestId, net: e.networkId, url: r.url, method: r.method, headers, body: signing ? null : body, contentType: headers['content-type'] || '',
       type: kindOf(e.resourceType), frame: e.frameId, where, page: main ? r.url : tab.url || r.url, visit: tab.visit, press: tab.press, first: main || !tab.pressed, worker, signing, hop: (tab.byNet.get(e.networkId) || []).length};
     if (r.hasPostData && !body && !signing) this.keep(() => this.lose(tab, info, 'What the page sent with this request could not be read, so the copy may not find the answer again.'));
     let d;
     try {
-      d = await this.gate.judge({method: r.method, address: r.url, headers, body, contentType: info.contentType, type: info.type, page: info.page, frame: tab.frame(e.frameId), nav, main,
-        worker, from: before ? before.url : '', signing, tab: tab.id, loading: !!tab.loading, pressed: tab.pressed ? {label: tab.pressed.label, ago: Date.now() - tab.pressed.at} : null, press: tab.press});
+      d = await this.gate.judge(ask());
+      // News of a press may still be on its way. But a request that is not allowed anyway is stopped at once: when its tab is closed, the
+      // browser lets go of everything that is still waiting.
+      if (d && d.allow && change) { await pause(60); d = await this.gate.judge(ask()); }
     } catch (err) { d = {allow: false, reason: 'The safety check itself failed, so this was not sent.', detail: err.message}; }
     if (!d || !d.allow) return this.held(tab, where, e, info, d || {});
     info.keep = d.store !== false && !signing;
     tab.asked.set(e.requestId, info);
-    if (e.networkId) { tab.byNet.set(e.networkId, [...(tab.byNet.get(e.networkId) || []), info]); tab.flying.set(e.networkId, Date.now()); }
+    if (e.networkId) { tab.byNet.set(e.networkId, [...(tab.byNet.get(e.networkId) || []), info]); tab.flying.set(e.networkId, {at: Date.now(), sid: where.sessionId, visit: tab.visit}); }
     tab.origins.add(new URL(r.url).origin);
     return go({interceptResponse: true});
   }
@@ -125,7 +128,7 @@ export class Capture {
   // A request the safety rules stopped. The page gets an empty answer when there is a harmless one, else an error.
   async held(tab, where, e, info, d) {
     tab.held.push({method: info.method, address: info.url, reason: d.reason});
-    this.keep(() => this.copy.refuse({method: info.method, address: info.url, reason: d.reason || 'This might have changed something on the site.', page: info.page, detail: d.detail || '', press: info.press, body: info.body, contentType: info.contentType}));
+    this.keep(() => this.copy.refuse({method: info.method, address: info.url, reason: d.reason || 'This might have changed something on the site.', page: info.page, detail: d.detail || '', status: d.status || 0, press: info.press, body: info.body, contentType: info.contentType}));
     this.changed();
     if (!d.status) return tab.refuse(where, e);
     return tab.answer(where, e, d.status, [{name: 'access-control-allow-origin', value: info.headers.origin || '*'}].concat(info.headers.origin ? [{name: 'access-control-allow-credentials', value: 'true'}] : []));
@@ -140,7 +143,7 @@ export class Capture {
       });
       return go();
     }
-    if (status >= 300 && status < 400 || status === 204 || status === 205 || info.method === 'HEAD') { this.put(tab, info, status, headers, null, 'none'); return go(); }
+    if (status >= 300 && status < 400 || status === 204 || status === 205 || info.method === 'HEAD') { tab.flying.delete(info.net); this.put(tab, info, status, headers, null, 'none'); return go(); }
     const type = one(headers, 'content-type').toLowerCase(), said = one(headers, 'content-length'), size = Number(said) || 0, get = info.method === 'GET', data = ['xhr', 'fetch'].includes(info.type);
     if (info.type === 'eventsource' && status === 200) {
       tab.flying.delete(info.net);
@@ -166,6 +169,7 @@ export class Capture {
     else if (allOfIt) this.put(tab, info, 200, headers.filter(([k]) => !/^content-(range|length)$/i.test(k)), bytes, 'refetched');
     else this.put(tab, info, status, headers, bytes, 'complete');
     while (this.waitingBytes > MOST_WAITING && !this.over) await pause(20);
+    tab.flying.delete(info.net);                   // it is here; the browser does not always say so for a frame's page
     return go();
   }
 
@@ -313,7 +317,9 @@ export class Capture {
   // ---------------------------------------------------------------- what the browser tells
   event(tab, where, name, e) {
     if (name === 'Runtime.bindingCalled') return this.binding(tab, where, e);
+    if (name === 'Target.detachedFromTarget') { for (const [net, f] of tab.flying) if (f.sid === e.sessionId) tab.flying.delete(net); return; }
     if (name === 'Page.frameNavigated') {
+      if (!e.frame.parentId) for (const [net, f] of tab.flying) if (f.visit !== tab.visit) tab.flying.delete(net);          // the page that asked is gone
       const f = e.frame, main = f.id === tab.mainFrame;
       this.gate.navigated?.({tab: tab.id, frame: tab.frame(f.id), main, address: f.url});
       if (!main) return;
@@ -475,7 +481,7 @@ export class Capture {
 
   // after: a number of finished loads that must be passed first.
   async settled(tab, {quiet = 700, most = 20000, after} = {}) {
-    const end = Date.now() + most, busy = () => tab.waiting || [...tab.flying.values()].some(t => Date.now() - t < 20000);
+    const end = Date.now() + most, busy = () => tab.waiting || [...tab.flying.values()].some(f => Date.now() - f.at < 20000);
     while (!tab.closed && Date.now() < end) {
       if ((after === undefined || tab.loads > after) && !busy() && Date.now() - tab.lastBusy >= quiet) return true;
       await pause(40);
@@ -543,6 +549,7 @@ export class Capture {
     for (const id of [...this.tabs.keys()]) await this.release(id);
     note('Taking your sign-in out of the copy...');
     await this.learn();
+    for (const x of await this.copy.losses()) if ((await this.copy.find({method: x.method, address: x.address})).exchange) await this.copy.foundAgain(x.address, x.method);
     const left = await this.copy.clean({final: true});
     this.stop();
     return {left};
@@ -567,7 +574,7 @@ export const kindOf = browserName => { const low = (browserName || '').toLowerCa
 //        store: false = let it go, but keep nothing of it (signing in)
 //   optional: judgeSocket({address, data, page, tab, loading, pressed}) -> {allow, reason}, sawAnswer(asked, status, headers), pressed({tab, label}),
 //        navigated({tab, frame, main, address}), pageScript and workerScript (text, run before a page's first script)
-// judge may be asynchronous, but every request waits for it. When it fails, nothing is sent.
+// judge may be asynchronous, but every request waits for it; it may be asked twice about the same one. When it fails, nothing is sent.
 export function plainGate() {
   const OUT = /(^|[/_.-])(log|sign)[_-]?(out|off)([/_.?-]|$)/i, WRITES = /(^|[/_.-])(delete|remove|destroy|unsubscribe|deactivate|cancel|purchase|checkout|buy)([/_.?-]|$)/i;
   const READS = /(^|[/_.-])(search|query|queries|list|lists|find|filter|lookup|get|load|loadmore|more|fetch|read|page|suggest|autocomplete)([/_.?-]|$)/i, STATS = /(^|[/_.-])(progress|complete|completed|viewed|track|tracking|heartbeat|beacon|collect|events?|telemetry|like|vote|follow)([/_.?-]|$)/i;
@@ -582,6 +589,7 @@ export function plainGate() {
       if (['PUT', 'PATCH', 'DELETE'].includes(a.method)) return no('This would have changed something on the site.');
       const ops = a.body ? graphqlOperations(a.body) : [];
       if (ops.length) return ops.every(([k]) => k === 'query') || !a.pressed && ops.every(([k]) => k !== 'mutation') ? yes : no('This would have changed something on the site.');
+      if (a.nav && a.contentType.includes('urlencoded') && a.body && /^(Page|Sort)\$/i.test(new URLSearchParams(text(a.body)).get('__EVENTARGUMENT') || '')) return yes;     // another page of a list
       if (STATS.test(u.pathname) || WRITES.test(u.pathname)) return no('This would have told the site what you did.', 204);
       if (!a.pressed || READS.test(path)) return yes;
       return no('Nobody could tell whether this only reads something or changes it, so it was not sent.');

@@ -307,7 +307,7 @@ chrome.tabs.onCreated.addListener(async t => {
 chrome.webNavigation.onCreatedNavigationTarget.addListener(async n => {
   if (!job || what === 'finishing') return;
   const from = job.tabs.get(n.sourceTabId);
-  if (from) return void soft(take(n.tabId, n.url, from.url));
+  if (from) return void take(n.tabId, n.url, from.url).catch(e => console.warn("CEREBRO:", e.message));
   if (hosts.has(web(n.url) ? new URL((await soft(chrome.tabs.get(n.sourceTabId)))?.url || 'http://x.invalid').hostname : '')) {
     known.add(n.tabId);                            // the person's own tab, stopped by our rule: let it go on
     await rules();

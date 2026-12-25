@@ -16,7 +16,7 @@
 //   r.hosts         names of the sites in the copy
 //   r.kept          [[address of the tab, address]] where the copy left databases; r.sweep(tab) takes them away
 import {fromBase64, toBase64, utf8} from './bytes.js';
-import {bodyOf, mayI, one, reply, send, soft, Tab, web} from './tab.js';
+import {bodyOf, mayI, one, reply, send, soft, Tab, web, within} from './tab.js';
 import {canonicalKey, pageName, variantOf} from './key.js';
 import {kindOf} from './capture.js';
 import {environment, fillDatabases, forget, inject, noServiceWorker, ownStorage, playSockets, setClock, sharedAsOwn, speak, staysHere} from './inpage.js';
@@ -214,12 +214,13 @@ export class Replay {
     if (mayI(e)) return tab.answer(where, e, 204, [['access-control-allow-origin', low.origin || '*'], ['access-control-allow-credentials', 'true'], ['access-control-allow-methods', low['access-control-request-method']],
       ['access-control-allow-headers', low['access-control-request-headers'] || '*'], ['access-control-allow-private-network', 'true']].map(([name, value]) => ({name, value})));
     if (main) this.visit.set(tab.id, (this.visit.get(tab.id) || 0) + 1);
-    if (nav) await this.freshJar(tab, where);
+    // While a page is being opened the browser may keep this waiting, so it is not waited for very long.
+    if (nav) await within(this.scripts.get(`${tab.id} ${where.sessionId || ''}`)?.done, 250);
     const body = r.hasPostData || r.postData || r.postDataEntries ? await bodyOf(where, e, fromBase64) : null;
     const a = await this.answerTo({method: r.method, address: r.url, headers: low, body, type: kindOf(e.resourceType), page: main ? r.url : tab.url || r.url, tab: tab.id});
     if (!a) return tab.refuse(where, e);
-    this.takeCookies(r.url, a.headers);
-    if (nav) await this.freshJar(tab, where);
+    // A cookie that comes with a page has to be there when its first script runs: it travels in a header that the page can read.
+    if (this.takeCookies(r.url, a.headers) && nav) (a.own ||= []).push(['server-timing', `cbjar;desc="${toBase64(utf8(JSON.stringify(this.jar)))}"`]);
     const lines = a.headers.filter(([k, v]) => !NOT_SENT.has(k.toLowerCase()) && !/[\r\n\0]/.test(v)).map(([name, value]) => ({name, value})).concat((a.own || []).map(([name, value]) => ({name, value})));
     return tab.answer(where, e, a.status, lines, a.bytes && a.bytes.length ? toBase64(a.bytes) : '');
   }
@@ -264,13 +265,15 @@ export class Replay {
 
   async missed(method, address, headers, body, type, page) {
     const what = whatIsMissing(method, address, type, headers);
-    if (await this.copy.wasRefused({method, address, body, contentType: headers['content-type'] || ''})) {
+    const empty = {status: 204, headers: [], own: [['access-control-allow-origin', headers.origin || '*'], ['access-control-allow-credentials', 'true']]};
+    const was = await this.copy.wasRefused({method, address, body, contentType: headers['content-type'] || ''});
+    if (was) {
       this.list('held', method, address, page, type, what, 'The safety rules had stopped this while saving, because it might have changed something on the site.');
-      return null;
+      return was.status ? {...empty, status: was.status} : null;
     }
     if (what === 'quiet') {
       this.list('quiet', method, address, page, type, what, '');
-      return {status: 204, headers: [], own: [['access-control-allow-origin', headers.origin || '*'], ['access-control-allow-credentials', 'true']]};
+      return empty;
     }
     this.list('missing', method, address, page, type, what, 'This is not in the copy.');
     return what === 'page' ? {status: 404, headers: [], own: [['content-type', 'text/html; charset=utf-8'], ['x-cerebro', 'not-saved']], bytes: utf8(notSaved(address))} : null;
@@ -312,25 +315,28 @@ export class Replay {
         if (n === 'expires' && Date.parse(x) <= this.at) gone = true;                         // other end dates never come on the copy
       }
       if (hidden || bad) continue;
+      const was = this.jar.cookies.find(x => x.name === c.name && x.domain === c.domain && x.path === c.path);
+      if (gone ? !was : was && was.value === c.value) continue;                               // nothing new
       this.jar.cookies = this.jar.cookies.filter(x => !(x.name === c.name && x.domain === c.domain && x.path === c.path)).concat(gone ? [] : [c]);
       changed = true;
     }
     if (changed) { this.jar.seq = Math.max(this.jar.seq + 1, this.now()); this.spread(); }
+    return changed;
   }
 
-  // Tell every open page of the copy about the cookies as they are now.
+  // Tell every open page of the copy about the cookies as they are now, and every page that comes next in these tabs.
   spread() {
     const code = `self.__cbJar && self.__cbJar(${JSON.stringify(this.jar)})`;
-    for (const t of this.tabs.values()) for (const c of t.contexts.values()) soft(send(c.where, 'Runtime.evaluate', {contextId: c.id, expression: code}));
-  }
-
-  // The next page of this tab or frame has to begin with the cookies as they are now.
-  async freshJar(tab, where) {
-    const name = `${tab.id} ${where.sessionId || ''}`, was = this.scripts.get(name) || {seq: 0};
-    if (this.jar.seq === was.seq) return;
-    const seq = this.jar.seq, {identifier} = await send(where, 'Page.addScriptToEvaluateOnNewDocument', {source: `self.__cbJar && self.__cbJar(${JSON.stringify(this.jar)});`});
-    this.scripts.set(name, {seq, identifier});
-    if (was.identifier) soft(send(where, 'Page.removeScriptToEvaluateOnNewDocument', {identifier: was.identifier}));
+    for (const t of this.tabs.values()) {
+      const all = new Map([['', t.top]]);
+      for (const c of t.contexts.values()) { soft(send(c.where, 'Runtime.evaluate', {contextId: c.id, expression: code})); all.set(c.where.sessionId || '', c.where); }
+      for (const [sid, where] of all) {
+        const name = `${t.id} ${sid}`, was = this.scripts.get(name);
+        const now = {done: soft(send(where, 'Page.addScriptToEvaluateOnNewDocument', {source: code + ';'})).then(r => { now.identifier = r && r.identifier; })};
+        this.scripts.set(name, now);
+        if (was) was.done.then(() => was.identifier && soft(send(where, 'Page.removeScriptToEvaluateOnNewDocument', {identifier: was.identifier})));
+      }
+    }
   }
 
   // ---------------------------------------------------------------- live connections, and news from the pages
@@ -390,32 +396,70 @@ function nameOf(x) {
 }
 
 // A saved live conversation. Each message of the page is looked up among the saved ones, and what the site sent after that one
-// is sent again.
+// is sent again. Two messages are the same when they differ only in the time, or in a number the page made up for this message;
+// the answer then gets the number that the page used now.
+const MADE_UP = /^(id|_id|uuid|guid|nonce|seq|ref|cid|(req|request|msg|message|client|correlation|trace|call|tx)[_-]?(id|no|number|uuid)?)$/i;
+const UUID = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i, TIME = /^1\d{9}(\d{3})?(\.\d+)?$|^\d{4}-\d\d-\d\dT\d\d:\d\d/;
+
+// [[name, saved, now]] of what differs, or null when these are two different messages.
+function differences(a, b, name = '') {
+  if (a === b) return [];
+  if (a && b && typeof a === 'object' && typeof b === 'object') {
+    const ka = Object.keys(a), out = [];
+    if (Array.isArray(a) !== Array.isArray(b) || ka.length !== Object.keys(b).length) return null;
+    for (const k of ka) { const d = Object.hasOwn(b, k) ? differences(a[k], b[k], Array.isArray(a) ? name : k) : null; if (!d) return null; out.push(...d); }
+    return out;
+  }
+  if (typeof a !== typeof b || typeof a !== 'string' && typeof a !== 'number') return null;
+  const s = String(a), t = String(b);
+  return MADE_UP.test(name) || UUID.test(s) && UUID.test(t) || TIME.test(s) && TIME.test(t) ? [[name, a, b]] : null;
+}
+
+const parsed = s => { try { return typeof s === 'string' && /^[[{]/.test(s) ? JSON.parse(s) : null; } catch (e) { return null; } };
+
 export class Talk {
   constructor(address, frames, others = []) { this.address = address; this.frames = frames; this.others = others; this.used = new Set(); }
 
-  static after(frames, i) {
-    const out = [];
-    for (const [direction, data] of frames.slice(i)) { if (direction === 'out') break; out.push(data); }
+  static after(frames, i, changed = []) {
+    const out = [], ids = changed.filter(([n, a]) => MADE_UP.test(n) || UUID.test(String(a)));
+    const put = (v, name) => {
+      if (Array.isArray(v)) return v.map(x => put(x, name));
+      if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, put(x, k)]));
+      const d = ids.find(([, a]) => a === v);
+      return d && (MADE_UP.test(name) || UUID.test(String(v))) ? d[2] : v;
+    };
+    for (const [direction, data] of frames.slice(i)) {
+      if (direction === 'out') break;
+      const j = ids.length ? parsed(data) : null;
+      out.push(j ? JSON.stringify(put(j, '')) : data);
+    }
     return out;
   }
 
-  static same(a, b) {
-    if (typeof a !== typeof b) return false;
-    if (typeof a !== 'string') return a.length === b.length && a.every((x, i) => x === b[i]);
-    if (a === b) return true;
-    if (!/^[[{]/.test(a)) return false;
-    const flat = s => JSON.stringify(JSON.parse(s), (k, v) => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([p], [q]) => p < q ? -1 : 1)) : v);
-    try { return flat(a) === flat(b); } catch (e) { return false; }
+  // null: another message.
+  static compare(a, b) {
+    if (typeof a !== typeof b) return null;
+    if (typeof a !== 'string') return a.length === b.length && a.every((x, i) => x === b[i]) ? [] : null;
+    if (a === b) return [];
+    const x = parsed(a), y = parsed(b);
+    return x && y ? differences(x, y) : null;
   }
 
   opening() { return Talk.after(this.frames, 0); }
 
   reply(data) {
-    for (const again of [false, true])             // a message sent twice gets its second answer, then the last
-      for (let i = 0; i < this.frames.length; i++)
-        if (this.frames[i][0] === 'out' && (again || !this.used.has(i)) && Talk.same(this.frames[i][1], data)) { this.used.add(i); return Talk.after(this.frames, i + 1); }
-    for (const f of this.others) for (let i = 0; i < f.length; i++) if (f[i][0] === 'out' && Talk.same(f[i][1], data)) return Talk.after(f, i + 1);
-    return null;
+    const look = (frames, fits) => {               // the message that differs least
+      let best = null;
+      for (let i = 0; i < frames.length; i++) {
+        if (frames[i][0] !== 'out' || !fits(i)) continue;
+        const d = Talk.compare(frames[i][1], data);
+        if (d && (!best || d.length < best.d.length)) best = {i, d, frames};
+      }
+      return best;
+    };
+    let got = look(this.frames, i => !this.used.has(i)) || look(this.frames, () => true);  // a message sent twice gets its second answer, then the last
+    if (got) this.used.add(got.i);
+    for (const f of this.others) got ||= look(f, () => true);
+    return got && Talk.after(got.frames, got.i + 1, got.d);
   }
 }

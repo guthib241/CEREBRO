@@ -12,11 +12,22 @@ export class Tab {
   constructor(id, job) {
     this.id = id; this.job = job; this.top = {tabId: id};
     this.url = ''; this.mainFrame = ''; this.parents = new Map(); this.kinds = new Map(); this.contexts = new Map();
-    this.waiting = 0; this.lastBusy = Date.now(); this.loads = 0; this.closed = false;
+    this.ends = new Map(); this.waiting = 0; this.lastBusy = Date.now(); this.loads = 0; this.closed = false;
   }
 
+  // A tab that was made a moment ago, or is just changing to another page, can't be taken over yet: try again.
   async attach() {
-    await chrome.debugger.attach(this.top, '1.3');
+    for (let i = 0; ; i++) {
+      await chrome.debugger.attach(this.top, '1.3');
+      try { return await this.begin(); } catch (e) {
+        if (i >= 20 || !/active page/i.test(e.message)) throw e;
+        await soft(chrome.debugger.detach(this.top));
+        await pause(100);
+      }
+    }
+  }
+
+  async begin() {
     const tree = await send(this.top, 'Page.getFrameTree');
     const note = t => { if (t.frame.parentId) this.parents.set(t.frame.id, t.frame.parentId); (t.childFrames || []).forEach(note); };
     note(tree.frameTree);
@@ -62,7 +73,9 @@ export class Tab {
     }
     if (name === 'Target.detachedFromTarget') {
       this.kinds.delete(e.sessionId);
+      for (const [k, end] of this.ends) if (end.sid === e.sessionId) end();
       for (const k of [...this.contexts.keys()]) if (k.startsWith(e.sessionId + ' ')) this.contexts.delete(k);
+      this.job.event(this, where, name, e);
       return;
     }
     if (name === 'Runtime.executionContextCreated') {
@@ -81,9 +94,12 @@ export class Tab {
     if (name === 'Page.loadEventFired' && !sid) this.loads++;
     if (name === 'Fetch.requestPaused') {
       this.waiting++;
-      this.job.request(this, where, e).catch(err => this.job.trouble(this, where, e, err)).finally(() => { this.waiting--; this.lastBusy = Date.now(); });
+      // When the page or frame that asked goes away, the browser may never answer what we ask about its request.
+      const over = new Promise(end => { end.sid = sid; end.net = e.networkId; this.ends.set(e, end); });
+      Promise.race([over, this.job.request(this, where, e).catch(err => this.job.trouble(this, where, e, err))]).finally(() => { this.ends.delete(e); this.waiting--; this.lastBusy = Date.now(); });
       return;
     }
+    if (name === 'Network.loadingFailed') for (const end of this.ends.values()) if (end.net === e.requestId) end();
     this.job.event(this, where, name, e);
   }
 

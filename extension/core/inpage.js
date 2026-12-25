@@ -286,6 +286,12 @@ export function ownStorage(mark, jar) {
     }});
   }
   const fresh = () => { if (real) try { const s = JSON.parse(read('C|') || 'null'); if (s && s.seq > jar.seq) jar = s; } catch (e) { /* not ours */ } return jar; };
+  try {
+    for (const t of performance.getEntriesByType('navigation')[0].serverTiming || []) if (t.name === 'cbjar') {
+      const j = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(t.description), c => c.charCodeAt(0))));
+      if (j.seq > jar.seq) jar = j;
+    }
+  } catch (e) { /* none */ }
   const host = () => { try { return new URL(self.origin).hostname; } catch (e) { return location.hostname; } }, path = () => /^https?:/.test(location.protocol) ? location.pathname : '/', stamp = () => performance.timeOrigin + performance.now();
   const mine = c => (c.host ? host() === c.domain : host() === c.domain || host().endsWith('.' + c.domain)) && (!c.secure || self.isSecureContext) &&
     (path() === c.path || path().startsWith(c.path.endsWith('/') ? c.path : c.path + '/'));

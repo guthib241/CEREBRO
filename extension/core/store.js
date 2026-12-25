@@ -205,7 +205,7 @@ class Store {
 //   file(sha) -> File or null            readBody(sha, from, to) -> Uint8Array        bodySize(sha)
 //   addPress({page, control, label, changed, state}) -> id          updatePress(id, {...})       presses(page)
 //   addSocket({address, page, protocol}) -> id      addFrame(socket, "in"/"out", text or bytes, ms)      endSocket(id)      sockets(address)
-//   refuse({method, address, reason, page, detail, press, body, contentType})         refused()        wasRefused({method, address, body, contentType})
+//   refuse({method, address, reason, page, detail, status, press, body, contentType})         refused()        wasRefused({method, address, body, contentType})
 //   lose({address, reason, method, page, type, detail})             losses()          foundAgain(address, method)
 //   notSaved()                           what a person should be told: [{address, reason, page, times, held}]
 //   setStorage(state)                    addSecret(value, why)      noteSecrets(requestHeaders, headers, body)
@@ -512,17 +512,18 @@ export class Copy {
   }
 
   // Something the safety rules held back. The same thing twice is listed once, with a count.
-  refuse({method = 'GET', address, reason, page = '', detail = '', press = null, body = null, contentType = ''}) {
+  refuse({method = 'GET', address, reason, page = '', detail = '', status = 0, press = null, body = null, contentType = ''}) {
     address = this.redact(address); page = this.redact(pageName(page)); method = method.toUpperCase();
     const key = canonicalKey(method, address, body && this.redact(withoutPasswords(body, contentType)), contentType);
-    return this.count1('refused', [this.id, key, page, reason], {copy: this.id, method, address, key, page, reason, detail: this.redact(detail), press, time: Date.now(), times: 1});
+    return this.count1('refused', [this.id, key, page, reason], {copy: this.id, method, address, key, page, reason, detail: this.redact(detail), status, press, time: Date.now(), times: 1});
   }
 
   refused() { return this.list('refused'); }
 
+  // The record of it, or null. status: what the page got instead of an answer (0: an error).
   async wasRefused({method = 'GET', address, body = null, contentType = ''}) {
     const key = canonicalKey(method, this.redact(address), body && body.length ? this.redact(withoutPasswords(body, contentType)) : null, contentType);
-    return !!await this.store.step(['refused'], 'readonly', of => ask(of('refused').index('key').count([this.id, key])));
+    return (await this.store.step(['refused'], 'readonly', of => ask(of('refused').index('key').get([this.id, key])))) || null;
   }
 
   // Something that should have been saved and was not. reason: a short plain sentence for the person.

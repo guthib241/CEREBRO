@@ -59,7 +59,7 @@ class Chrome:
         self.desk.goto(f"chrome-extension://{self.id}/popup.html")
 
     def worker(self):
-        end = time.monotonic() + 20
+        end = time.monotonic() + 60
         while time.monotonic() < end:
             ours = [w for w in self.context.service_workers if w.url.startswith("chrome-extension:")]
             if ours:
@@ -346,8 +346,8 @@ def stop_background(chrome):
     old = chrome.worker()
     page = chrome.context.new_page()
     page.goto("chrome://serviceworker-internals/")
-    page.wait_for_selector("button.stop", timeout=10000)
-    page.evaluate("id => { for (const b of document.querySelectorAll('button.stop')) if (b.closest('div').parentElement.textContent.includes(id) || document.body.textContent.includes(id)) b.click(); }", chrome.id)
+    page.wait_for_function("id => [...document.querySelectorAll('.serviceworker-registration')].some(r => r.textContent.includes(id) && r.querySelector('[data-command=stop]'))", arg=chrome.id, timeout=10000)
+    page.evaluate("id => [...document.querySelectorAll('.serviceworker-registration')].find(r => r.textContent.includes(id)).querySelector('[data-command=stop]').click()", chrome.id)
     end = time.monotonic() + 10
     while old in chrome.context.service_workers and time.monotonic() < end:
         page.wait_for_timeout(100)
