@@ -328,7 +328,7 @@ def whole(playwright, chrome, copy, sheet, work, options, log, secrets):
             wrong.append("something was left of a file that could not be read")
     finally:
         other.close()
-    w, n = into_the_program(kept, sheet, work, before, secrets)
+    w, n = into_the_program(playwright, kept, sheet, work, before, options, log, secrets)
     for f, damaged in (("x", None), ("y", None), ("z", 1)):
         folder = work / f"program-{f}"
         try:
@@ -351,8 +351,9 @@ def read_in(chrome, path):
         return readCopy(document.getElementById('file-in').files[0]).catch(e => ({problem: e.message})); }""")
 
 
-def into_the_program(path, sheet, work, counts, secrets):
+def into_the_program(playwright, path, sheet, work, counts, options, log, secrets):
     os.environ["CEREBRO_PRIVATE_DIR"] = str(work / "private")
+    from anysite import replay_core
     from anysite.store import Store
     wrong, folder = [], work / f"{sheet['name']}-program"
     got = read_copy(path, folder)
@@ -366,6 +367,16 @@ def into_the_program(path, sheet, work, counts, secrets):
                 wrong.append(f"the CEREBRO program does not find the page {p['address']}")
         if s.check_bodies(deep=True):
             wrong.append("files are missing or damaged in the CEREBRO program")
+        browser = playwright.chromium.launch(executable_path=BROWSER, headless=True, args=["--no-proxy-server", f"--host-resolver-rules=MAP * 127.0.0.1:{options.port}"])
+        try:
+            context = browser.new_context(**replay_core.context_options(s))
+            replay_core.answer_from_store(context, s)
+            for x in Walker(context, sheet, options.patience, log).look():
+                held = any(x.kind == "state" and x.name.endswith(" > " + t["id"]) and t.get("held_is_fine") for t in sheet["states"])
+                if not x.ok and not held:
+                    wrong.append(f"in the CEREBRO program, {x.kind} {x.name}: {x.why}")
+        finally:
+            browser.close()
     wrong += find_secrets(folder, secrets)
     if got["damaged"]:
         wrong.append(f"the CEREBRO program found {got['damaged']} damaged files")
