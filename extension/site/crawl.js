@@ -512,7 +512,8 @@ async function work(r) {
     why = how === 'stop' ? 'stopped' : r.limit;
     r.finishing = true; news();
     const reason = {pages: 'Not opened: the number of pages you chose was reached.', bytes: 'Not opened: the size you chose was reached.', stopped: 'Not opened: you ended the saving before it was its turn.'}[why];
-    if (reason) for (const j of [...r.all('page', 'todo'), ...r.all('file', 'todo')].slice(0, 2000)) await r.copy.lose({address: j.address, reason, page: j.source, type: j.kind === 'page' ? 'page' : 'other'});
+    const not = [...reason ? [...r.all('page', 'todo'), ...r.all('file', 'todo')] : [], ...[...r.all('page', 'skipped'), ...r.all('file', 'skipped')].filter(j => !/safety check/.test(j.reason))];
+    for (const j of not.slice(0, 2000)) await r.copy.lose({address: j.address, reason: j.state === 'todo' ? reason : j.reason, page: j.source, type: j.kind === 'page' ? 'page' : 'other'});
     await soft(r.copy.update({partial: why}));                              // '', 'pages', 'bytes' or 'stopped': the screens can say later that it is only a part of the site
     try { await finish(); } catch (e) { why = 'problem'; problem = e.message; }
   }
