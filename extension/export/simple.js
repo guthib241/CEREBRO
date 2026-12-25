@@ -5,7 +5,7 @@
 //        folder    name of the folder inside the ZIP            windowId   the window for the tabs in which the pages are shown
 //        told({step, done, total})                              stopper  {stopped: true} ends the work
 //        stages    a Set: the tabs at work, which must be told what the browser says (stage.hear)
-//     -> {pages, files, left: number of things on the "not in this copy" page}
+//     -> {pages, files, left: number of things that are missing from these pages (links that lead elsewhere are not counted)}
 //
 // Every page is shown once more, from the copy alone, so what its scripts load is there. It is then written down as it looks, without the
 // scripts. What its buttons do (tabs, parts that fold out, "load more", slides) is tried out and written down too: _copy/copy.js switches
@@ -24,6 +24,8 @@ import {Stage} from './stage.js';
 const MOST_DATA = 12e6;                            // of what the buttons of one page do, in one file
 const MOST_ANSWERS = 300;                          // pages that only come after pressing something
 const SIGN_IN = /(^|[/_.-])(log|sign)[_-]?(in|on)([/_.?-]|$)|\/auth(enticate)?([/?]|$)|\/sso([/?]|$)/i;
+// Headings on the "not in this copy" page under which nothing is that the saved pages themselves would show.
+const MILD = /^(The page for signing in|Pages the site itself|Linked, but|Links to other|Held back|Buttons that send)/;
 const stopped = () => Object.assign(new Error('Stopped.'), {stopped: true});
 const words = n => typeof n === 'string';
 
@@ -34,6 +36,7 @@ export async function simpleCopy(copy, zip, {folder, windowId, told = () => 0, s
   try {
     for (let i = 0; i < n; i++) {
       const s = new Stage(copy);
+      s.methods = work.methods;
       stages.add(s); all.push(s);
       await s.start(windowId, i ? 0 : (await chrome.tabs.query({windowId}))[0]?.id, !i);
     }
@@ -52,7 +55,7 @@ class Work {
     this.zip = {add: (name, data, how) => { if (stopper.stopped) return Promise.reject(stopped()); return zip.add(folder + '/' + name, data, how); }};
     this.files = new Files(copy, this.zip, this.names);
     this.pages = new Map(); this.answers = new Map(); this.links = new Map(); this.linked = new Map(); this.shapes = new Map(); this.useless = new Map(); this.parts = new Map();
-    this.queue = []; this.done = 0; this.notes = []; this.dead = new Map(); this.asked = new Map();
+    this.queue = []; this.done = 0; this.notes = []; this.dead = new Map(); this.asked = new Map(); this.methods = new Map();
     for (const f of ['index.html', 'not in this copy.html', 'read me first.txt']) this.names.used.add(f);
   }
 
@@ -329,8 +332,8 @@ class Work {
     this.told({step: 'Writing the list of pages', done: this.done, total: this.done});
     const get = async f => (await fetch(chrome.runtime.getURL('export/inside/' + f))).text(), {folder} = this, r = this.copy.record, when = new Date(r.environment?.capture_time || r.created);
     const day = when.toLocaleDateString('en-GB', {day: 'numeric', month: 'long', year: 'numeric'});
-    const pages = [...this.pages.values()].filter(p => p.written && !p.empty), start = pages[0], after = [...this.answers.values()].filter(p => p.written && !p.empty);
-    const rows = await this.notSaved(pages), left = rows.reduce((n, g) => n + g.list.length, 0);
+    const pages = [...this.pages.values()].filter(p => p.written && !p.empty), start = pages[0], from = short(start ? start.address : r.start || ''), after = [...this.answers.values()].filter(p => p.written && !p.empty);
+    const rows = await this.notSaved(pages), left = rows.reduce((n, g) => n + (MILD.test(g.title) ? 0 : g.list.length), 0);
     let room = 25e6;
     const text = p => { const s = (p.words || '').slice(0, Math.min(20000, room)); room -= s.length; return s; };
     await this.zip.add('_copy/copy.js', await get('copy.js'));
@@ -340,12 +343,12 @@ class Work {
     await this.zip.add('index.html', (await get('index.html')).replace(/\{\{(\w+)\}\}/g, (all, k) => ({
       name: html(r.name || folder), day: html(day), count: pages.length === 1 ? 'One page' : pages.length + ' pages', first: start ? html(way('index.html', start.file)) : '#', firstname: start ? html(start.title) : '',
       list: pages.map(line).join('\n'), after: after.length ? `<h2>Seen after pressing something</h2><ul class="list">${after.map(line).join('\n')}</ul>` : '',
-      left: left ? `${left === 1 ? 'One thing was' : left + ' things were'} not saved.` : 'Nothing is known to be missing.', address: html(r.start || '')})[k] ?? all));
+      left: left ? `${left === 1 ? 'One thing is' : left + ' things are'} missing.` : 'Nothing that these pages show is known to be missing.', address: html(from)})[k] ?? all));
     await this.zip.add('not in this copy.html', plain('What is not in this copy', `<p><a href="index.html">All pages of this copy</a></p><h1>What is not in this copy</h1>
-<p>Saved from ${html(short(r.start || ''))} on ${html(day)}.</p>${rows.map(g => `<h2>${html(g.title)}</h2><p>${html(g.what)}</p><ul>${g.list.slice(0, 1000).map(x => `<li><code>${html(shown(x.address))}</code>${x.more ? `<br>${html(x.more)}` : ''}</li>`).join('')}</ul>${g.list.length > 1000 ? `<p>And ${g.list.length - 1000} more.</p>` : ''}`).join('\n') || '<p>Nothing is known to be missing.</p>'}
+<p>Saved from ${html(from)} on ${html(day)}.</p>${rows.map(g => `<h2>${html(g.title)}</h2><p>${html(g.what)}</p><ul>${g.list.slice(0, 1000).map(x => `<li><code>${html(shown(x.address))}</code>${x.more ? `<br>${html(x.more)}` : ''}</li>`).join('')}</ul>${g.list.length > 1000 ? `<p>And ${g.list.length - 1000} more.</p>` : ''}`).join('\n') || '<p>Nothing is known to be missing.</p>'}
 <h2>How this copy differs from the site</h2><ul><li>The site\u2019s own programs do not run here. Tabs, parts that fold out, \u201cload more\u201d and slides work when CEREBRO could try them out. Search boxes, forms and games do not.</li>
 <li>Links to pages that were not saved have a dotted line under them. Pressing one shows its address and does not open the internet.</li><li>To use the site as it was, with everything working, open the copy with \u201cOpen my copy\u201d in CEREBRO.</li></ul>`));
-    await this.zip.add('Read me first.txt', `${r.name || folder}\r\nSaved from ${r.start} on ${day} with CEREBRO.\r\n\r\n1. Unpack this ZIP file first. On Windows: right-click it, then "Extract All". On a Mac: double-click it.\r\n2. Open the unpacked folder and double-click "index.html".\r\n\r\nNo internet is needed. Keep the whole folder together: the pages need the other files in it.\r\n\r\nPages may show your own name or email address, as they did when you saved them. Think of that before you give this copy to somebody.\r\n`);
+    await this.zip.add('Read me first.txt', `${r.name || folder}\r\nSaved from ${from} on ${day} with CEREBRO.\r\n\r\n1. Unpack this ZIP file first. On Windows: right-click it, then "Extract All". On a Mac: double-click it.\r\n2. Open the unpacked folder and double-click "index.html".\r\n\r\nNo internet is needed. Keep the whole folder together: the pages need the other files in it.\r\n\r\nPages may show your own name or email address, as they did when you saved them. Think of that before you give this copy to somebody.\r\n`);
     return {pages: pages.length, files: this.files.count, left};
   }
 
@@ -359,7 +362,10 @@ class Work {
     for (const [address, page] of this.files.missing) put('Pictures and files that are not here', 'A page uses these, but they were not saved.', address, on(page));
     for (const p of pages) if (p.status >= 400) put('Pages the site itself did not have', 'The site answered with an error. What it showed is in the copy.', p.address, 'Its answer was ' + p.status + '.');
     const held = new Set(said.filter(x => x.held).map(x => x.address)), site = a => new URL(a).hostname.split('.').slice(-2).join('.'), here = new Set(pages.map(p => site(p.address)));
-    for (const [address, page] of this.asked) if (web(address) && !held.has(address)) put('Behind buttons', 'Pressing a button on a page asks the site for these. They were not saved, or CEREBRO did not ask for them because that might change something on the site.', address, on(page));
+    for (const [address, page] of this.asked) if (web(address) && !held.has(address)) {
+      if (/^(GET|HEAD)$/.test(this.methods.get(address) || 'GET')) put('Behind buttons', 'Pressing a button on a page asks the site for these. They were not saved.', address, on(page));
+      else put('Buttons that send something', 'Pressing these buttons sends something to the site, which might change something there. What comes back is not in this copy, so they do nothing here.', address, on(page));
+    }
     for (const [address, page] of this.dead) if (web(address) && !this.asked.has(address)) {
       if (here.has(site(address))) put('Linked, but not saved', 'Pages of this copy link to these. They were not saved.', address, on(page));
       else put('Links to other sites', 'These belong to other sites, so they were not saved.', address, on(page));

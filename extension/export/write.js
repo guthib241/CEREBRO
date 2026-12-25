@@ -202,7 +202,7 @@ const harmless = s => s.replace(/<script\b[\s\S]*?(<\/script\s*>|\/>|$)/gi, '').
 
 // ---------------------------------------------------------------- pages
 // An address as people may read it: without the values that open a door for whoever has the link.
-export const shown = address => String(address).replace(/([?&#](?:[\w.%-]*(?:token|signature|secret|passw|credential|session|api[-_]?key|hmac|ticket|auth(?!or))[\w.%-]*|sig|sid|nonce|key-pair-id)=)[^&#]+/gi, '$1...');
+export const shown = address => String(address).replace(/([?&#](?:[\w.%-]*(?:token|signature|secret|passw|credential|session|api[-_]?key|hmac|ticket|auth(?!or))[\w.%-]*|[\w-]*nonce|sig|sid|key-pair-id)=)[^&#]+/gi, '$1...');
 export const html = s => String(s).replace(/[&<>"\u00a0]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', '\u00a0': '&nbsp;'})[c]);
 const VOID = /^(area|br|col|embed|hr|img|input|source|track|wbr|link|meta)$/, NO_CHILDREN = /^(area|br|col|embed|hr|img|input|source|track|wbr|link|meta|iframe|canvas|object|applet)$/;
 const LEFT_OUT = /^(on.*|integrity|crossorigin|nonce|ping|srcdoc|sandbox|csp|allow|is|action|formaction|method|formmethod|formtarget|target|http-equiv|referrerpolicy|attributionsrc|fetchpriority|imagesrcset|imagesizes|background|dynsrc|lowsrc|longdesc|manifest|profile|cite|codebase|archive|classid|data-cb-.*)$/i;

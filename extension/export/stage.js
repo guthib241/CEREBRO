@@ -5,7 +5,7 @@
 //                                 -> {ok, url}
 //   await s.snap() -> snapshot    see look.js; the pages in its frames are in their nodes as "f"
 //   await s.press(path, kind, value) -> {moved: null or {address, answer}, lost: address or ''}
-//   await s.end()
+//   await s.end()                 s.methods: address -> how a button asked for something that is not in the copy
 import {fromBase64, sha256Fast} from '../core/bytes.js';
 import {inject} from '../core/inpage.js';
 import {Replay} from '../core/replay.js';
@@ -17,7 +17,7 @@ const LOOK = `(${looker})()`;
 export class Stage extends Replay {
   constructor(copy) {
     super({copy, nearest: true});
-    this.worlds = new Map(); this.arriving = false; this.answer = null; this.moved = null; this.trail = []; this.firstJar = null; this.held = null;
+    this.worlds = new Map(); this.arriving = false; this.answer = null; this.moved = null; this.trail = []; this.firstJar = null; this.held = null; this.methods = new Map();
   }
 
   get pageScript() { return this.before + inject(onStage) + this.storageScript() + this.after; }
@@ -200,6 +200,8 @@ export class Stage extends Replay {
     if (!await this.look(f, `__cbLook.press(${JSON.stringify(at)}, ${JSON.stringify(kind)}, ${JSON.stringify(value)})`)) return null;
     await this.settle(130, 5000);
     const lost = this.trail.find(t => ['missing', 'held', 'failed'].includes(t.where) && ['data', 'page', 'connection'].includes(t.what));
+    if (lost) this.methods.set(lost.address, lost.method);
+    if (this.moved && this.moved.lost) this.methods.set(this.moved.address, 'POST');
     return {moved: this.moved, lost: this.moved && this.moved.lost ? this.moved.address : lost ? lost.address : ''};
   }
 
