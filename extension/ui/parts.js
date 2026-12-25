@@ -27,7 +27,11 @@ export const core = {
   finish: () => ask('core.finish'), pause: () => ask('core.pause'), forget: () => ask('core.forget'), close: () => ask('core.close'),
   open: (copy, own) => ask('core.open', {copy, window: own}),
   copies: () => ask('core.copies'), remove: copy => ask('core.delete', {copy}), rename: (copy, name) => ask('core.rename', {copy, name}),
-  notSaved: copy => ask('core.notSaved', {copy}),
+  // With the pages that were found and never had their turn, because a paused saving was called finished: nobody else puts those on the list.
+  async notSaved(copy) {
+    const got = await ask('core.notSaved', {copy}), more = await ask('ui.waiting', {copy}).catch(() => null), there = new Set(got.list.map(x => x.address));
+    return {...got, list: [...got.list, ...(more ? more.list : []).filter(x => !there.has(x.address))]};
+  },
   // {copy: {picture, waiting: pages that were found and not saved, set: what was chosen for a whole site, opened: pages it has had}}
   extras: copies => ask('ui.extras', {copies}),
 };

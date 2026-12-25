@@ -13,6 +13,8 @@ The parts:
   linked     this page and the pages it links to, then one click further; a limit that is reached, and the rest after that
   restart    the browser is closed in the middle of a whole site, started again, and the saving is carried on
   signed-out the website signs the person out in the middle; they sign in again and carry on
+  big        a site with thousands of pages and no limit: the panel asks before it goes on
+  one-file   a copy as one file for CEREBRO, deleted, and added again from that file
   stopped    the tab is closed in the middle, the computer is full, a page that never opens, pages that may not be touched
 
 Options: --extension FOLDER (another one than extension/), --port N (uses N and N+1), --shots FOLDER (a picture of every screen), --talk, --patience SECONDS, --keep
@@ -39,7 +41,7 @@ from sites.server import Ground  # noqa: E402
 
 EXT = HERE.parent / "extension"
 TECHNICAL = r"debug|request|origin|cache|service worker|script|server|\bURL\b|HTTP|cookie|token|\bAPI\b|\bHTML\b|\bZIP\b|\bcrawl|domain|session|storage|undefined|null|NaN|\[object|\$\d"
-PARTS = ["words", "screens", "page", "look", "site", "linked", "restart", "signed-out", "stopped"]
+PARTS = ["words", "screens", "page", "look", "site", "linked", "restart", "signed-out", "big", "one-file", "stopped"]
 
 
 class Panel:
@@ -321,6 +323,8 @@ def page(playwright, name, work, options, log):
         if "Rivers" not in p.words() or "plain.test" not in p.words():
             wrong.append(f"the panel does not say which page this is about: {p.words()[:200]}")
         p.shot("real-home")
+        if not j.chrome.worker().evaluate("() => chrome.sidePanel.getPanelBehavior()")["openPanelOnActionClick"]:
+            wrong.append("the button in the browser does not open the side panel")
         p.press("Save this page")
         p.wait("working", 20)
         p.shot("real-saving-page")
@@ -389,7 +393,16 @@ def look(playwright, name, work, options, log):
     with Journey(playwright, work, options, "spa", "http://spa.test/") as j:
         p = j.panel
         j.welcome()
-        p.press("Save while I look around")
+        # With the keyboard alone.
+        p.page.evaluate("() => { document.activeElement.blur(); scrollTo(0, 0); }")
+        for _ in range(30):
+            p.page.keyboard.press("Tab")
+            if p.page.evaluate("() => document.activeElement.id") == "look":
+                break
+        else:
+            wrong.append("the Tab key never gets to \"Save while I look around\"")
+            p.page.focus("#look")
+        p.page.keyboard.press("Enter")
         p.wait("working", 20)
         j.tab.wait_for_function("() => document.body && document.body.innerText.includes('Poetry')")
         p.shot("real-look")
@@ -598,8 +611,8 @@ def signed_out(playwright, name, work, options, log):
 class Gone:
     """A website that is switched off a moment later."""
 
-    def __init__(self, port):
-        self.on = True
+    def __init__(self, port, links=0):
+        self.on, self.links = True, links
 
         class H(BaseHTTPRequestHandler):
             def do_GET(h):
@@ -615,12 +628,90 @@ class Gone:
         h.send_response(200)
         h.send_header("Content-Type", "text/html")
         h.end_headers()
-        h.wfile.write(b"<!doctype html><title>Here for a moment</title><p>Hello")
+        h.wfile.write(b"<!doctype html><title>Here for a moment</title><p>Hello" + (b"".join(b"<a href='/page/%d'>Page %d</a> " % (i, i) for i in range(self.links)) if h.path == "/" else b""))
 
     def stop(self):
         self.on = False
         self.server.shutdown()
         self.server.server_close()
+
+
+def big(playwright, name, work, options, log):
+    wrong = []
+    with Journey(playwright, work, options, "plain", "http://plain.test/about") as j:
+        p = j.panel
+        j.welcome()
+        if not p.page.locator("#save-site").is_enabled():
+            return [], ["whole-site saving is not there yet"]
+        many = Gone(options.port + 1, links=2500)
+        j.tab.goto(f"http://127.0.0.1:{options.port + 1}/")
+        p.page.get_by_text("Here for a moment").wait_for(timeout=10000)
+        p.page.select_option("#limit-pages", label="No limit")
+        p.press("Save the whole site")
+        p.wait("big", 120)
+        p.page.wait_for_timeout(500)
+        p.shot("real-big")
+        log("  " + " | ".join(p.words().split("\n")))
+        # Closed and opened again, it still asks.
+        p.page.close()
+        p = j.panel = Panel(j.chrome, options.shots, j.number)
+        p.wait("big", 20)
+        p.press("Finish with what I have")
+        p.wait("done", 120)
+        p.page.wait_for_timeout(500)
+        p.shot("real-big-done")
+        if "more pages were found" in p.words() or "Saved a part of the site" not in p.words():
+            wrong.append(f"the end does not say that it is only a part: {p.words()[:300]}")
+        if "Not reached" not in p.words() or "Nothing is missing" in p.words():
+            wrong.append("the pages that were found and not saved are not on the list")
+        many.stop()
+        wrong += p.errors
+    return wrong, []
+
+
+def one_file(playwright, name, work, options, log):
+    wrong = []
+    with Journey(playwright, work, options, "plain", "http://plain.test/lessons/2") as j:
+        p = j.panel
+        j.welcome()
+        p.press("Save this page")
+        p.wait("done", 90)
+        p.press("My copies")
+        p.wait("copies")
+        button = p.page.get_by_role("button", name="Download: ")
+        if not button.is_enabled():
+            return [], ["files to take along are not there yet; the button can't be pressed"]
+        button.click()
+        p.press("As one file for CEREBRO")
+        p.page.get_by_role("button", name="Show the file").wait_for(timeout=120000)
+        p.shot("real-one-file")
+        file = work / "lesson.cerebro"
+        shutil.copy(p.page.evaluate("() => chrome.runtime.sendMessage({what: 'export.state'})")["last"]["file"], file)
+        p.press("Delete: ")
+        p.press("Delete it")
+        p.page.get_by_text("No copies yet").wait_for(timeout=15000)
+        p.page.set_input_files("#file", str(file))
+        p.page.get_by_text("Added: Mountains").wait_for(timeout=60000)
+        p.shot("real-added")
+        j.ground.stop()
+        with Tripwire(options.port) as wire:
+            p.press("Open: Mountains")
+            p.wait("open")
+            page = j.chrome.page_of(j.chrome.ask("state")["tabs"][0], j.tab)
+            page.wait_for_function("() => document.body && document.body.innerText.includes('folding rock')", timeout=options.patience * 1000)
+            p.press("Close the copy")
+            p.wait("home")
+            if wire.asked:
+                wrong.append(f"the site was asked while the copy was open: {wire.asked[:3]}")
+        file = work / "holiday.cerebro"
+        file.write_bytes(b"this is not a copy")
+        p.press("My copies")
+        p.page.set_input_files("#file", str(file))
+        p.page.locator("#trouble").wait_for(state="visible", timeout=20000)
+        p.shot("real-wrong-file")
+        log("  a wrong file: " + p.page.locator("#trouble-text").inner_text())
+        wrong += p.errors
+    return wrong, []
 
 
 def stopped(playwright, name, work, options, log):

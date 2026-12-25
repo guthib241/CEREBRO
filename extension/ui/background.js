@@ -49,6 +49,10 @@ const messages = {
   },
   // A paused copy that the person calls finished.
   'ui.keep': async m => { const copy = await (await openStore()).copy(m.copy), left = await copy.clean({final: true}); await copy.update({state: 'done'}); return {left}; },
+  'ui.waiting': async m => {
+    const copy = await (await openStore()).copy(m.copy), of = (await copy.notes('site-page')).map(n => n.value).filter(j => ['todo', 'taken'].includes(j.state));
+    return {list: of.slice(0, 5000).map(j => ({address: j.address, page: j.source, reason: 'Not opened: you ended the saving before it was its turn.', times: 1, held: false}))};
+  },
   'ui.extras': async m => {
     const store = await openStore(), out = {};
     for (const id of m.copies) {

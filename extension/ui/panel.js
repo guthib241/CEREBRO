@@ -238,7 +238,7 @@ function drawCopies() {
         !paused && button('update', 'copy_update', press(() => again(c)), {title: t('updating_hint')}),
         button('rename', 'copy_rename', () => { asking = mine === 'rename' ? null : {id: c.id, what: 'rename'}; draw(); document.querySelector('[data-key="newname"]')?.select(); }, {disabled: busy, 'aria-expanded': String(mine === 'rename')}),
         button('delete', 'copy_delete', () => { asking = mine === 'delete' ? null : {id: c.id, what: 'delete'}; draw(); document.querySelector('[data-key="no"]')?.focus(); }, {'aria-expanded': String(mine === 'delete')}),
-        c.counts.losses + c.counts.refused > 0 && button('missing', 'copy_missing', press(async () => { await learnMissing(c.id); place = 'missing'; }), {disabled: busy})),
+        c.counts.losses + c.counts.refused + waiting(c) > 0 && button('missing', 'copy_missing', press(async () => { await learnMissing(c.id); place = 'missing'; }), {disabled: busy})),
       mine === 'folder' && make('div', {class: 'ask'},
         make('button', {class: 'big second', 'data-key': 'simple', on: {click: press(() => download(c.id))}}, make('b', {}, t('folder')), make('small', {}, t('folder_hint'))),
         make('button', {class: 'big second', 'data-key': 'full', on: {click: press(() => download(c.id, true))}}, make('b', {}, t('one_file')), make('small', {}, t('one_file_hint')))),
