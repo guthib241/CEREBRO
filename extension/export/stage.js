@@ -93,6 +93,8 @@ export class Stage extends Replay {
     if (!r || r.errorText && r.errorText !== 'net::ERR_ABORTED') { this.arriving = false; return {ok: false, url: address}; }
     while (!this.tab.closed && Date.now() < end && this.tab.loads === before) await pause(25);
     await this.settle(250, 12000);
+    await this.tab.everywhere('self.__cbFreeze && __cbFreeze()', 2500);
+    await this.settle(100, 3000);
     this.arriving = false;
     return {ok: !this.tab.closed && web(this.tab.url), url: this.tab.url};
   }
@@ -141,8 +143,6 @@ export class Stage extends Replay {
     }
     return false;
   }
-
-  freeze() { return this.tab.everywhere('self.__cbFreeze && __cbFreeze()'); }
 
   async through(most = 15000) {
     const got = await Promise.all(this.frames().map(f => this.look(f, `__cbLook.through(${most})`, most + 1000)));

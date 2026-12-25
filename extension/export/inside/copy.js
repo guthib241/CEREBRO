@@ -120,7 +120,7 @@
       if (!n.getAttribute || n.tagName === 'SELECT') continue;
       if (n.getAttribute('data-cb-away') !== null) { e.preventDefault(); return say('This page is not in the copy:', n.getAttribute('data-cb-away')); }
       if (n.getAttribute('data-cb-n') !== null) {
-        if (n.tagName !== 'INPUT' && n.tagName !== 'SUMMARY' || /^(submit|image)$/.test(n.type)) e.preventDefault();
+        if (n.tagName !== 'INPUT' || /^(submit|image)$/.test(n.type)) e.preventDefault();
         return act(n);
       }
       if (n.tagName === 'A' && n.getAttribute('href')) { if (n.getAttribute('href') === '#') e.preventDefault(); return; }

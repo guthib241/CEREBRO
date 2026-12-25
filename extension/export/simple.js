@@ -15,6 +15,7 @@
 //   files/pictures, styles, fonts, films and sound, documents     _copy/                     our own small script and styles
 import {canonicalKey, pageName} from '../core/key.js';
 import {one, pause, web} from '../core/tab.js';
+import {toBase64} from '../core/bytes.js';
 import {sha256Fast, utf8} from '../core/bytes.js';
 import {explore, at as nodeAt} from './states.js';
 import {attributesOf, Files, html, inner, Names, plainName, way, write} from './write.js';
@@ -51,7 +52,7 @@ class Work {
     this.zip = {add: (name, data, how) => { if (stopper.stopped) return Promise.reject(stopped()); return zip.add(folder + '/' + name, data, how); }};
     this.files = new Files(copy, this.zip, this.names);
     this.pages = new Map(); this.answers = new Map(); this.links = new Map(); this.linked = new Map(); this.shapes = new Map(); this.useless = new Map(); this.parts = new Map();
-    this.queue = []; this.done = 0; this.notes = []; this.dead = new Map();
+    this.queue = []; this.done = 0; this.notes = []; this.dead = new Map(); this.asked = new Map();
     for (const f of ['index.html', 'not in this copy.html', 'read me first.txt']) this.names.used.add(f);
   }
 
@@ -131,7 +132,7 @@ class Work {
     if (this.stopper.stopped) throw stopped();
     if (found.unfinished > 0) this.lost(page.address, 'This page has so many buttons that not all of them were tried. Some of them do nothing in this copy.');
     for (const t of trail) if (t.where === 'missing' && t.what !== 'quiet') this.lost(t.address, {page: 'Part of a page that was not saved.', picture: 'A picture that was not saved.', data: 'Something the page loads by itself. It was not saved.', connection: 'A live connection. It was not saved.'}[t.what] || 'A file that was not saved.', page.address);
-    page.title = found.base.title || page.title; page.words = wordsOf(found.base);
+    page.title = found.base.title || page.title; page.words = wordsOf(found);
     await this.put(page, found);
   }
 
@@ -165,7 +166,7 @@ class Work {
     if (!this.answers.has(name)) {
       if (this.answers.size >= MOST_ANSWERS) return {away: address};
       const from = this.pages.get(pageName(address)), title = (/<title[^>]*>([^<]*)/i.exec(new TextDecoder().decode(answer.bytes.subarray(0, 20000))) || [])[1]?.trim() || (from ? from.title : 'Page');
-      const {toBase64} = await import('../core/bytes.js'), page = {address: pageName(address), title, file: this.names.take('pages/', plainName(title) || 'page', 'html'), answer: {...answer, bytes: undefined, b64: toBase64(answer.bytes)}, after: true};
+      const page = {address: pageName(address), title, file: this.names.take('pages/', plainName(title) || 'page', 'html'), answer: {...answer, bytes: undefined, b64: toBase64(answer.bytes)}, after: true};
       this.answers.set(name, page); this.queue.push(page);
     }
     return {page: this.answers.get(name)};
@@ -190,7 +191,7 @@ class Work {
       if (typeof to === 'number') continue;
       const end = to.lost !== undefined ? {away: to.lost} : await this.target(to);
       ways[i] = end.page || end.path ? {file: end.page ? end.page.file : end.path} : {lost: end.away};
-      if (end.away && !(end.away in this.dead)) this.dead.set(end.away, page.address);
+      if (end.away && !this.asked.has(end.away)) this.asked.set(end.away, page.address);
     }
 
     const need = {urls: new Map(), css: new Map(), made: new Map(), shapes: new Map(), links: new Set()}, out = {text: ''};
@@ -266,7 +267,9 @@ class Work {
         if (!view) { const r = plans.flatMap(({set}, g) => set.roots.flatMap((x, i) => x.path === at ? [`${g}.${i}`] : [])); if (r.length) out['data-cb-r'] = r.join(' '); }
         for (const [g, {set, buttons}] of plans.entries()) if (buttons.has(at) && (!view || view[0] === g)) {
           const state = view ? view[1] : 0;
-          if (![...set.go.keys()].some(k => (k === at || k.startsWith(at + '=')) && set.keys[state].has(k))) continue;
+          // A place that is written anew for each state has the buttons of that state; everywhere else they are the same ones all the time.
+          const anew = view || set.roots.some(r => r.kind !== 'a' && at !== r.path && (r.path === '' || at.startsWith(r.path + '/')));
+          if (anew && ![...set.go.keys()].some(k => (k === at || k.startsWith(at + '=')) && set.keys[state].has(k))) continue;
           if (view || !out['data-cb-n'] || set.roots.length) out['data-cb-n'] = `${g}.${buttons.get(at)}`;
         }
         return out;
@@ -332,9 +335,10 @@ class Work {
     for (const x of said.filter(x => !x.held)) put('Could not be saved', 'CEREBRO tried, and it did not work.', x.address, x.reason + (x.page ? ' ' + on(x.page) : ''));
     for (const [address, page] of this.files.missing) put('Pictures and files that are not here', 'A page uses these, but they were not saved.', address, on(page));
     for (const p of pages) if (p.status >= 400) put('Pages the site itself did not have', 'The site answered with an error. What it showed is in the copy.', p.address, 'Its answer was ' + p.status + '.');
-    const site = new Set(pages.map(p => new URL(p.address).hostname));
-    for (const [address, page] of this.dead) if (web(address)) {
-      if (site.has(new URL(address).hostname)) put('Linked, but not saved', 'Pages of this site link to these, or a button asked for them. They were not saved.', address, on(page));
+    const held = new Set(said.filter(x => x.held).map(x => x.address)), site = a => new URL(a).hostname.split('.').slice(-2).join('.'), here = new Set(pages.map(p => site(p.address)));
+    for (const [address, page] of this.asked) if (web(address) && !held.has(address)) put('Behind buttons', 'Pressing a button on a page asks the site for these. They were not saved, or CEREBRO did not ask for them because that might change something on the site.', address, on(page));
+    for (const [address, page] of this.dead) if (web(address) && !this.asked.has(address)) {
+      if (here.has(site(address))) put('Linked, but not saved', 'Pages of this copy link to these. They were not saved.', address, on(page));
       else put('Links to other sites', 'These belong to other sites, so they were not saved.', address, on(page));
     }
     for (const x of said.filter(x => x.held)) put('Held back, to be safe', 'These might have changed something on the site, so CEREBRO did not send them. Usually nothing is missing because of it.', x.address, x.reason);
@@ -364,7 +368,26 @@ function hrefs(snap) {
 }
 
 const passwordBox = n => !words(n) && !n.h && (n.t === 'input' && n.a.type === 'password' || n.c.some(passwordBox) || !!n.s && n.s.some(passwordBox));
-const wordsOf = snap => { let s = snap.words || ''; const go = n => { if (words(n)) return; if (n.f) s += '\n' + wordsOf(n.f); n.c.forEach(go); }; go(snap.root); return s.replace(/\s+/g, ' ').trim(); };
+
+// All words of a page, also those behind its buttons, for the search.
+const INLINE = /^(a|b|i|em|strong|span|u|s|small|mark|sub|sup|code|abbr|cite|q|font|wbr)$/;
+function wordsOf({base, sets}) {
+  const lines = new Set();
+  let line = '';
+  const end = () => { const s = line.replace(/\s+/g, ' ').trim(); line = ''; if (s) lines.add(s); };
+  const go = n => {
+    if (words(n)) { line += n; return; }
+    if (/^(style|head|svg|option)$/.test(n.t)) return;
+    if (!INLINE.test(n.t)) end();
+    if (n.s) n.s.forEach(go);
+    if (n.f) go(n.f.root);
+    n.c.forEach(go);
+    if (!INLINE.test(n.t)) end();
+  };
+  go(base.root); end();
+  for (const set of sets) for (const snap of set.states.slice(1)) for (const r of set.roots) { const n = r.kind !== 'a' && nodeAt(snap.root, r.path); if (n) { go(n); end(); } }
+  return [...lines].join(' \u00b7 ');
+}
 
 // Elements that the site made up. They have no meaning without its scripts, and some styles hide them for that reason.
 function own(n, out = new Set()) { if (!words(n)) { if (n.t.includes('-') && !n.n) out.add(n.t); n.c.forEach(c => own(c, out)); if (n.s) n.s.forEach(c => own(c, out)); } return out; }

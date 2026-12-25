@@ -92,7 +92,6 @@ export async function explore(stage, reload, {until = Date.now() + 40000, skip =
 
   // What changes without anybody pressing anything is left out of everything that follows.
   const notice = other => { for (const r of differences(snap.root, other.root, still)) { const [p, k] = r.split('|'); if (k !== 'a' || p) still.add(p); } };
-  await stage.freeze();
   await new Promise(r => setTimeout(r, 380));
   notice(await stage.snap());
   // A place inside a restless one is restless too, but the page as a whole never is.
@@ -126,7 +125,6 @@ export async function explore(stage, reload, {until = Date.now() + 40000, skip =
       if (steps && steps.length > 6) steps = null;             // quicker from the beginning
       if (!steps) {
         if (!await reload()) return false;
-        await stage.freeze();
         here = await look();
         if (here !== S0 && !i) { notice(here.snap); here = await look(); }
         if (here !== S0) { here = null; continue; }                      // it does not open the same way twice

@@ -66,9 +66,9 @@ class Exporter(Chrome):
             raise RuntimeError(f"export {what}: {now['problem'] or 'nothing came of it'}")
         return Path(now["last"]["file"]), now["last"]
 
-    def left_behind(self):
+    def left_behind(self, before):
         """Windows, tabs and half-made files that should be gone."""
-        out = [f"a tab was left open: {u}" for u in self.tabs().values() if ".test" in u]
+        out = [f"a tab was left open: {u}" for t, u in self.tabs().items() if t not in before]
         n = self.desk.evaluate("""async () => { let n = 0; const root = await navigator.storage.getDirectory();
             for (const f of ['downloads', 'parts']) try { for await (const x of (await root.getDirectoryHandle(f)).keys()) n++; } catch (e) { /* not there */ } return n; }""")
         return out + ([f"{n} half-made files were left in the browser"] if n else [])
@@ -128,11 +128,11 @@ class Reader(Walker):
         for k in ("press", "opens"):               # links have another address here
             m = re.fullmatch(r"(.*)a\[href(\$?)='([^']*)'\](.*)", step.get(k, ""))
             if m:
-                here = next(a for a, f in self.files.items() if page.url.endswith(f.rsplit("/", 1)[-1]) or unquote(page.url).endswith(f))
-                to = next((f for a, f in self.files.items() if (a.endswith(m[3]) if m[2] else a == urljoin(here, m[3]))), None)
+                here = next(a for a, f in self.files.items() if unquote(page.url.split("#")[0]).endswith("/" + f))
+                to = [Path(f).name for a, f in self.files.items() if (a.endswith(m[3]) if m[2] else a == urljoin(here, m[3]))]
                 if not to:
                     raise Error(f"no page for the link {m[3]}")
-                page.evaluate("f => document.querySelectorAll('a[href]').forEach(a => { if (decodeURIComponent(a.href.split('#')[0]).endsWith(f)) a.dataset.wanted = 1; })", to)
+                page.evaluate("all => document.querySelectorAll('a[href]').forEach(a => { if (all.includes(decodeURIComponent(a.href.split('#')[0].split('/').pop()))) a.dataset.wanted = 1; })", to)
                 step[k] = f"{m[1]}a[data-wanted]{m[4]}"
         if "opens" in step:
             step["press"] = step.pop("opens")
@@ -194,7 +194,9 @@ def simple(playwright, chrome, copy, sheet, work, options, log, secrets):
             page.screenshot(path=str(work / f"{sheet['name']}-index.png"))
         page.close()
 
-        # the answer sheet
+        # the answer sheet; the addresses of pictures are different here, so only whether they show counts
+        sheet = json.loads(json.dumps(sheet).replace("i.src === new URL(i.dataset.src, location).href", "i.naturalWidth > 0"))
+        w.sheet = sheet
         pages = {p["address"]: p for p in sheet["pages"]}
         for x in w.look():
             address = x.name.split(" > ")[0]
@@ -340,6 +342,9 @@ def a_site(playwright, name, work, options, log):
     site.reset()
     chrome = Exporter(playwright, work, options.port)
     wrong, notes = [], []
+    if options.talk:
+        for worker in chrome.context.service_workers:
+            worker.on("console", lambda m: log("  background: " + m.text))
     try:
         copy = save(chrome, sheet, options, log)
         door = sheet["sign_in"]
@@ -347,10 +352,11 @@ def a_site(playwright, name, work, options, log):
         if door and len(secrets) < 2:
             wrong.append("the check does not know the sign-in values it has to look for")
         ground.stop()
+        tabs = chrome.tabs()
         with Tripwire(options.port) as wire:
             w, n = simple(playwright, chrome, copy, sheet, work, options, log, secrets)
             wrong, notes = wrong + w, notes + n
-            wrong += chrome.left_behind()
+            wrong += chrome.left_behind(tabs)
             if not options.simple:
                 w, n = whole(playwright, chrome, copy, sheet, work, options, log, secrets)
                 wrong, notes = wrong + w, notes + n

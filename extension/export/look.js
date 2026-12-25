@@ -13,14 +13,19 @@ export function onStage() {
   const attach = Element.prototype.attachShadow;               // a closed component can be read too
   Element.prototype.attachShadow = function attachShadow(o) { return attach.call(this, {...o, mode: 'open'}); };
   // Clocks, adverts and slides that move on by themselves stand still while the page is looked at.
-  const every = self.setInterval, slow = new Set();
-  self.setInterval = function setInterval(f, ms, ...a) { const id = every.call(self, f, ms, ...a); if (ms >= 300) slow.add(id); return id; };
-  Object.defineProperty(self, '__cbFreeze', {value: () => { slow.forEach(id => clearInterval(id)); slow.clear(); }});
+  // A clock may strike once first, or there would be no time on it.
+  const every = self.setInterval, slow = new Map(), born = performance.now();
+  self.setInterval = function setInterval(f, ms, ...a) { const id = every.call(self, f, ms, ...a); if (ms >= 300) slow.set(id, performance.now() + Number(ms)); return id; };
+  Object.defineProperty(self, '__cbFreeze', {value: async () => {
+    const wait = Math.max(0, ...[...slow.values()].filter(t => t < born + 4000).map(t => t - performance.now()).filter(t => t < 1100));
+    if (wait > 0) await new Promise(r => setTimeout(r, wait + 20));
+    slow.forEach((t, id) => clearInterval(id)); slow.clear();
+  }});
 }
 
 // In a world of our own beside the page's scripts, which can not change anything here.
 //
-//   __cbLook.snap() -> text   the page as it is now: {url, base, standard, root: node, words}
+//   __cbLook.snap() -> text   the page as it is now: {url, base, title, standard, sheets, root: node}
 //        node: a text, or {t: tag, a: attributes, c: [children], s: [children of its shadow], n: 'svg' or 'math', h: 1 (not shown at all),
 //                          k: a control {kind: 'press', 'choose', 'hover' or 'link', label, options, last: 1 (try it after the others)},
 //                          m: 1 (a window in front of everything), css, now (address of the picture shown), data (its bytes as an address),
@@ -132,8 +137,7 @@ export function looker() {
     blobs = [];
     const root = node(document.documentElement, false, false);
     await Promise.all(blobs.map(async ([n, e]) => { n.data = await inside(e.src).catch(() => '') || drawn(e); }));
-    return JSON.stringify({url: location.href, base: document.baseURI, title: document.title, standard: document.compatMode === 'CSS1Compat', sheets: [...document.adoptedStyleSheets || []].map(rules).filter(Boolean), root,
-      words: (document.body && document.body.innerText || '').slice(0, 200000)});
+    return JSON.stringify({url: location.href, base: document.baseURI, title: document.title, standard: document.compatMode === 'CSS1Compat', sheets: [...document.adoptedStyleSheets || []].map(rules).filter(Boolean), root});
   };
 
   const fire = (e, type, Kind, more) => e.dispatchEvent(new Kind(type, {bubbles: !/enter|leave/.test(type), cancelable: true, composed: true, view: window, button: 0, detail: 1, ...more}));
