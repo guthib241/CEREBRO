@@ -7,9 +7,10 @@
 //       set        limits, see LIMITS
 //       offer(address, source, how)          an address was found                leave(label, why, times)     something was not tried
 //       pulse()    called between two steps; it throws when everything must stop
+//       spoiled(addresses, press)            a press led to "please sign in" or "come back later" instead of a page: that must not stay in the copy
 //   const trouble = await look.open()        open the page -> null, or {kind, why} as whatIsWrong gives it. Throws NotAPage.
 //   await look.everything()                  the rest of what is said above
-//   look.found                               {title, links, ...}: what stands on the page
+//   look.found                               {title, links, ...}: what stands on the page            look.since    when it was opened last
 //   await leaveTab(capture, tab)             away from a page without its sending anything
 //
 // Every press is written down in the copy with what it changed, so that it can be done again:
@@ -243,8 +244,8 @@ export async function leaveTab(capture, tab) {
 // ---------------------------------------------------------------- one page
 
 export class Reveal {
-  constructor({capture, gate, tab, address, how = 'link', from = '', shared = newShared(), set = {}, offer = () => 0, leave = () => 0, pulse = () => 0}) {
-    Object.assign(this, {capture, gate, tab, address, how, from, shared, offer, leave, pulse, set: {...LIMITS, ...set}});
+  constructor({capture, gate, tab, address, how = 'link', from = '', shared = newShared(), set = {}, offer = () => 0, leave = () => 0, pulse = () => 0, spoiled = () => 0}) {
+    Object.assign(this, {capture, gate, tab, address, how, from, shared, offer, leave, pulse, spoiled, set: {...LIMITS, ...set}});
     this.state = []; this.places = new Set(); this.texts = new Set(); this.known = new Set(); this.rest = new Map();
     this.opened = this.presses = this.hovers = this.appLinks = 0; this.restless = this.scrolled = this.moreLinks = false; this.end = 0; this.why = ''; this.found = null;
   }
@@ -293,6 +294,7 @@ export class Reveal {
     await leaveTab(capture, tab);
     this.gate.kept.delete(page);
     const loads = tab.loads;
+    this.since = Date.now();
     let got = await capture.open(tab, this.address, {how: this.how, came_from: this.from, quiet: 400, most: this.restless ? 5000 : 15000});
     if (!got.ok && !tab.closed && web(tab.url) && tab.loads === loads) got = {...got, ok: await capture.settled(tab, {quiet: 400, most: 45000, after: loads})};       // slow, not restless
     if (tab.closed) throw new Error('The tab was closed.');
@@ -396,7 +398,9 @@ export class Reveal {
     const asks = [...(this.capture.loads.get(pageName(this.address)) || new Map()).values()].some(run => run.some(x => x.body || x.address.includes('?') && pageName(x.address) !== pageName(this.address)));
     if (n >= 2 || !asks) return;
     this.shared.compared.set(kind, n + 1);
-    if (this.opened < 2) await this.open();
+    if (this.opened > 1) return;
+    const trouble = await this.open();
+    if (trouble) throw new PageTrouble(trouble);
   }
 
   // ---------------------------------------------------------------- the controls
@@ -508,6 +512,11 @@ export class Reveal {
     const newPage = tab.visit !== visit, fresh = freshIn.get(number) || 0, after = await this.settledWords(), changed = {};
     freshIn.delete(number);
     if (fresh) changed.answers = fresh;
+    if (newPage && web(tab.url)) {
+      const was = this.found, seen = await this.controls(), bad = whatIsWrong(seen, c.at || tab.url, tab.url, seen.status);
+      this.found = was;
+      if (bad && ['sign-in', 'busy', 'error', 'robot'].includes(bad.kind)) await this.spoiled([c.at || '', tab.url], number);
+    }
     const went = await this.wentTo();
     if (went.length) { changed.window = went[0]; for (const u of went) this.offer(u, this.address, 'window'); }
     if (pageName(tab.url) !== pageName(was)) changed.address = pageName(tab.url);

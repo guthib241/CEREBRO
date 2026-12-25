@@ -249,7 +249,7 @@ class Run {
   async page(tab, job, kept) {
     const since = Date.now(), pulse = () => this.pulse(tab), depth = job.depth + 1;
     const look = new Reveal({capture: this.capture, gate: this.gate, tab, address: job.address, how: job.how, from: job.source, shared: this.shared, set: this.set.reveal, pulse,
-      offer: (address, source, how) => this.offer(address, source, how, depth), leave: (label, why) => this.refuse(job.address, `${label}: ${why}.`, job.address)});
+      offer: (address, source, how) => this.offer(address, source, how, depth), leave: (label, why) => this.refuse(job.address, `${label}: ${why}.`, job.address), spoiled: (addresses, press) => this.wipe(since, addresses, {everything: true, press, keep: pageName(job.address)})});
     this.now.set(kept, true);
     this.pace.busyPages.delete(pageName(job.address));
     let trouble, stage = 'open';
@@ -277,7 +277,7 @@ class Run {
       this.collect();
       await this.filesHere(tab, job);
     } catch (e) {
-      if (e instanceof PageTrouble) return await this.wrong(tab, job, kept, e.trouble, since, true);
+      if (e instanceof PageTrouble) return await this.wrong(tab, job, kept, e.trouble, look.since);
       if (e instanceof NotAPage && stage === 'open') return this.notAPage(tab, job, kept, e);
       throw e;
     }
@@ -300,10 +300,10 @@ class Run {
     throw e;
   }
 
-  async wrong(tab, job, kept, trouble, since, half = false) {
+  async wrong(tab, job, kept, trouble, since) {
     if (trouble.kind === 'sign-in') return this.wall(tab, job, kept, trouble, since);
     if (['busy', 'error'].includes(trouble.kind)) {
-      if (!half) await this.forget(tab, since, [job.address]);
+      await this.forget(tab, since, [job.address, tab.url]);
       if (job.tries + 1 < TRIES + 1) return this.later(kept, trouble.why, Math.max(2 * 3 ** job.tries, this.pace.rests(job.address) / 1000 + .5));
       return this.fail(kept, trouble.why, true);
     }
@@ -344,6 +344,11 @@ class Run {
   async forget(tab, since, addresses, everything = false) {
     await leaveTab(this.capture, tab);
     await pause(100);
+    await this.wipe(since, addresses, {everything});
+  }
+
+  // press: only what this press asked for.
+  async wipe(since, addresses, {everything = false, press = null, keep = ''} = {}) {
     await this.stored();
     const names = new Set(addresses.filter(web).map(a => this.copy.redact(pageName(a))));
     await this.copy.store.step(['exchanges', 'pages'], 'readwrite', async of => {
@@ -352,9 +357,9 @@ class Run {
         r.onerror = () => no(r.error);
         r.onsuccess = () => { const c = r.result; if (!c || c.value.time < since) return yes(out); out.push(c.value); c.continue(); };
       });
-      for (const x of mine) if (names.has(x.page) && (x.type === 'document' || x.status === 401 || x.status === 403 || x.status === 429)) of('exchanges').delete(x.id);
+      for (const x of mine) if (names.has(x.page) && (press === null || x.press === press) && (x.type === 'document' || x.status === 401 || x.status === 403 || x.status === 429)) of('exchanges').delete(x.id);
       if (!everything) return;
-      for (const name of names) {
+      for (const name of names) if (name !== this.copy.redact(keep)) {
         const get = of('pages').index('address').get([this.copy.id, name]);
         await new Promise((yes, no) => { get.onerror = () => no(get.error); get.onsuccess = () => { if (get.result && get.result.first_seen >= since) of('pages').delete(get.result.id); yes(); }; });
       }

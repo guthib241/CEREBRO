@@ -141,9 +141,10 @@ def a_site(playwright, name, work, options, log):
         w.sign_in()
         first, number = chrome.new_tab(sheet["start"])
         before = set(chrome.tabs())
-        began = time.monotonic()
+        chrome.desk.wait_for_timeout(500)
+        before_it, began = dict(site.counts), time.monotonic()      # signing in and standing on the start page was the person, not the run
         copy, s, asked = to_the_end(chrome, sheet, number, w, log)
-        counts = dict(site.counts)
+        counts = {k: n - before_it.get(k, 0) for k, n in site.counts.items()}
         took = time.monotonic() - began
         if s["phase"] != "done" or s["why"]:
             wrong.append(f"the run did not end well: {json.dumps(s)[:400]}")
