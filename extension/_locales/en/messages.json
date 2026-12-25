@@ -1,0 +1,593 @@
+{
+ "name": {
+  "message": "CEREBRO: save a website for offline",
+  "description": "The name in the web store and in the browser"
+ },
+ "short_name": {
+  "message": "CEREBRO"
+ },
+ "about": {
+  "message": "Save a page or a whole website, sign-in and all, and use it without the internet. Free. Nothing leaves your computer.",
+  "description": "One sentence for the web store, 132 characters at most"
+ },
+ "button_title": {
+  "message": "Save this website"
+ },
+ "tabs": {
+  "message": "Parts of CEREBRO"
+ },
+ "tab_save": {
+  "message": "Save"
+ },
+ "tab_copies": {
+  "message": "My copies"
+ },
+ "tab_settings": {
+  "message": "Settings"
+ },
+ "back": {
+  "message": "Back"
+ },
+ "hello_title": {
+  "message": "Keep a website, even without the internet"
+ },
+ "hello_1_title": {
+  "message": "It makes a real copy"
+ },
+ "hello_1": {
+  "message": "Press one button to save a page or a whole website. Open your copy any time, also with the internet off."
+ },
+ "hello_2_title": {
+  "message": "It stays with you"
+ },
+ "hello_2": {
+  "message": "Nothing about you, and nothing you save, ever leaves this computer. No account, no payment."
+ },
+ "hello_3_title": {
+  "message": "It only looks"
+ },
+ "hello_3": {
+  "message": "If you are signed in to a website, your copy has what you see there. CEREBRO never signs in for you, never keeps your password, and never presses anything that changes your account."
+ },
+ "hello_4_title": {
+  "message": "You will see a notice bar"
+ },
+ "hello_4": {
+  "message": "While CEREBRO works, the browser shows a thin bar at the top with its name in it. That is the browser telling you that an extension is reading this tab. It is harmless and goes away when the work is done. Leave it alone: pressing Cancel there stops the saving."
+ },
+ "hello_go": {
+  "message": "Start"
+ },
+ "save_page": {
+  "message": "Save this page"
+ },
+ "save_page_hint": {
+  "message": "Only what is in this tab"
+ },
+ "save_site": {
+  "message": "Save the whole site"
+ },
+ "save_site_hint": {
+  "message": "Everything on $1 that this page leads to",
+  "description": "$1 is a website, like example.org"
+ },
+ "save_site_hint_none": {
+  "message": "Everything this page leads to"
+ },
+ "look": {
+  "message": "Save while I look around"
+ },
+ "look_hint": {
+  "message": "You click through the site yourself, and everything you open is saved."
+ },
+ "limits": {
+  "message": "For a whole site"
+ },
+ "limit_pages": {
+  "message": "Pages, at most"
+ },
+ "limit_size": {
+  "message": "Size, at most"
+ },
+ "no_limit": {
+  "message": "No limit"
+ },
+ "subdomains": {
+  "message": "Also save its other parts"
+ },
+ "subdomains_hint": {
+  "message": "Such as $1",
+  "description": "$1 is an address like shop.example.org"
+ },
+ "reach": {
+  "message": "Follow links"
+ },
+ "reach_all": {
+  "message": "Everywhere on the site"
+ },
+ "reach_1": {
+  "message": "One click from this page"
+ },
+ "reach_2": {
+  "message": "Two clicks from this page"
+ },
+ "reach_3": {
+  "message": "Three clicks from this page"
+ },
+ "limits_hint": {
+  "message": "It stops at whichever comes first. You can go on later."
+ },
+ "paused_strip": {
+  "message": "Not finished: $1",
+  "description": "$1 is the name of a copy"
+ },
+ "carry_on": {
+  "message": "Carry on"
+ },
+ "not_ready_site": {
+  "message": "Saving a whole site is not ready in this version. You can save single pages, or save while you look around."
+ },
+ "not_ready_folder": {
+  "message": "Not ready in this version yet."
+ },
+ "no_page_title": {
+  "message": "Open a website first"
+ },
+ "no_page": {
+  "message": "Go to the website you want to keep in this tab. Then press one of the buttons."
+ },
+ "own_page_title": {
+  "message": "This page belongs to the browser"
+ },
+ "own_page": {
+  "message": "Settings, new tabs and pages like this one can't be saved. Go to a website and try there."
+ },
+ "store_page_title": {
+  "message": "The browser protects this page"
+ },
+ "store_page": {
+  "message": "No extension may touch the web store. Go to any other website and try there."
+ },
+ "file_page_title": {
+  "message": "This is already on your computer"
+ },
+ "file_page": {
+  "message": "You opened a file, not a website, so there is nothing to save."
+ },
+ "working_page": {
+  "message": "Saving this page",
+  "description": "Heading"
+ },
+ "working_site": {
+  "message": "Saving the whole site"
+ },
+ "working_look": {
+  "message": "Saving what you open"
+ },
+ "working_finish": {
+  "message": "Finishing your copy"
+ },
+ "now_opening": {
+  "message": "Opening the page."
+ },
+ "now_scrolling": {
+  "message": "Going down the whole page, so that every picture loads."
+ },
+ "now_twice": {
+  "message": "Looking at the page a second time, to be sure."
+ },
+ "now_last_files": {
+  "message": "Waiting for the last files."
+ },
+ "now_cleaning": {
+  "message": "Taking your sign-in out of the copy."
+ },
+ "now_ending": {
+  "message": "Finishing, because the browser was told to stop."
+ },
+ "now_carrying_on": {
+  "message": "Carrying on where it stopped."
+ },
+ "now_starting": {
+  "message": "Getting ready."
+ },
+ "now_page": {
+  "message": "Saving $1",
+  "description": "$1 is the address of a page"
+ },
+ "now_look": {
+  "message": "Click through the site as usual. Whatever you open is saved."
+ },
+ "now_measuring": {
+  "message": "Looking how big this site is."
+ },
+ "n_done": {
+  "message": "Saved"
+ },
+ "n_todo": {
+  "message": "Still to do"
+ },
+ "n_size": {
+  "message": "Size"
+ },
+ "tray": {
+  "message": "$1 of about $2 pages saved",
+  "description": "Read aloud for the progress picture"
+ },
+ "more_found": {
+  "message": "New pages are found on the way, so the number to do can grow."
+ },
+ "keep_open": {
+  "message": "You can close this panel. The saving goes on as long as the browser is open."
+ },
+ "bar_hint": {
+  "message": "Leave the notice bar at the top of the window alone. Pressing Cancel there stops the saving."
+ },
+ "pause": {
+  "message": "Pause"
+ },
+ "stop": {
+  "message": "Stop"
+ },
+ "stop_keep": {
+  "message": "Stop and keep this"
+ },
+ "finish": {
+  "message": "Finish"
+ },
+ "finishing_hint": {
+  "message": "Leave the browser open for a moment."
+ },
+ "big_title": {
+  "message": "This is a big site"
+ },
+ "big": {
+  "message": "It has about $1 pages. Your limit is $2.",
+  "description": "Both are numbers with the word pages in them"
+ },
+ "big_more": {
+  "message": "It has more than $1 pages. Your limit is $2."
+ },
+ "big_size": {
+  "message": "All of it could take about $1 on this computer."
+ },
+ "big_room": {
+  "message": "You have $1 free."
+ },
+ "big_first": {
+  "message": "Save the first $1",
+  "description": "$1 is like 500 pages"
+ },
+ "big_all": {
+  "message": "Save everything"
+ },
+ "cancel": {
+  "message": "Cancel"
+ },
+ "paused_title": {
+  "message": "Paused"
+ },
+ "paused": {
+  "message": "What is saved is kept. Carry on whenever you like, also after closing the browser."
+ },
+ "closed_title": {
+  "message": "The tab was closed"
+ },
+ "closed": {
+  "message": "So the saving stopped. What is saved is kept, and you can carry on."
+ },
+ "told_title": {
+  "message": "The saving was stopped"
+ },
+ "told": {
+  "message": "Cancel was pressed in the notice bar at the top of the window. What is saved is kept, and you can carry on."
+ },
+ "cut_title": {
+  "message": "The saving was cut off"
+ },
+ "cut": {
+  "message": "The browser was closed, or something went wrong. What is saved is kept, and you can carry on."
+ },
+ "out_title": {
+  "message": "You were signed out"
+ },
+ "out": {
+  "message": "The website asks you to sign in again. Sign in on the website the way you always do, then press Carry on. What is saved is kept."
+ },
+ "out_go": {
+  "message": "Go to the website"
+ },
+ "full_title": {
+  "message": "Your computer is full"
+ },
+ "full": {
+  "message": "There is no room left for more, so the saving stopped. What is saved is kept. Make some room, for example by deleting an old copy, then carry on."
+ },
+ "room_title": {
+  "message": "Not enough room"
+ },
+ "see_copies": {
+  "message": "See my copies"
+ },
+ "keep_part": {
+  "message": "Finish with what I have"
+ },
+ "later": {
+  "message": "Not now"
+ },
+ "done_title": {
+  "message": "Saved"
+ },
+ "done_part_title": {
+  "message": "Saved, with some things missing"
+ },
+ "done_limit_pages": {
+  "message": "It stopped at your limit of $1. The site has more.",
+  "description": "$1 is like 500 pages"
+ },
+ "done_limit_size": {
+  "message": "It stopped at your limit of $1. The site has more."
+ },
+ "done_stopped": {
+  "message": "You stopped it early, so the site has more."
+ },
+ "done_more": {
+  "message": "Go on and save more"
+ },
+ "open_copy": {
+  "message": "Open my copy"
+ },
+ "folder": {
+  "message": "Download as a folder"
+ },
+ "open_hint": {
+  "message": "The best way to use it. It opens in this browser and works like the real website."
+ },
+ "folder_hint": {
+  "message": "A simpler copy for any computer. Open it with a double click."
+ },
+ "new_save": {
+  "message": "Save something else"
+ },
+ "still_holds": {
+  "message": "Don't share this copy: a sign-in could not be taken out of $1.",
+  "description": "$1 is a list of addresses"
+ },
+ "folder_working": {
+  "message": "Making the folder."
+ },
+ "folder_working_n": {
+  "message": "Making the folder. $1 done."
+ },
+ "folder_done": {
+  "message": "$1 is in your Downloads.",
+  "description": "$1 is the name of a file"
+ },
+ "folder_done_hint": {
+  "message": "Unpack it, then double click the file named $1."
+ },
+ "show_file": {
+  "message": "Show the file"
+ },
+ "missing_title": {
+  "message": "What was not saved"
+ },
+ "missing_none": {
+  "message": "Nothing is missing that CEREBRO knows of."
+ },
+ "missing_lost": {
+  "message": "Could not be saved"
+ },
+ "missing_held": {
+  "message": "Left alone on purpose"
+ },
+ "missing_held_hint": {
+  "message": "These could have changed something in your account, so they were stopped before they left your computer."
+ },
+ "missing_asked": {
+  "message": "Asked for when you last opened it"
+ },
+ "missing_asked_hint": {
+  "message": "The copy did not have these. Update the copy, and open the same things while it saves."
+ },
+ "on_page": {
+  "message": "on $1",
+  "description": "$1 is the address of a page"
+ },
+ "and_more": {
+  "message": "And $1 more."
+ },
+ "times": {
+  "message": "$1 times"
+ },
+ "why_no_answer": {
+  "message": "The website did not answer."
+ },
+ "why_broken_off": {
+  "message": "It broke off before it was complete."
+ },
+ "why_too_odd": {
+  "message": "Something the website keeps in the browser was too big or too unusual."
+ },
+ "why_unread": {
+  "message": "What the page asked for could not be read, so it may be missing from the copy."
+ },
+ "why_moved_on": {
+  "message": "The page moved on before it could be kept."
+ },
+ "why_not_kept": {
+  "message": "It arrived, but could not be saved."
+ },
+ "why_not_in": {
+  "message": "Not in the copy."
+ },
+ "why_out": {
+  "message": "It would have signed you out."
+ },
+ "why_changes": {
+  "message": "It would have changed something on the website."
+ },
+ "why_may_change": {
+  "message": "It might have changed something on the website."
+ },
+ "why_signing": {
+  "message": "Part of signing in. It worked, and was not kept."
+ },
+ "why_tells": {
+  "message": "It would have told the website what you did."
+ },
+ "why_leaving": {
+  "message": "A message to the website about you leaving the page."
+ },
+ "why_unsure": {
+  "message": "Nobody could tell whether it only looks or changes something."
+ },
+ "why_not_needed": {
+  "message": "A message to the website that the page does not need."
+ },
+ "why_check_failed": {
+  "message": "The safety check failed, so it was stopped."
+ },
+ "open_title": {
+  "message": "Your copy is open"
+ },
+ "open_text": {
+  "message": "Everything in its tab comes from this computer. The real website is not asked for anything."
+ },
+ "open_missing": {
+  "message": "What you looked for and the copy does not have"
+ },
+ "close_copy": {
+  "message": "Close the copy"
+ },
+ "show_tab": {
+  "message": "Go to its tab"
+ },
+ "copy_closed": {
+  "message": "The copy is closed."
+ },
+ "copies_none_title": {
+  "message": "No copies yet"
+ },
+ "copies_none": {
+  "message": "Go to a website, then press Save this page. Your copies will be listed here."
+ },
+ "copies_used": {
+  "message": "$1 used, $2 free",
+  "description": "Two sizes, like 12 MB"
+ },
+ "copy_open": {
+  "message": "Open"
+ },
+ "copy_folder": {
+  "message": "Download"
+ },
+ "copy_update": {
+  "message": "Update"
+ },
+ "copy_rename": {
+  "message": "Rename"
+ },
+ "copy_delete": {
+  "message": "Delete"
+ },
+ "copy_paused": {
+  "message": "Not finished"
+ },
+ "copy_missing": {
+  "message": "See what is missing"
+ },
+ "copy_new_name": {
+  "message": "New name"
+ },
+ "save_name": {
+  "message": "Save name"
+ },
+ "delete_sure": {
+  "message": "Delete this copy? You can't get it back."
+ },
+ "delete_yes": {
+  "message": "Delete it"
+ },
+ "delete_no": {
+  "message": "Keep it"
+ },
+ "deleted": {
+  "message": "Deleted. $1 is free again."
+ },
+ "updating_hint": {
+  "message": "Opens the website and saves it again, on top of what you have."
+ },
+ "kind_page": {
+  "message": "One page"
+ },
+ "set_open": {
+  "message": "When you open a copy"
+ },
+ "own_window": {
+  "message": "Open copies in a window of their own"
+ },
+ "set_private": {
+  "message": "Your privacy"
+ },
+ "private_text": {
+  "message": "CEREBRO sends nothing to anybody. There is no account, no counting of what you do and no advertising. Your copies are kept inside this browser, on this computer. If you remove CEREBRO from the browser, your copies are deleted too. To keep one for good, download it as a folder."
+ },
+ "set_program": {
+  "message": "The CEREBRO program"
+ },
+ "program_text": {
+  "message": "You don't need it. If you have the CEREBRO program on this computer, the two can work together."
+ },
+ "program_on": {
+  "message": "It is connected."
+ },
+ "program_off": {
+  "message": "It is not connected."
+ },
+ "program_go": {
+  "message": "Connect it"
+ },
+ "hello_again": {
+  "message": "Show the first screen again"
+ },
+ "could_not": {
+  "message": "That did not work"
+ },
+ "no_touch": {
+  "message": "The browser did not let CEREBRO into this tab. If its developer tools are open, close them and try again."
+ },
+ "tab_gone": {
+  "message": "That tab is not open any more. Open the website again and try once more."
+ },
+ "busy": {
+  "message": "A website is being saved already."
+ },
+ "close_first": {
+  "message": "Close your open copy first."
+ },
+ "not_opened": {
+  "message": "The page did not open. Check that the website works, then try again."
+ },
+ "dismiss": {
+  "message": "OK"
+ },
+ "pages_one": {
+  "message": "$1 page"
+ },
+ "pages_other": {
+  "message": "$1 pages"
+ },
+ "files_one": {
+  "message": "$1 file"
+ },
+ "files_other": {
+  "message": "$1 files"
+ },
+ "things_one": {
+  "message": "$1 thing"
+ },
+ "things_other": {
+  "message": "$1 things"
+ }
+}

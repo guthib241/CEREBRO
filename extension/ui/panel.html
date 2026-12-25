@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>CEREBRO</title>
+<link rel="stylesheet" href="panel.css">
+<body>
+
+<!-- Every word on this page comes from _locales. data-t: the words of an element. data-t-label: read aloud instead of them. -->
+<header id="top" hidden>
+  <nav data-t-label="tabs">
+    <button id="to-save" class="tab" data-t="tab_save"></button>
+    <button id="to-copies" class="tab" data-t="tab_copies"></button>
+    <button id="to-settings" class="tab" data-t="tab_settings"></button>
+  </nav>
+</header>
+
+<p id="aloud" class="aloud" role="status"></p>
+
+<section id="trouble" class="notice bad" role="alert" hidden>
+  <h2 data-t="could_not"></h2>
+  <p id="trouble-text"></p>
+  <button id="trouble-ok" class="plain" data-t="dismiss"></button>
+</section>
+
+<main>
+
+  <section id="hello" hidden>
+    <img class="logo" src="../icons/128.png" alt="" width="56" height="56">
+    <h1 tabindex="-1" data-t="hello_title"></h1>
+    <dl>
+      <dt data-t="hello_1_title"></dt><dd data-t="hello_1"></dd>
+      <dt data-t="hello_2_title"></dt><dd data-t="hello_2"></dd>
+      <dt data-t="hello_3_title"></dt><dd data-t="hello_3"></dd>
+      <dt data-t="hello_4_title"></dt><dd data-t="hello_4"></dd>
+    </dl>
+    <button id="hello-go" class="big main" data-t="hello_go"></button>
+  </section>
+
+  <section id="home" hidden>
+    <div id="here" class="here">
+      <span id="here-letter" class="letter" aria-hidden="true"></span>
+      <div><h1 id="here-title" tabindex="-1"></h1><p id="here-host" class="quiet"></p></div>
+    </div>
+    <div id="no-touch" class="notice" hidden><h1 id="no-touch-title" tabindex="-1"></h1><p id="no-touch-text"></p></div>
+
+    <div class="choices">
+      <button id="save-page" class="big main"><b data-t="save_page"></b><small data-t="save_page_hint"></small></button>
+      <button id="save-site" class="big main"><b data-t="save_site"></b><small id="save-site-hint"></small></button>
+    </div>
+    <p id="site-reason" class="quiet" data-t="not_ready_site" hidden></p>
+
+    <fieldset id="limits">
+      <legend data-t="limits"></legend>
+      <div class="pair">
+        <label><span data-t="limit_pages"></span><select id="limit-pages"></select></label>
+        <label><span data-t="limit_size"></span><select id="limit-size"></select></label>
+      </div>
+      <label id="reach-row"><span data-t="reach"></span><select id="reach"></select></label>
+      <label class="tick"><input id="subdomains" type="checkbox"><span><span data-t="subdomains"></span><small id="subdomains-hint"></small></span></label>
+      <p class="quiet" data-t="limits_hint"></p>
+    </fieldset>
+
+    <button id="look" class="row"><b data-t="look"></b><small data-t="look_hint"></small></button>
+
+    <div id="unfinished"></div>
+  </section>
+
+  <section id="working" hidden>
+    <h1 id="working-title" tabindex="-1"></h1>
+    <p id="working-host" class="quiet"></p>
+    <div id="tray" class="tray" role="progressbar" aria-valuemin="0" aria-valuemax="100"><span class="sheets"></span><i class="arrow"></i></div>
+    <p id="now" class="now"></p>
+    <dl class="numbers">
+      <div><dt data-t="n_done"></dt><dd id="n-done"></dd></div>
+      <div id="n-todo-box"><dt data-t="n_todo"></dt><dd id="n-todo"></dd></div>
+      <div><dt data-t="n_size"></dt><dd id="n-size"></dd></div>
+    </dl>
+    <p id="more-found" class="quiet" data-t="more_found"></p>
+    <div class="buttons">
+      <button id="pause" class="second" data-t="pause"></button>
+      <button id="stop" class="second" data-t="stop"></button>
+    </div>
+    <p id="keep-open" class="quiet"></p>
+    <p id="bar-hint" class="quiet" data-t="bar_hint"></p>
+  </section>
+
+  <section id="big" hidden>
+    <h1 tabindex="-1" data-t="big_title"></h1>
+    <p id="big-text"></p>
+    <p id="big-size"></p>
+    <button id="big-first" class="big main"></button>
+    <button id="big-all" class="big second" data-t="big_all"></button>
+    <button id="big-cancel" class="plain" data-t="cancel"></button>
+  </section>
+
+  <section id="halted" hidden>
+    <h1 id="halted-title" tabindex="-1"></h1>
+    <p id="halted-name" class="quiet"></p>
+    <p id="halted-text"></p>
+    <button id="halted-out" class="big second" data-t="out_go" hidden></button>
+    <button id="halted-room" class="big second" data-t="see_copies" hidden></button>
+    <button id="halted-on" class="big main" data-t="carry_on"></button>
+    <div class="buttons">
+      <button id="halted-keep" class="second" data-t="keep_part"></button>
+      <button id="halted-later" class="second" data-t="later"></button>
+    </div>
+  </section>
+
+  <section id="done" hidden>
+    <h1 id="done-title" tabindex="-1"></h1>
+    <div class="saved"><span id="done-picture"></span><div><b id="done-name"></b><p id="done-amount" class="quiet"></p></div></div>
+    <p id="done-limit" class="notice" hidden></p>
+    <p id="done-holds" class="notice bad" hidden></p>
+    <button id="done-open" class="big main"><b data-t="open_copy"></b><small data-t="open_hint"></small></button>
+    <button id="done-folder" class="big second"><b data-t="folder"></b><small id="done-folder-hint"></small></button>
+    <div id="done-folder-state" class="notice" hidden></div>
+    <button id="done-more" class="row" hidden><b data-t="done_more"></b></button>
+    <h2 data-t="missing_title"></h2>
+    <div id="done-missing" class="missing"></div>
+    <button id="done-new" class="plain" data-t="new_save"></button>
+  </section>
+
+  <section id="open" hidden>
+    <h1 tabindex="-1" data-t="open_title"></h1>
+    <p id="open-name" class="quiet"></p>
+    <p data-t="open_text"></p>
+    <button id="open-close" class="big main" data-t="close_copy"></button>
+    <button id="open-show" class="big second" data-t="show_tab"></button>
+    <div id="open-lost" hidden><h2 data-t="open_missing"></h2><div id="open-missing" class="missing"></div></div>
+  </section>
+
+  <section id="copies" hidden>
+    <h1 class="aloud" tabindex="-1" data-t="tab_copies"></h1>
+    <p id="copies-used" class="quiet"></p>
+    <div id="copies-none" class="none" hidden><h2 data-t="copies_none_title"></h2><p data-t="copies_none"></p></div>
+    <ul id="copies-list"></ul>
+  </section>
+
+  <section id="missing" hidden>
+    <button id="missing-back" class="plain back" data-t="back"></button>
+    <h1 tabindex="-1" data-t="missing_title"></h1>
+    <p id="missing-name" class="quiet"></p>
+    <div id="missing-list" class="missing"></div>
+  </section>
+
+  <section id="settings" hidden>
+    <h1 class="aloud" tabindex="-1" data-t="tab_settings"></h1>
+    <h2 data-t="set_open"></h2>
+    <label class="tick"><input id="own-window" type="checkbox"><span data-t="own_window"></span></label>
+    <h2 data-t="set_private"></h2>
+    <p data-t="private_text"></p>
+    <h2 data-t="set_program"></h2>
+    <p><span data-t="program_text"></span> <span id="program-now"></span></p>
+    <button id="program-go" class="second" data-t="program_go"></button>
+    <button id="hello-again" class="plain" data-t="hello_again"></button>
+  </section>
+
+</main>
+<script type="module" src="panel.js"></script>
+</html>

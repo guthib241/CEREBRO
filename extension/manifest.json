@@ -1,9 +1,10 @@
 {
   "manifest_version": 3,
-  "name": "CEREBRO - offline copies",
-  "short_name": "CEREBRO",
-  "version": "1.0.0",
-  "description": "Saves the website you are browsing into a folder on this computer, and opens the copy again without the internet.",
+  "name": "__MSG_name__",
+  "short_name": "__MSG_short_name__",
+  "version": "2.0.0",
+  "description": "__MSG_about__",
+  "default_locale": "en",
   "minimum_chrome_version": "125",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAmuIqXoTECm1eIcUnVxroQSw8N/JsLf8rzXgvDDtsr4GAoPu6NAG48hozuzuoH8TH76nr1wEdrCc7Iwok+lPX3iIoDhjooTvDIW9nUwwpxiNuNq1tr5PsfR5DjyVyi0jRM0ZX7zYrEdjM5YKDX3PN2YLfo7WvhCMEJYobn5Rg3SSRaafE6Bnp3rKJvRiCbbpSSGgMWVNtAZMHp+ZDP2SeTAySvO/vcHsQWk6KAMt0vTTaFgPt2wBepCEpnWFwtQPyrIlh5fWjcoiz6iFd2ogLHhpbD6PrPIK+i+ggH9FUGWREAk08QztaRNaRg6HdiC9MEzfLP1FPoKm71Gjxl1VRJQIDAQAB",
   "permissions": [
@@ -12,7 +13,8 @@
     "webNavigation",
     "declarativeNetRequest",
     "storage",
-    "unlimitedStorage"
+    "unlimitedStorage",
+    "sidePanel"
   ],
   "host_permissions": [
     "http://127.0.0.1/*"
@@ -22,13 +24,18 @@
       "http://127.0.0.1/*"
     ]
   },
+  "content_security_policy": {
+    "extension_pages": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self' http://127.0.0.1:*; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+  },
   "background": {
     "service_worker": "background.js",
     "type": "module"
   },
+  "side_panel": {
+    "default_path": "ui/panel.html"
+  },
   "action": {
-    "default_popup": "popup.html",
-    "default_title": "CEREBRO",
+    "default_title": "__MSG_button_title__",
     "default_icon": {
       "16": "icons/16.png",
       "32": "icons/32.png",
