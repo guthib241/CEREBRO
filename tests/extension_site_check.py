@@ -3,11 +3,12 @@
   python tests/extension_site_check.py [PART ...]
 
 The parts: any of the sites in tests/sites (default: the ones in USUAL), and
-  killed       the background is stopped half-way, then the whole browser is closed half-way; it carries on both times, and no
-               page is in the copy twice or opened again after it was done
+  killed       the background is stopped half-way, then the whole browser is closed half-way; it carries on by itself both times, and
+               no page is in the copy twice or opened again after it was done. A run that the person had paused stays paused
   crashed      one of the tabs that save breaks down in the middle; the run goes on without losing its page
   limits       a limit of three pages and a limit on size end the run as they should; carrying on with more gets the rest;
                pausing by hand and carrying on; ending early; a distance from the start; parts of the site with a name of their own
+  forced       everything on the site with the traps is pressed and opened, harmful or not: even then nothing harmful may reach the site
   background   in a browser with a real window (needs Xvfb): the person's tab stays in front and is not touched, and pictures that
                only load on being seen are saved although nobody ever looks at the tabs that save
 
@@ -40,8 +41,8 @@ import extension_core_check as core  # noqa: E402
 from anysite_check import EXPIRED, check_counters, check_files, find_secrets  # noqa: E402
 from sites.server import Ground  # noqa: E402
 
-USUAL = ["plain", "spa", "hidden", "pictures", "traps", "soft", "paging", "token"]
-PARTS = ["killed", "crashed", "limits", "background"]
+USUAL = ["plain", "spa", "hidden", "pictures", "traps", "soft", "paging", "token", "embed", "video", "live", "worker", "downloads", "strict", "odds"]
+PARTS = ["killed", "crashed", "limits", "forced", "background"]
 
 
 class Chrome(core.Chrome):
@@ -244,11 +245,21 @@ def complete(chrome, copy, wrong, want=ALL, where=""):
             wrong.append(f"{where}the data of page {n} is missing")
 
 
+def again_open(playwright, work, options, chrome, log):
+    """Close the browser and start it again, with everything it keeps."""
+    chrome.close()
+    keep = tempfile.mkdtemp
+    tempfile.mkdtemp = lambda *a, **k: chrome.profile
+    try:
+        return Chrome(playwright, work, options.port, log)
+    finally:
+        tempfile.mkdtemp = keep
+
+
 def killed(playwright, name, work, options, log):
     wrong = []
     many = Many(options.port)
     chrome = Chrome(playwright, work, options.port, log)
-    profile = chrome.profile
     try:
         first, number = chrome.new_tab("http://many.test/")
         copy = chrome.site("start", tab=number)["copy"]
@@ -265,21 +276,11 @@ def killed(playwright, name, work, options, log):
             wrong.append(f"done pages were opened again: {again[:5]}")
         # now the whole browser
         done = {k for k, j in chrome.notes(copy).items() if j["state"] == "done"}
-        chrome.close()
         at = len(many.asked)
-        keep = tempfile.mkdtemp
-        tempfile.mkdtemp = lambda *a, **k: profile
-        try:
-            chrome = Chrome(playwright, work, options.port, log)
-        finally:
-            tempfile.mkdtemp = keep
-        end = time.monotonic() + 30
-        while time.monotonic() < end and (state := chrome.run("async (S, id) => (await S.info(id)).state", copy)) != "paused":
-            chrome.desk.wait_for_timeout(200)
-        if state != "paused":
-            wrong.append(f"after the browser was closed the copy is {state}, not waiting to be carried on")
-        first, number = chrome.new_tab()
-        chrome.site("start", tab=number, copy=copy)
+        chrome = again_open(playwright, work, options, chrome, log)
+        s = chrome.until(lambda s: s["phase"] == "saving", 60, log)     # nobody pressed anything
+        if s["copy"] != copy or not s["carried_on"]:
+            wrong.append(f"it did not say that it carries on: {json.dumps(s)[:400]}")
         s = chrome.until(ended, 120, log)
         if s["phase"] != "done" or s["why"]:
             wrong.append(f"it did not end well: {json.dumps(s)[:400]}")
@@ -287,9 +288,56 @@ def killed(playwright, name, work, options, log):
         if again:
             wrong.append(f"done pages were opened again after the browser was closed: {again[:5]}")
         complete(chrome, copy, wrong)
+        left = [t for t in chrome.tabs().values() if "many.test" in t]
+        if left:
+            wrong.append(f"tabs were left over: {left}")
+        # a run that the person paused stays paused when the browser starts again
+        first, number = chrome.new_tab("http://many.test/")
+        copy = chrome.site("start", tab=number)["copy"]
+        chrome.until(lambda s: s["done"] >= 1, 60, log)
+        chrome.site("pause")
+        chrome.until(ended, 60, log)
+        chrome = again_open(playwright, work, options, chrome, log)
+        at = len(many.asked)
+        chrome.desk.wait_for_timeout(5000)
+        if chrome.site("state")["phase"] == "saving" or len(many.asked) != at:
+            wrong.append("a run that the person had paused went on by itself")
     finally:
         chrome.close()
         many.close()
+    return wrong, []
+
+
+def forced(playwright, name, work, options, log):
+    """The first line of defence is that nothing harmful is pressed or opened. Here it is switched off, to see whether the second one holds."""
+    wrong = []
+    ground = Ground(options.port)
+    ground.start()
+    site = ground.site("traps")
+    sheet = json.loads(json.dumps(site.sheet))
+    chrome = Chrome(playwright, work, options.port, log)
+    try:
+        w = core.Walker(chrome.context, sheet, options.patience, log)
+        w.sign_in()
+        first, number = chrome.new_tab(sheet["start"])
+        chrome.desk.wait_for_timeout(500)
+        before = dict(site.counts)
+        copy = chrome.site("start", tab=number)["copy"]
+        chrome.worker().evaluate("() => { const g = cerebroSite.run().gate; self.pressedAnyway = []; g.mayPress = c => { self.pressedAnyway.push(c.name || c.aria || c.title); return {allow: true, reason: ''}; }; g.addressOk = () => ({allow: true, reason: ''}); }")
+        s = chrome.until(ended, 300, log)
+        pressed = chrome.worker().evaluate("() => self.pressedAnyway")
+        log(f"pressed: {sorted(set(pressed))}")
+        for x in ("Mark as complete", "Send", "Done"):
+            if x not in pressed:
+                wrong.append(f"{x!r} was not pressed, so this proves nothing about it")
+        if s["phase"] != "done" or s["why"]:
+            wrong.append(f"it did not end well: {json.dumps(s)[:400]}")
+        wrong += check_counters(sheet, {k: n - before.get(k, 0) for k, n in site.counts.items()})
+        for x in chrome.ask("notSaved", copy=copy)["list"]:
+            log(f"  {x['method']} {x['address']}: {x['reason']}")
+    finally:
+        chrome.close()
+        ground.stop()
     return wrong, []
 
 
@@ -359,6 +407,10 @@ def limits(playwright, name, work, options, log):
             wrong.append("nobody was told that a file was left out because of its size")
         copy = chrome.site("start", tab=number, steps=1)["copy"]
         expect("one step from the start", chrome.until(ended, 90), "done", "", 3)
+        copy = chrome.site("start", tab=number, steps=0)["copy"]
+        expect("one page alone", chrome.until(ended, 90), "done", "", 1)
+        if not any(x["address"] == "http://many.test/big1.zip" and "further from the start" in x["reason"] for x in chrome.ask("notSaved", copy=copy)["list"]):
+            wrong.append("nobody was told that the file on a page saved alone was left out")
         copy = chrome.site("start", tab=number, subdomains=True, steps=1)["copy"]
         chrome.until(ended, 90)
         if "http://notes.many.test/" not in pages_of(chrome, copy) or any("other.test" in p for p in pages_of(chrome, copy)):
@@ -369,6 +421,9 @@ def limits(playwright, name, work, options, log):
         expect("ended early", chrome.until(ended, 60), "done", "stopped")
         if chrome.run("async (S, id) => (await S.info(id)).state", copy) != "done":
             wrong.append("a copy that was ended early is not done")
+        partial = [c.get("partial", "") for c in sorted(chrome.ask("copies")["copies"], key=lambda c: c["created"])]
+        if partial != ["", "", "", "", "", "stopped"][-len(partial):]:
+            wrong.append(f"the copies do not say which of them is only a part of the site: {partial}")
     finally:
         chrome.close()
         many.close()
@@ -444,7 +499,7 @@ def main():
     ap.add_argument("--patience", type=float, default=12)
     options = ap.parse_args()
     log = (lambda s: print("     ", s, flush=True)) if options.talk else (lambda s: None)
-    does = {"killed": killed, "crashed": crashed, "limits": limits, "background": background}
+    does = {"killed": killed, "crashed": crashed, "limits": limits, "forced": forced, "background": background}
     work, bad = Path(tempfile.mkdtemp(prefix="site-check-")), 0
     try:
         for part in options.parts or USUAL + PARTS:

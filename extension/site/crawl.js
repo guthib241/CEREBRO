@@ -11,10 +11,13 @@
 //                      why, when paused: "signed_out" (sign in at sign_in, then carry on), "closed", "told", "full", "problem" or "" (the person)
 //                      problem: a sentence for the person, when why is "problem"
 //                      why, when done: "pages" or "bytes" (that limit was reached), "stopped" or ""
+//                      carried_on: it was cut off (the browser was closed, for instance) and went on by itself
 //                      now: the address being saved     todo: pages waiting     files: [done, waiting]
 //   site.forget        the screens have shown the end
 //   site.answer        accepted and does nothing (nothing is asked beforehand)
-//   told by itself: {what: "site.changed"}
+//   told by itself: {what: "site.changed", state}
+// One page and what it links to: steps 1. One page alone, but with its tabs, sections and lists opened: steps 0.
+// A finished copy that is only a part of the site has record.partial "pages", "bytes" or "stopped" (core.copies gives it).
 // The same from the background: self.cerebroSite = {start, pause, stop, state}
 //
 // The list of pages is kept with the copy (notes "site-page" and "site-file", settings in "site"), written at every step:
@@ -126,12 +129,15 @@ class Run {
     if (!d.allow) { this.refuse(address, `Not opened, because ${d.reason}.`, source); return false; }
     const extra = kind === 'page' && how !== 'start' ? this.where.extra(address) : '';
     if (kind === 'page') this.where.learn(address);
-    const far = this.set.steps !== null && depth > this.set.steps, reason = extra ? `Not opened: ${extra}.` : far ? 'Not opened: it is further from the start than you chose.' : '';
+    const far = this.far(kind, depth), reason = extra ? `Not opened: ${extra}.` : far ? 'Not opened: it is further from the start than you chose.' : '';
     const job = {kind, address, source: source === address ? '' : source, how, depth, state: reason ? 'skipped' : 'todo', reason, far, tries: 0, until: 0, order: ++this.order};
     this.jobs.set(name, job); this.raw.set(name, address);
     this.save(job); news();
     return !reason;
   }
+
+  // steps: how many links away from the start. A file belongs to the page it stands on, but for one page alone (0) no files are fetched.
+  far(kind, depth) { const s = this.set.steps; return s !== null && (kind === 'file' ? s === 0 : depth > s); }
 
   refuse(address, reason, page) {
     const k = address + '\n' + reason;
@@ -439,7 +445,9 @@ async function borrow(id) {
   } catch (e) { return null; } finally { await soft(chrome.debugger.detach(where)); }
 }
 
-chrome.debugger.onEvent.addListener((source, name) => {
+chrome.debugger.onEvent.addListener((source, name, e) => {
+  // The gate answers the page's own questions with "No"; what is left is "Leave this page?", and we do.
+  if (name === 'Page.javascriptDialogOpening' && run && run.capture.tabs.has(source.tabId)) return void soft(send(source, 'Page.handleJavaScriptDialog', {accept: e.type === 'beforeunload'}));
   if (name !== 'Inspector.targetCrashed' || !run || source.sessionId) return;
   const tab = run.capture.tabs.get(source.tabId);
   if (tab) { tab.crashed = true; tab.flying.clear(); tab.detach(); }      // letting go ends everything that still waits for an answer from it
@@ -447,7 +455,7 @@ chrome.debugger.onEvent.addListener((source, name) => {
 
 const limit = (v, usual) => v === undefined ? usual : v === null || !(Number(v) > 0) ? null : Number(v);
 
-export async function start({tab: id, copy: which = '', name = '', address = '', reveal, ...more} = {}) {
+export async function start({tab: id, copy: which = '', name = '', address = '', reveal, again = false, ...more} = {}) {
   if (run || starting) throw new Error('A site is being saved already.');
   starting = true;
   let mine = null;
@@ -464,19 +472,20 @@ export async function start({tab: id, copy: which = '', name = '', address = '',
     mine = await chrome.tabs.create({url: 'about:blank', active: false, ...(t ? {windowId: t.windowId} : {})});
     const begun = await begin({tab: mine.id, name, copy: which, by: 'site', page: false, start: from});
     ended = {phase: '', why: ''};
-    await lead(begun, set, lent);
+    await lead(begun, set, lent, again);
     return {copy: begun.copy.id};
   } catch (e) { if (mine && !run) await soft(chrome.tabs.remove(mine.id)); throw e; } finally { starting = false; }
 }
 
-async function lead(begun, set, lent = null) {
+async function lead(begun, set, lent = null, again = false) {
+  set.going = true;                                // until it ends in some way; see afterRestart()
   const r = run = new Run(begun, set);
-  r.lent = lent;
+  r.lent = lent; r.again = again;
   setNote('tabs', [begun.tab.id]);
   await r.copy.note('site', 'run', set);
   await prepare(begun.tab, lent);
   await r.load();
-  for (const j of r.jobs.values()) if (j.far && j.state === 'skipped' && (set.steps === null || j.depth <= set.steps)) Object.assign(j, {state: 'todo', reason: '', far: false});
+  for (const j of r.jobs.values()) if (j.far && j.state === 'skipped' && !r.far(j.kind, j.depth)) Object.assign(j, {state: 'todo', reason: '', far: false});
   r.offer(set.start, '', 'start');
   news();
   work(r).catch(e => console.warn('CEREBRO:', e));
@@ -504,6 +513,7 @@ async function work(r) {
     r.finishing = true; news();
     const reason = {pages: 'Not opened: the number of pages you chose was reached.', bytes: 'Not opened: the size you chose was reached.', stopped: 'Not opened: you ended the saving before it was its turn.'}[why];
     if (reason) for (const j of [...r.all('page', 'todo'), ...r.all('file', 'todo')].slice(0, 2000)) await r.copy.lose({address: j.address, reason, page: j.source, type: j.kind === 'page' ? 'page' : 'other'});
+    await soft(r.copy.update({partial: why}));                              // '', 'pages', 'bytes' or 'stopped': the screens can say later that it is only a part of the site
     try { await finish(); } catch (e) { why = 'problem'; problem = e.message; }
   }
   const done = ['finish', 'stop'].includes(how) && why !== 'problem' && (await coreState(false)).last?.done !== 'paused';
@@ -512,12 +522,34 @@ async function work(r) {
   run = null;
   await chrome.storage.session.set({site: ended});
   news();
+  // When the browser is closed, its tabs go first. If we are still here in a moment, it was the person who closed ours.
+  if (why === 'closed') await pause(5000);
+  if (!run || run.copy.id !== copy) await soft(r.copy.note('site', 'run', {...r.set, going: false}));
 }
+
+// The browser was closed in the middle of a run (or the extension got a new version): it goes on by itself, in tabs of its own, where it was.
+let restarting = null;
+async function afterRestart() {
+  const store = await openStore();
+  for (const c of await store.copies()) {
+    const copy = c.state === 'done' ? null : await soft(store.copy(c.id)), was = copy && await copy.noted('site', 'run');
+    if (!was || !was.going) continue;
+    for (let i = 0; i < 240 && ((await store.info(c.id)).state === 'saving' || busy() || !(await chrome.windows.getAll()).length); i++) await pause(250);
+    if (busy() || run || starting) return;
+    // tabs of ours that the browser opened again: they are muted, in the background, and show a page that was being saved
+    const open = new Set((await copy.notes('site-page')).filter(x => x.value.state === 'taken').map(x => x.value.address));
+    for (const t of await chrome.tabs.query({active: false, muted: true})) if (web(t.url) && open.has(copy.redact(pageName(t.url)))) await soft(chrome.tabs.remove(t.id));
+    return void await start({copy: c.id, again: true});
+  }
+}
+const restarted = () => { restarting ??= afterRestart().catch(e => { ended = {phase: 'paused', why: 'problem', problem: e.message}; news(); }); };
+chrome.runtime.onStartup.addListener(restarted);
+chrome.runtime.onInstalled.addListener(({reason}) => { if (reason !== 'chrome_update') restarted(); });
 
 // The background was stopped in the middle, and core has begun again with the first of our tabs.
 carryOnWith('site', async begun => {
   for (const id of begun.notes.tabs || []) if (id !== begun.tab.id) await soft(chrome.tabs.remove(id));
-  await lead(begun, {...USUAL, start: begun.copy.record.start, ...await begun.copy.noted('site', 'run')});
+  await lead(begun, {...USUAL, start: begun.copy.record.start, ...await begun.copy.noted('site', 'run')}, null, true);
 });
 
 const settled = async () => { while (run) await pause(50); };
@@ -528,7 +560,7 @@ export async function stopSite() {
   const {copy, phase} = ended;
   if (phase !== 'paused' || busy()) return {};
   const c = await (await openStore()).copy(copy), left = await c.clean({final: true});
-  await c.update({state: 'done'});
+  await c.update({state: 'done', partial: 'stopped'});
   ended = {...ended, phase: 'done', why: 'stopped'};
   await chrome.storage.session.set({site: ended});
   news();
@@ -549,7 +581,7 @@ function count(r) {
 export function state() {
   if (!run) return ended;
   const last = [...run.now.keys()].pop();
-  return {phase: run.finishing || run.halted?.how === 'stop' ? 'finishing' : 'saving', why: '', copy: run.copy.id, start: run.start, now: last ? run.copy.redact(last.address) : '', limits: limitsOf(run.set), sign_in: '', resting: Math.ceil(run.pace.rests(run.start) / 1000), ...count(run)};
+  return {phase: run.finishing || run.halted?.how === 'stop' ? 'finishing' : 'saving', why: '', copy: run.copy.id, start: run.start, now: last ? run.copy.redact(last.address) : '', limits: limitsOf(run.set), sign_in: '', carried_on: run.again, resting: Math.ceil(run.pace.rests(run.start) / 1000), ...count(run)};
 }
 
 let telling = null;
