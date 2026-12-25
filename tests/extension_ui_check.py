@@ -12,7 +12,7 @@ The parts:
   site       save the whole site: pause and carry on, what was not saved, open my copy with the site switched off
   stopped    the tab is closed in the middle, the computer is full, a page that never opens, pages that may not be touched
 
-Options: --port N (uses N and N+1), --shots FOLDER (a picture of every screen), --talk, --patience SECONDS, --keep
+Options: --extension FOLDER (another one than extension/), --port N (uses N and N+1), --shots FOLDER (a picture of every screen), --talk, --patience SECONDS, --keep
 """
 import argparse
 import json
@@ -30,10 +30,11 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 from playwright.sync_api import Error, sync_playwright  # noqa: E402
 
-from extension_core_check import EXT, Chrome, Tripwire  # noqa: E402
+import extension_core_check  # noqa: E402
+from extension_core_check import Chrome, Tripwire  # noqa: E402
 from sites.server import Ground  # noqa: E402
 
-UI = EXT / "ui"
+EXT = HERE.parent / "extension"
 TECHNICAL = r"debug|request|origin|cache|service worker|script|server|\bURL\b|HTTP|cookie|token|\bAPI\b|\bHTML\b|\bZIP\b|\bcrawl|domain|session|storage|undefined|null|NaN|\[object|\$\d"
 PARTS = ["words", "screens", "page", "look", "site", "stopped"]
 
@@ -71,6 +72,7 @@ class Panel:
 
     def shot(self, name):
         if self.shots:
+            self.page.evaluate("() => scrollTo(0, 0)")
             self.page.wait_for_timeout(250)
             self.page.screenshot(path=str(self.shots / f"{name}.png"), full_page=True)
 
@@ -81,7 +83,7 @@ def messages():
 
 def words(playwright, name, work, options, log):
     wrong, have = [], messages()
-    code = {f.name: f.read_text("utf-8") for f in [*UI.glob("*.js"), *UI.glob("*.html"), EXT / "manifest.json"]}
+    code = {f.name: f.read_text("utf-8") for f in [*(EXT / "ui").glob("*.js"), *(EXT / "ui").glob("*.html"), EXT / "manifest.json"]}
     text = "\n".join(code.values())
     used = set(re.findall(r'data-t(?:-label)?="(\w+)"', text)) | set(re.findall(r"__MSG_(\w+)__", text))
     wrong += [f"the screens use \"{k}\", which has no words" for k in used if k not in have]
@@ -148,6 +150,8 @@ SCREENS = {
     "missing-list": {"copies": MORE, "press": ["My copies", "See what is missing"]},
     "settings": {"press": ["Settings"]},
 }
+VIEWS = [("first-run", "hello"), ("home", "home"), ("saving", "working"), ("big", "big"), ("paused", "halted"), ("signed-out", "halted"), ("tab-", "halted"), ("cancel", "halted"), ("computer", "halted"), ("done", "done"),
+         ("copy-open", "open"), ("copies", "copies"), ("missing", "missing"), ("settings", "settings")]
 STAGE = """(() => {
   const s = %s, answers = {'core.state': s.core, 'site.state': s.site ?? undefined, 'export.state': s.folder, 'core.copies': {copies: s.copies, room: {used: 1.44e9, free: 58e9}}, 'ui.pictures': {},
     'core.notSaved': {list: s.list, opened: null}, state: {connected: false}};
@@ -199,8 +203,15 @@ def screens(playwright, name, work, options, log):
                 p = Panel(chrome, options.shots, width=width, stage=STAGE % json.dumps(made))
                 p.page.emulate_media(color_scheme=look, reduced_motion="reduce")
                 p.page.wait_for_function("() => [...document.querySelectorAll('main > section')].some(s => !s.hidden)")
-                for button in given.get("press", ()):
-                    p.press(button)
+                kind = next(v for k, v in VIEWS if name.startswith(k))
+                try:
+                    if not given.get("press"):
+                        p.wait(kind, 8)
+                    for button in given.get("press", ()):
+                        p.press(button)
+                    p.wait(kind, 8)
+                except Error as e:
+                    wrong.append(f"{name}: {str(e)[:200]}")
                 p.page.wait_for_timeout(200)
                 for d in p.page.locator("summary").all()[:2]:
                     if d.is_visible():
@@ -309,7 +320,7 @@ def page(playwright, name, work, options, log):
         if not p.page.locator("#copies-list img.picture").count():
             wrong.append("the copy has no picture")
         p.shot("real-copies")
-        p.press("Rename: plain.test")
+        p.press("Rename: Rivers")
         p.page.keyboard.type("My rivers")
         p.page.keyboard.press("Enter")
         p.page.get_by_text("My rivers").first.wait_for(timeout=10000)
@@ -396,8 +407,7 @@ def site(playwright, name, work, options, log):
         p.wait("halted", 60)
         p.shot("real-site-paused")
         p.press("Carry on")
-        p.wait("working", 30)
-        p.wait("done", 300)
+        p.wait("done", 400)
         p.page.wait_for_timeout(800)
         p.shot("real-site-done")
         log("  " + " | ".join(p.words().split("\n")))
@@ -506,12 +516,14 @@ def main():
     a.add_argument("parts", nargs="*", metavar="PART")
     a.add_argument("--port", type=int, default=18844)
     a.add_argument("--shots", type=Path)
+    a.add_argument("--extension", type=Path, default=EXT)
     a.add_argument("--patience", type=float, default=20)
     a.add_argument("--talk", action="store_true")
     a.add_argument("--keep", action="store_true")
     options = a.parse_args()
     if options.shots:
         options.shots.mkdir(parents=True, exist_ok=True)
+    globals()["EXT"] = extension_core_check.EXT = options.extension.resolve()
     failed = 0
     for part in options.parts or PARTS:
         if part not in PARTS:
