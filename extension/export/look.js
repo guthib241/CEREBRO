@@ -31,7 +31,7 @@ export function onStage() {
 //                          m: 1 (a window in front of everything), css, now (address of the picture shown), data (its bytes as an address),
 //                          frame (number of the frame in it), film: 1 (played by the site's own player)}
 //   .at(path)   the element at a path: numbers of children, "s3" for the fourth child in a shadow
-//   .press(path, kind, value)    .still(quiet, most)    .through(most)    .clear()
+//   .press(path, kind, value)    .still(quiet, most)    .through(most, from)   .clear()
 export function looker() {
   if (self.__cbLook) return;
   const frames = new WeakMap(), L = self.__cbLook = {frames, last: performance.now()}, watched = new WeakSet();
@@ -171,13 +171,14 @@ export function looker() {
   };
 
   // Many pictures, and the next part of a long list, come only when somebody scrolls to them. Parts that scroll by themselves are done too.
-  L.through = async most => {
+  // from: where it was scrolled to already. The answer: how high the page was at the end, or 0 when nothing had to be scrolled.
+  L.through = async (most, from = 0) => {
     const end = performance.now() + most, top = document.scrollingElement || document.documentElement;
     const all = [top, ...[...document.querySelectorAll('body *')].filter(e => (e.scrollHeight > e.clientHeight + 80 && e.clientHeight > 100 || e.scrollWidth > e.clientWidth + 80 && e.clientWidth > 100) && /auto|scroll/.test(getComputedStyle(e).overflow)).slice(0, 8)];
     let moved = false;
     for (const e of all) {
       const y = e.scrollTop, x = e.scrollLeft, high = () => e.scrollHeight - e.clientHeight, step = Math.max(200, e.clientHeight * 0.85);
-      for (let at = 0, tries = 0; performance.now() < end;) {
+      for (let at = e === top ? Math.max(0, from - 2 * e.clientHeight) : 0, tries = 0; performance.now() < end;) {
         if (at < high()) { at = Math.min(at + step, high()); e.scrollTop = at; moved = true; tries = 0; await wait(60); continue; }
         if (!moved || ++tries > 6) break;                      // at the end: is there more on its way?
         await wait(60);
@@ -185,8 +186,9 @@ export function looker() {
       for (let at = 0; e !== top && at < e.scrollWidth - e.clientWidth && performance.now() < end;) { at += Math.max(100, e.clientWidth * 0.85); e.scrollLeft = at; moved = true; await wait(60); }
       e.scrollTop = y; e.scrollLeft = x;
     }
-    return moved;
+    return moved ? top.scrollHeight : 0;
   };
+  L.high = () => (document.scrollingElement || document.documentElement).scrollHeight;
 
   // What this page wrote into the tab's own storage must not follow us to the next one.
   L.clear = () => { try { sessionStorage.clear(); } catch (e) { /* it has none */ } };

@@ -32,6 +32,8 @@ export class Stage extends Replay {
     const size = this.environment.viewport || {width: 1280, height: 800};
     await soft(send(this.tab.top, 'Emulation.setDeviceMetricsOverride', {width: size.width, height: size.height, deviceScaleFactor: this.environment.scale || 1, mobile: false}));
     await soft(send(this.tab.top, 'Emulation.setFocusEmulationEnabled', {enabled: true}));      // a tab in the background is drawn too
+    // The browser draws nothing in a tab that nobody can see, and then lists that grow while somebody scrolls stand still. Somebody watches: us.
+    await soft(send(this.tab.top, 'Page.startScreencast', {format: 'jpeg', quality: 1, maxWidth: 16, maxHeight: 16}));
     await soft(send(this.tab.top, 'Page.setDownloadBehavior', {behavior: 'deny'}));
     this.arriving = true;
     await this.fill(this.tab);
@@ -40,6 +42,7 @@ export class Stage extends Replay {
 
   hear(source, name, e) {
     if (name === 'Page.javascriptDialogOpening') return void soft(send(source, 'Page.handleJavaScriptDialog', {accept: false}));
+    if (name === 'Page.screencastFrame') return void soft(send(source, 'Page.screencastFrameAck', {sessionId: e.sessionId}));
     this.tab?.hear(source, name, e);
   }
 
@@ -147,9 +150,18 @@ export class Stage extends Replay {
     return false;
   }
 
+  // Down to the end of the page and back. When more came at the end, and it took its time, once more from there.
   async through(most = 15000) {
-    const got = await Promise.all(this.views().map(f => this.look(f, `__cbLook.through(${most})`, most + 1000)));
-    if (got.some(Boolean)) await this.settle(200, 6000);
+    const end = Date.now() + most;
+    await Promise.all(this.views().map(async f => {
+      for (let from = 0; Date.now() < end && !this.tab.closed;) {
+        const high = await this.look(f, `__cbLook.through(${end - Date.now()}, ${from})`, end - Date.now() + 1000);
+        if (!high) return;
+        await this.settle(200, 6000);
+        if (await this.look(f, '__cbLook.high()', 1000) <= high) return;
+        from = high;
+      }
+    }));
   }
 
   async snap() {
