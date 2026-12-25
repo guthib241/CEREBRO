@@ -7,6 +7,9 @@ The parts: any of the sites in tests/sites (default: the ones in USUAL), and
   store      files are kept once, pieces of them can be read, deleting a copy frees its room, a full disk is told plainly
   one-page   the way of the "save this page" button: one page, saved and finished by itself
   cut-off    the background is stopped in the middle of a saving, and of an open copy; both go on afterwards
+  full       the disk gets full in the middle of a saving: it stops with plain words, and can be carried on when there is room
+  corners    a worker that pages share, a stream without an end, a file of 70 MB, databases in a frame from another address, a
+             cookie that a page brings with it, a request that goes through two redirects, a page open twice at once
   busy       a page that asks for 300 things, with and without saving: how long it takes, and that all 300 are saved
 
 For every site: a person saves it, following its answer sheet. Then the site is switched off, and something else listens at its
@@ -41,7 +44,7 @@ from sites.walk import Walker  # noqa: E402
 EXT = HERE.parent / "extension"
 BROWSER = os.environ.get("CEREBRO_BROWSER") or None
 USUAL = ["plain", "spa", "embed", "token", "live", "worker", "strict", "traps", "video", "downloads", "odds"]
-PARTS = ["key", "store", "one-page", "cut-off", "busy"]
+PARTS = ["key", "store", "one-page", "cut-off", "full", "corners", "busy"]
 
 
 class Chrome:
@@ -404,6 +407,160 @@ def cut_off(playwright, name, work, options, log):
     return wrong, []
 
 
+def full(playwright, name, work, options, log):
+    wrong = []
+    ground = Ground(options.port)
+    ground.start()
+    chrome = Chrome(playwright, work, options.port)
+    try:
+        page, number = chrome.new_tab("http://plain.test/login")
+        chrome.worker().evaluate("""() => { self.write = FileSystemWritableFileStream.prototype.write;
+          FileSystemWritableFileStream.prototype.write = async () => { throw new DOMException('x', 'QuotaExceededError'); }; }""")
+        copy = chrome.ask("begin", tab=number)["copy"]
+        now = chrome.wait("", 40)
+        if not now["problem"].startswith("There is no room left on this computer"):
+            wrong.append(f"a full disk was not told: {now}")
+        kept = [c for c in chrome.ask("copies")["copies"] if c["id"] == copy]
+        if not kept or kept[0]["state"] != "paused":
+            wrong.append(f"the copy is not waiting to be carried on: {kept}")
+        chrome.worker().evaluate("() => { FileSystemWritableFileStream.prototype.write = self.write; }")
+        chrome.ask("begin", tab=number, copy=copy)
+        page.wait_for_timeout(1500)
+        chrome.ask("finish")
+        end = chrome.wait("", 40)
+        got = chrome.run("async (S, id) => (await (await S.copy(id)).exchanges()).filter(x => x.type === 'document' && x.size).length", copy)
+        if (end["last"] or {}).get("done") != "saved" or not got:
+            wrong.append(f"it did not go on afterwards: {end}, {got} pages")
+    finally:
+        chrome.close()
+        ground.stop()
+    return wrong, []
+
+
+CORNERS = {
+    "/": """<!doctype html><title>Corners</title><p id=shared></p><p id=live></p><p id=cookie></p><p id=hops></p><p id=size></p><p id=time></p>
+<iframe src="http://other.test/frame" id=f></iframe><a id=big href="/big.bin">big</a><script>
+const put = (id, t) => { document.getElementById(id).textContent = t; };
+put('cookie', 'cookie: ' + document.cookie);
+const w = new SharedWorker('/shared.js', 'one'); w.port.onmessage = e => put('shared', 'shared: ' + e.data); w.port.postMessage('hello');
+fetch('/hop1').then(r => r.text().then(t => put('hops', t + ' at ' + new URL(r.url).pathname)));
+fetch('/endless').then(async r => { const d = new TextDecoder(), x = r.body.getReader(); let s = '';
+  for (;;) { const {done, value} = await x.read(); if (done) break; s += d.decode(value); put('live', s); } });
+</script>""",
+    "/shared.js": """let n = 0; onconnect = e => { const p = e.ports[0]; p.onmessage = async m => { p.postMessage(m.data + ' ' + ++n + ' ' + await (await fetch('/for-worker.txt')).text()); }; };""",
+    "/for-worker.txt": "words for the worker", "/hop3": "landed",
+    "/frame": """<!doctype html><title>Frame</title><p id=db>frame</p><script>
+const r = indexedDB.open('shelf', 1); r.onupgradeneeded = () => r.result.createObjectStore('s');
+r.onsuccess = () => { const s = r.result.transaction('s', 'readwrite').objectStore('s'), g = s.get('k');
+  g.onsuccess = () => { if (!g.result) s.put({made: new Date(5), n: Math.floor(performance.timeOrigin)}, 'k'); document.getElementById('db').textContent = 'shelf: ' + (g.result ? 'kept ' + g.result.made.getTime() : 'empty'); }; };
+</script>"""}
+
+
+def corners(playwright, name, work, options, log):
+    """See the list at the top."""
+    asked, big, loads = [], bytes(range(251)) * (70_000_000 // 251), [0]
+
+    class H(BaseHTTPRequestHandler):
+        def do_GET(self):
+            path = self.path
+            asked.append(path)
+            if path in ("/hop1", "/hop2"):
+                self.send_response(302)
+                self.send_header("Location", "/hop2" if path == "/hop1" else "/hop3")
+                return self.end_headers()
+            if path == "/endless":
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+                try:
+                    for i in range(600):
+                        self.wfile.write(f"tick {i}. ".encode())
+                        self.wfile.flush()
+                        time.sleep(0.2)
+                except OSError:
+                    return
+            data = big if path == "/big.bin" else CORNERS.get(path, "").encode()
+            self.send_response(200 if data else 404)
+            self.send_header("Content-Type", "application/octet-stream" if data is big else "text/javascript" if path.endswith(".js") else "text/html" if data.startswith(b"<") else "text/plain")
+            self.send_header("Content-Length", str(len(data)))
+            if path == "/":
+                loads[0] += 1
+                self.send_header("Set-Cookie", f"load=number{loads[0]}; Path=/")
+            self.end_headers()
+            try:
+                self.wfile.write(data)
+            except OSError:
+                pass
+
+        def log_message(self, *a):
+            pass
+    wrong = []
+    server = ThreadingHTTPServer(("127.0.0.1", options.port), H)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    chrome = Chrome(playwright, work, options.port)
+
+    def look(page, where, *words):
+        end = time.monotonic() + options.patience
+        while True:
+            text = " | ".join(f.evaluate("() => document.body ? document.body.innerText : ''") for f in page.frames)
+            missing = [w for w in words if w not in text]
+            if not missing:
+                return
+            if time.monotonic() > end:
+                return wrong.append(f"{where}: missing {missing} in {' '.join(text.split())[:400]!r}")
+            page.wait_for_timeout(100)
+    try:
+        first, number = chrome.new_tab()
+        chrome.desk.evaluate("id => chrome.tabs.update(id, {url: 'http://corners.test/'})", number)
+        first.wait_for_url("http://corners.test/")
+        copy = chrome.ask("begin", tab=number)["copy"]
+        first.wait_for_timeout(1500)
+        look(first, "while saving", "shared: hello 1 words for the worker", "tick 3.", "landed at /hop3", "shelf: kept 5")
+        download, tab = chrome.new_tab()
+        chrome.take(tab)
+        try:
+            download.goto("http://corners.test/big.bin")
+        except Error:
+            pass                                   # it is a download, not a page
+        first.wait_for_timeout(500)
+        chrome.ask("finish")
+        end = chrome.wait("", 90)
+        if (end["last"] or {}).get("done") != "saved":
+            return wrong + [f"not finished: {end}"], []
+        for x in chrome.ask("notSaved", copy=copy)["list"]:
+            log(json.dumps(x))
+        have = chrome.run("async (S, id) => (await (await S.copy(id)).exchanges()).map(x => [x.address, x.status, x.body_state, x.size])", copy)
+        if not any(a.endswith("/big.bin") and size == len(big) for a, _, _, size in have):
+            wrong.append(f"the big file is not in the copy: {[h for h in have if 'big' in h[0]]}")
+        server.shutdown()
+        server.server_close()
+        number_then = f"cookie: load=number{loads[0]}"
+        with Tripwire(options.port) as wire:
+            page = chrome.page_of(chrome.ask("open", copy=copy)["tab"], first)
+            look(page, "on the copy", "shared: hello 1 words for the worker", "tick 3.", "landed at /hop3", "shelf: kept 5", number_then)
+            second, tab = chrome.new_tab()
+            chrome.take(tab)
+            second.goto("http://corners.test/")
+            look(second, "a second tab of the copy", "shared: hello", "shelf: kept 5", number_then)
+            second.goto("http://corners.test/big.bin")
+            with second.expect_download(timeout=60000) as d:
+                second.click("#a")
+            if Path(d.value.path()).read_bytes() != big or d.value.suggested_filename != "big.bin":
+                wrong.append("the big file did not come out of the copy as it went in")
+            chrome.ask("close")
+            chrome.wait("", 30)
+            left = chrome.run("S => S.setting('left behind', {})")
+            if left:
+                wrong.append(f"databases of the copy were not taken away: {left}")
+            if wire.asked:
+                wrong.append(f"the site was asked: {wire.asked[:3]}")
+    finally:
+        chrome.close()
+        server.server_close()
+    return wrong, []
+
+
 def busy(playwright, name, work, options, log):
     class H(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -461,7 +618,7 @@ def main():
     ap.add_argument("--patience", type=float, default=12)
     options = ap.parse_args()
     log = (lambda s: print("     ", s, flush=True)) if options.talk else (lambda s: None)
-    does = {"key": key, "store": store, "one-page": one_page, "cut-off": cut_off, "busy": busy}
+    does = {"key": key, "store": store, "one-page": one_page, "cut-off": cut_off, "full": full, "corners": corners, "busy": busy}
     work, bad = Path(tempfile.mkdtemp(prefix="core-check-")), 0
     try:
         for part in options.parts or PARTS + USUAL:

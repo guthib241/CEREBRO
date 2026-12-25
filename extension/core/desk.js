@@ -61,7 +61,7 @@ function badge() {
 // Tell the screens, but not for every single file.
 let telling = null;
 function news() {
-  telling ??= setTimeout(async () => { telling = null; soft(chrome.runtime.sendMessage({what: 'core.changed', state: await state()})); }, 400);
+  telling ??= setTimeout(async () => { telling = null; soft(chrome.runtime.sendMessage({what: 'core.changed', state: await state(false)})); }, 400);
 }
 
 // Written down outside the memory of the background, which the browser may stop at any time.
@@ -400,19 +400,20 @@ woken.then(async cut => {
 // ---------------------------------------------------------------- messages
 const about = async (copy, store) => ({...copy, storage: undefined, environment: undefined, not_cleaned: (copy.not_cleaned || []).length, counts: await (await store.copy(copy.id)).counts()});
 
-export async function state() {
+// lists: with everything that is not in the copy that is open; what is told by itself (core.changed) has only the numbers.
+export async function state(lists = true) {
   const out = {what, note: saying, problem, last, by: job ? job.by : '', copy: null, tabs: job ? [...job.tabs.keys()] : []};
   if (job) {
     const {id, name, start: from} = job.copy.record;
     out.copy = {id, name, start: from, counts: await soft(job.copy.counts())};
     if (job.capture) Object.assign(out, {saved: job.capture.saved, last_address: job.capture.last, carried_on: !!job.cutOff});
-    if (job.replay) Object.assign(out, {shown: job.replay.summary(), lists: job.replay.lists});
+    if (job.replay) Object.assign(out, {shown: job.replay.summary()}, lists ? {lists: job.replay.lists} : {});
   }
   return out;
 }
 
 const messages = {
-  'core.state': state,
+  'core.state': () => state(),
   'core.savePage': m => { const done = savePage(m); return Promise.race([done.then(r => ({...r})), wait(1500).then(() => { done.catch(e => { problem = e.message; news(); }); return {started: true}; })]); },
   'core.begin': async m => { const {copy} = await begin({tab: m.tab, name: m.name, copy: m.copy}); return {copy: copy.id}; },
   'core.finish': () => { finish().catch(() => 0); return {}; },

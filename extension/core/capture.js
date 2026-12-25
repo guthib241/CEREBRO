@@ -334,7 +334,11 @@ export class Capture {
       if (pageName(e.url) !== pageName(tab.document)) this.keep(() => this.copy.addPage({address: e.url, how: 'in-app', came_from: tab.document, document: tab.document}));
       return void setTimeout(() => this.title(tab), 1200);
     }
-    if (name === 'Page.loadEventFired' && !where.sessionId) return void setTimeout(() => { tab.loading = false; this.title(tab); }, 300);
+    if (name === 'Page.loadEventFired' && !where.sessionId) {
+      setTimeout(() => { tab.loading = false; this.title(tab); }, 300);
+      // The person may close this tab, or go to another site, before the end.
+      return void setTimeout(() => { if (!tab.remembering) { tab.remembering = true; this.keep(() => this.remember(tab)).then(() => setTimeout(() => { tab.remembering = false; }, 8000)); } }, 1500);
+    }
     if (name === 'Network.requestWillBeSent') return void tab.sent.set(e.requestId, {url: e.request.url, method: e.request.method, headers: e.request.headers, type: e.type, body: e.request.postData});
     if (name === 'Network.responseReceivedExtraInfo') {
       const c = Object.entries(e.headers).filter(([k]) => k.toLowerCase() === 'set-cookie').flatMap(([k, v]) => v.split('\n').map(x => [k, x]));
