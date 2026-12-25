@@ -22,7 +22,7 @@ export async function ask(what, more = {}) {
 // ---- extension/core
 export const core = {
   state: () => ask('core.state'),
-  savePage: (tab, copy) => ask('core.savePage', {tab, copy}),
+  savePage: (tab, copy, name) => ask('core.savePage', {tab, copy, name}),
   look: (tab, copy) => ask('core.begin', {tab, copy}),
   finish: () => ask('core.finish'), pause: () => ask('core.pause'), forget: () => ask('core.forget'), close: () => ask('core.close'),
   open: (copy, own) => ask('core.open', {copy, window: own}),

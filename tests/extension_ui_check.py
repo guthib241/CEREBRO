@@ -20,8 +20,10 @@ import re
 import shutil
 import sys
 import tempfile
+import threading
 import time
 import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -412,6 +414,34 @@ def site(playwright, name, work, options, log):
     return wrong, []
 
 
+class Gone:
+    """A website that is switched off a moment later."""
+
+    def __init__(self, port):
+        self.on = True
+
+        class H(BaseHTTPRequestHandler):
+            def do_GET(h):
+                if self.on:
+                    self.answer(h)
+
+            def log_message(self, *a):
+                pass
+        self.server = ThreadingHTTPServer(("127.0.0.1", port), H)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def answer(self, h):
+        h.send_response(200)
+        h.send_header("Content-Type", "text/html")
+        h.end_headers()
+        h.wfile.write(b"<!doctype html><title>Here for a moment</title><p>Hello")
+
+    def stop(self):
+        self.on = False
+        self.server.shutdown()
+        self.server.server_close()
+
+
 def stopped(playwright, name, work, options, log):
     wrong = []
     with Journey(playwright, work, options, "plain", "http://plain.test/lessons/2") as j:
@@ -447,7 +477,10 @@ def stopped(playwright, name, work, options, log):
         p.press("Save something else")
         # ---- a page that never opens, and pages that may not be touched
         copies = len(chrome.ask("copies")["copies"])
-        j.ground.stop()
+        gone = Gone(options.port + 1)
+        j.tab.goto(f"http://127.0.0.1:{options.port + 1}/")
+        gone.stop()
+        p.page.get_by_text("Here for a moment").wait_for(timeout=10000)
         p.press("Save this page")
         p.page.locator("#trouble").wait_for(state="visible", timeout=90000)
         p.shot("real-not-opened")

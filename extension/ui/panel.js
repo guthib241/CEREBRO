@@ -15,7 +15,7 @@ let kinds = {};                                    // {copy: 'page', 'site' or '
 let place = 'save', view = '', seen = {core: {what: ''}, site: {phase: ''}, folder: {}}, here = null;
 let wrong = null, halt = null, busy = false, moved = false;
 let kept = null;                                   // {done, copy, left}: a paused copy that the person called finished
-let copies = null, room = null, pictures = {}, asking = null, missingOf = null, told = 0;
+let copies = null, room = null, pictures = {}, asking = null, missingOf = null, told = false;
 
 // ---------------------------------------------------------------- the tab this is about
 const ours = new URLSearchParams(location.search).get('tab');
@@ -61,10 +61,12 @@ function draw() {
   if (!changed) return;
   // The keyboard goes where the eyes go: to the new screen, when what was pressed is gone.
   const title = [...$(now).querySelectorAll('h1')].find(h => h.getClientRects().length);
-  if (moved || document.activeElement === document.body && told++) { if (title) title.focus(); } else if (title) put('aloud', title.textContent);
-  moved = false;
+  if (moved || told && nowhere()) { if (title) title.focus(); put('aloud', ''); } else if (title && told) put('aloud', title.textContent);
+  moved = false; told = true;
   scrollTo(0, 0);
 }
+
+const nowhere = () => document.activeElement === document.body || !document.activeElement?.getClientRects().length;
 
 const drawing = {
   home() {
@@ -97,7 +99,7 @@ const drawing = {
     if (by === 'look' && !ending && !line) line = t('now_look');
     put('now', line || t(ending ? 'now_last_files' : 'now_starting'));
     const share = whole && s.phase !== 'measuring' ? done / Math.max(1, done + todo) : 1 - Math.exp(-(saved || done) / 40);
-    document.querySelector('.sheets').style.height = Math.round((ending && whole ? 1 : share) * 13) * 8 + 'px';
+    document.querySelector('.sheets').style.height = Math.round((ending && whole ? 1 : share) * 9) * 8 + 'px';
     const tray = $('tray');
     if (whole && !ending) { tray.setAttribute('aria-valuenow', Math.round(share * 100)); tray.setAttribute('aria-valuetext', t('tray', count(done), count(done + todo))); }
     else { tray.removeAttribute('aria-valuenow'); tray.removeAttribute('aria-valuetext'); }
@@ -125,7 +127,7 @@ const drawing = {
     put('halted-text', t({signed_out: 'out', '': 'paused'}[h.kind] || h.kind));
     put('halted-name', c ? [c.name, many('pages', c.counts.pages), size(c.counts.bytes)].join(', ') : '');
     show('halted-out', h.kind === 'signed_out'); show('halted-room', h.kind === 'full');
-    show('halted-on', !!h.copy); show('halted-keep', !!h.copy);
+    show('halted-on', !!h.copy); show('halted-keep', !!h.copy && (!c || c.counts.pages > 0));
     $('halted-on').disabled = $('halted-keep').disabled = busy;
   },
 
@@ -263,16 +265,22 @@ function notice(c, s) {
   const key = JSON.stringify([c.problem, c.last && [c.last.done, c.last.copy], s.phase, s.why, s.copy]);
   if (key === handled) return;
   handled = key;
+  if (halt && !halt.mine) halt = null;             // carried on or put away in another window
   const what = trouble(c.problem), waiting = (copies || []).find(x => x.state === 'paused');
   if (s.phase === 'paused') halt = {kind: s.why || '', copy: s.copy};
   else if (what && ['full', 'closed', 'told', 'cut'].includes(what.kind)) halt = {kind: what.kind, copy: (c.last && c.last.copy) || waiting?.id || ''};
   else if (c.last && c.last.done === 'paused') halt = {kind: '', copy: c.last.copy};
-  else if (what) {
-    wrong = what;
-    // A page that never opened leaves a copy with nothing in it. Nobody wants that one.
-    const empty = what.kind === 'not_opened' && c.last && (copies || []).find(x => x.id === c.last.copy && !x.counts.pages);
-    if (empty) core.remove(empty.id).then(readCopies).then(draw).catch(() => 0);
-  }
+  else if (what) { wrong = what; if (what.kind === 'not_opened') dropEmpty(); }
+}
+
+// A page that never opened leaves a copy with nothing in it. Nobody wants that one.
+async function dropEmpty() {
+  const {last} = await core.state();
+  await core.forget();
+  await readCopies();
+  const empty = last && copies.find(x => x.id === last.copy && !x.counts.pages);
+  if (empty) { await core.remove(empty.id).catch(() => 0); await readCopies(); }
+  draw();
 }
 
 const learnMissing = id => learning ??= core.notSaved(id).then(got => { missingOf = {id, list: got.list, opened: got.opened}; }, e => { wrong = trouble(e.message); }).finally(() => { learning = null; draw(); });
@@ -285,11 +293,11 @@ function press(work) {
     const button = e?.currentTarget;
     busy = true; wrong = null; moved = true;
     draw();
-    try { await work(); } catch (e) { wrong = e.trouble || trouble(e.message); if (wrong.kind === 'full') { halt = {kind: 'full', copy: halt?.copy || ''}; wrong = null; handled = ''; place = 'save'; } }
+    try { await work(); } catch (e) { wrong = e.trouble || trouble(e.message); if (wrong.kind === 'full') { halt = {kind: 'full', copy: halt?.copy || '', mine: true}; wrong = null; handled = ''; place = 'save'; } else if (wrong.kind === 'not_opened') await dropEmpty(); }
     busy = false;
     await refresh();
     moved = false;
-    if (button?.isConnected && document.activeElement === document.body && button.getClientRects().length) button.focus();
+    if (button?.isConnected && nowhere() && button.getClientRects().length && !button.disabled) button.focus();
   };
 }
 
@@ -300,7 +308,7 @@ const limits = () => ({pages: set.pages, bytes: set.bytes, steps: set.steps, sub
 // start('page', tab, copy): copy only when it is there already
 async function start(kind, tab, copy) {
   await fresh();
-  let got = kind === 'site' ? await site.start(tab, limits(), copy) : kind === 'page' ? await core.savePage(tab, copy) : await core.look(tab, copy);
+  const got = kind === 'site' ? await site.start(tab, limits(), copy) : kind === 'page' ? await core.savePage(tab, copy, copy ? '' : (here && here.id === tab && here.title || '')) : await core.look(tab, copy);
   if (!got) throw new Error(t(kind === 'site' ? 'not_ready_site' : 'could_not'));
   const id = got.copy || copy || (await core.state()).copy?.id;
   if (id) await remember(id, kind);

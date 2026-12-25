@@ -149,15 +149,18 @@ export async function savePage({tab: tabId, name = '', twice = true, gate = null
 
 async function onePage(copy, capture, tab, url, twice) {
   say('Opening the page...');
+  // Paused, stopped or closed in the meantime: then this is over, and must not touch a saving that began after it.
+  const mine = () => job && job.capture === capture && what === 'saving', over = {copy: copy.id, left: []};
   const got = await capture.open(tab, url, {how: 'start'});
-  if (!got.ok && !web(tab.url) || job?.copy !== copy) { await finish(); throw new Error('The page did not open. ' + (got.why || '')); }
+  if (!mine()) return over;
+  if (/^net::/.test(got.why) || !got.ok && !web(tab.url)) { await finish(); throw new Error('The page did not open. ' + (got.why || '')); }
   await wholePage(tab, capture);
   await capture.pageDone(tab);
-  if (twice && job?.copy === copy && what === 'saving') {
+  if (twice && mine()) {
     say('Looking at it a second time...');
     await capture.open(tab, tab.document || url, {how: 'start'});
   }
-  return finish();
+  return mine() ? finish() : over;
 }
 
 // Many pictures come only when somebody scrolls to them.
