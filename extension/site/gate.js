@@ -15,7 +15,7 @@
 //   Requests:   gate.judge(asked), judgeSocket, sawAnswer, pressed, navigated, pageScript, workerScript: as core/capture.js wants them
 //               gate.files       Map address -> {address, page, label, method}: files that a press would have downloaded
 //               gate.kept        Set: addresses that turned out to be a file when they were opened; it is saved
-//               gate.expect(address)     let this one through, although its address looks like a file
+//               gate.expect(address)     let this one through when CEREBRO fetches it, although its address looks like a file
 //               gate.keepsBack(asked, status, headers) -> true     the page must not get this answer (a download would begin; it is saved all the same)
 //
 // How a request is judged. It is the page's own when nothing was pressed since its page was opened and the page is still
@@ -288,6 +288,7 @@ function asksForOlder(message) {
 
 const SIGNS_OUT = 'This would have signed you out.', CHANGES = 'This would have changed something on the site.', REPORT = 'A report to the site about what you looked at. The page does not need it.',
   UNSURE = 'Nothing showed whether this only reads something or changes it, so it was not sent.', CHECK_FAILED = 'The safety check itself failed, so this was not sent.';
+export const SEPARATE = 'A file. It is fetched separately.';
 const no = (reason, category = 'write', more = {}) => ({allow: false, reason, category, ...more});
 const yes = (category = 'read', more = {}) => ({allow: true, reason: '', category, ...more});
 const LONGEST_LOAD = 60_000, QUIET = 5000;
@@ -420,12 +421,12 @@ export function makeGate({mode = 'person', words = {}, pace = null, heard = null
 
     // A press may not start a download: the file is put on a list and fetched once, into the copy.
     function file() {
-      if (!explore || expected.has(address) || ['image', 'stylesheet', 'script', 'font', 'manifest', 'texttrack', 'websocket', 'media'].includes(a.type)) return null;
+      if (!explore || expected.has(address) && !a.nav && !a.pressed || ['image', 'stylesheet', 'script', 'font', 'manifest', 'texttrack', 'websocket', 'media'].includes(a.type)) return null;
       const kind = fileKind(a.address), page = !mine && (a.nav || !kind) && downloadish(a.address, a.nav);
       if (!page && !(kind === 'documents' && !mine) && !(kind && a.nav)) return null;
       if (method !== 'GET') return no('The site makes this file only when asked in a way that could change something.', 'file', stay);
       if (!files.has(address)) files.set(address, {address, page: a.page, label: a.pressed ? a.pressed.label : '', method});
-      return no('A file. It is fetched separately.', 'file', stay);
+      return no(SEPARATE, 'file', stay);
     }
 
     function get() {

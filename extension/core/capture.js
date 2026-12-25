@@ -19,7 +19,7 @@
 //   cap.cache(true)                       let the browser use what it has kept from pages saved before (a site with many
 //                                         pages goes faster); what is answered that way and not in the copy is fetched
 //   cap.tooMuch = size => ''              may be set: a sentence when a file of this size is not wanted any more (a limit)
-//   cap.tabs                              Map: tab number -> Tab (core/tab.js), with url, document, pressed, press, visit
+//   cap.tabs                              Map: tab number -> Tab (core/tab.js), with url, document, pressed, press, visit (a page was asked for), arrivals (pages that came)
 import {fromBase64, text, utf8} from './bytes.js';
 import {bodyOf, mayI, one, pairs, pause, send, soft, Tab, web, within} from './tab.js';
 import {addressFamily, canonicalKey, differingFields, isCredential, graphqlOperations, pageName, requestFields} from './key.js';
@@ -55,7 +55,7 @@ export class Capture {
   async take(id) {
     const tab = new Tab(id, this);
     Object.assign(tab, {asked: new Map(), byNet: new Map(), cookies: new Map(), sent: new Map(), open: new Map(), streams: new Map(), flying: new Map(), sockets: new Map(),
-      typed: false, pressed: null, press: null, held: [], visit: 0, document: '', how: '', from: '', line: Promise.resolve(), origins: new Set()});
+      typed: false, pressed: null, press: null, held: [], visit: 0, arrivals: 0, document: '', how: '', from: '', line: Promise.resolve(), origins: new Set()});
     this.tabs.set(id, tab);
     try { await tab.attach(); } catch (e) { this.tabs.delete(id); throw e; }
     return tab;
@@ -131,6 +131,7 @@ export class Capture {
     tab.held.push({method: info.method, address: info.url, reason: d.reason});
     this.keep(() => this.copy.refuse({method: info.method, address: info.url, reason: d.reason || 'This might have changed something on the site.', page: info.page, detail: d.detail || '', status: d.status || 0, press: info.press, body: info.body, contentType: info.contentType}));
     this.changed();
+    if (info.type === 'document' && tab.frame(e.frameId) === 'main') tab.loading = false;                     // the page stays where it is
     if (!d.status) return tab.refuse(where, e);
     return tab.answer(where, e, d.status, [{name: 'access-control-allow-origin', value: info.headers.origin || '*'}].concat(info.headers.origin ? [{name: 'access-control-allow-credentials', value: 'true'}] : []));
   }
@@ -138,6 +139,7 @@ export class Capture {
   async arriving(tab, where, e, info) {
     const status = e.responseStatusCode, headers = pairs(e.responseHeaders), kept = !!status && !!this.gate.keepsBack?.({address: info.url, type: info.type}, status, headers);
     const go = () => kept ? tab.answer(where, e, 204, []) : send(where, 'Fetch.continueRequest', {requestId: e.requestId});
+    if ((kept || status === 204 || status === 205) && info.type === 'document' && tab.frame(info.frame) === 'main') tab.loading = false;      // the page stays where it is
     if (e.responseErrorReason) {
       if (!['Aborted', 'BlockedByClient'].includes(e.responseErrorReason)) this.keep(async () => {
         await this.lose(tab, info, 'The site did not answer.', e.responseErrorReason);
@@ -327,6 +329,7 @@ export class Capture {
       const f = e.frame, main = f.id === tab.mainFrame;
       this.gate.navigated?.({tab: tab.id, frame: tab.frame(f.id), main, address: f.url});
       if (!main) return;
+      tab.arrivals++;
       Object.assign(tab, {typed: false, pressed: null, document: f.url, loading: true});
       if (!web(f.url) || f.unreachableUrl) return;
       const how = tab.how || (tab.first ? 'person' : 'start'), from = tab.from;

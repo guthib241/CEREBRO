@@ -9,7 +9,7 @@
 //       pulse()    called between two steps; it throws when everything must stop
 //       spoiled(addresses, press)            a press led to "please sign in", "come back later" or a page that is saved in its own turn: what came of it is taken out
 //   const trouble = await look.open()        open the page -> null, or {kind, why} as whatIsWrong gives it. Throws NotAPage.
-//   await look.everything()                  the rest of what is said above
+//   await look.everything(between)           the rest of what is said above. between(): called when all is in sight and nothing is pressed yet
 //   look.found                               {title, links, ...}: what stands on the page            look.since    when it was opened last
 //   await leaveTab(capture, tab)             away from a page without its sending anything
 //
@@ -334,13 +334,14 @@ export class Reveal {
   }
 
   // ---- the whole page
-  async everything() {
+  async everything(between = () => 0) {
     this.gather();
     await this.scroll();
     await this.controls();
     this.gather();
     await this.otherSizes();
     await this.play();
+    await between();
     await this.useControls();
     await this.secondLook();
   }
@@ -505,11 +506,11 @@ export class Reveal {
     }
     const control = {css: c.css, frame: c.frame, do: c.do, ...(value !== null ? {value} : {})};
     if (chain.length) control.after = chain.map(([k, x, n]) => ({css: k.css, frame: k.frame, do: k.do, ...(x !== null ? {value: x} : {}), ...(n > 1 ? {times: n} : {})}));
-    const before = await this.words(), was = tab.url, visit = tab.visit, loads = tab.loads, {freshIn} = this.shared;
+    const before = await this.words(), was = tab.url, {arrivals, visit} = tab, loads = tab.loads, {freshIn} = this.shared;
     const {number, held} = await capture.press(tab, {label: c.label, control}, () => this.ask(h.where, script(useIt, [c.do, value]), 5000), {quiet: 250, most: this.restless ? 2500 : 12000});
     if (tab.closed || tab.crashed) throw new Error('The page stopped working.');
     if (tab.visit !== visit) await capture.settled(tab, {quiet: 400, most: 20000, after: web(tab.url) && tab.loads === loads && tab.loading ? loads : undefined});
-    const newPage = tab.visit !== visit, fresh = freshIn.get(number) || 0, after = await this.settledWords(), changed = {};
+    const newPage = tab.arrivals !== arrivals, fresh = freshIn.get(number) || 0, after = await this.settledWords(), changed = {};
     freshIn.delete(number);
     if (fresh) changed.answers = fresh;
     if (newPage && web(tab.url)) {

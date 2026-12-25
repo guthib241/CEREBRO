@@ -25,7 +25,7 @@ import {begin, busy, carryOnWith, finish, pause as pauseCore, setNote, state as 
 import {canonicalKey, pageName} from '../core/key.js';
 import {openStore} from '../core/store.js';
 import {one, pause, send, soft, web} from '../core/tab.js';
-import {makeGate} from './gate.js';
+import {makeGate, SEPARATE} from './gate.js';
 import {countAsk, leaveTab, newShared, NotAPage, PageTrouble, Reveal} from './reveal.js';
 import {family, looksLikeFile, retryAfter, Scope, tidyAddress} from './scope.js';
 
@@ -165,13 +165,14 @@ class Run {
       if (j.kind === 'page' && ['taken', 'done', 'failed'].includes(j.state)) pages++;
       if (j.state !== 'todo') continue;
       if (j.kind === 'page') waits = true;
-      if (j.until > now) continue;
+      if (j.until > now || j.kind === 'file' && this.beingOpened(j.source)) continue;      // the page it stands on will fetch it
       if (!best || (j.kind === 'file') > (best.kind === 'file') || j.kind === best.kind && (j.depth - best.depth || j.order - best.order) < 0) best = j;
     }
     if (this.set.pages && pages >= this.set.pages) { if (waits) this.limit = 'pages'; if (!best || best.kind === 'page') return this.files(now); }
     return best;
   }
-  files(now) { return this.all('file', 'todo').find(j => j.until <= now) || null; }
+  files(now) { return this.all('file', 'todo').find(j => j.until <= now && !this.beingOpened(j.source)) || null; }
+  beingOpened(address) { return web(address) && this.jobs.get(this.key('page', address))?.state === 'taken'; }
 
   over() { return !this.now.size && (this.limit === 'bytes' || !this.all('file', 'todo').length && (this.limit === 'pages' || !this.all('page', 'todo').length)); }
 
@@ -272,10 +273,10 @@ class Run {
         return await this.done(job, kept, 'It leads to ' + pageName(at));
       }
       stage = 'look';
-      await look.everything();
+      await look.everything(() => this.filesHere(tab, job));
       await this.capture.pageDone(tab);
       this.collect();
-      await this.filesHere(tab, job);
+      await this.filesHere(tab, job);                                       // those that a press asked for
     } catch (e) {
       if (e instanceof PageTrouble) return await this.wrong(tab, job, kept, e.trouble, look.since);
       if (e instanceof NotAPage && stage === 'open') return this.notAPage(tab, job, kept, e);
@@ -289,8 +290,19 @@ class Run {
     await this.stored();
     if (job.kind === 'page' && !note) { await this.capture.learn(); this.lastDone.push(job.address); if (this.lastDone.length > 50) this.lastDone.shift(); }
     await this.copy.foundAgain(job.address);
+    if (job.kind === 'file') await this.fetched(job.address);
     this.put(kept, {state: 'done', reason: '', note});
     await this.stored();
+  }
+
+  // "A file. It is fetched separately." need not be told any more.
+  fetched(address) {
+    const key = canonicalKey('GET', this.copy.redact(address));
+    return this.copy.store.step(['refused'], 'readwrite', of => new Promise((yes, no) => {
+      const r = of('refused').index('key').openCursor(IDBKeyRange.only([this.copy.id, key]));
+      r.onerror = () => no(r.error);
+      r.onsuccess = () => { const c = r.result; if (!c) return yes(); if (c.value.reason === SEPARATE) c.delete(); c.continue(); };
+    }));
   }
 
   async notAPage(tab, job, kept, e) {
@@ -372,6 +384,7 @@ class Run {
   async filesHere(tab, job) {
     for (const f of this.all('file', 'todo').filter(x => pageName(x.source) === pageName(job.address) && x.until <= Date.now())) {
       this.pulse(tab);
+      if (!web(tab.url)) return;                                            // a press led away from the page: they come in their own turn
       if (f.state !== 'todo') continue;                                     // another tab has taken it in the meantime
       if (this.set.bytes && this.copy.record.bytes >= this.set.bytes) return;
       this.put(f, {state: 'taken'});
@@ -389,7 +402,8 @@ class Run {
     this.gate.expect(job.address);
     const sha = await this.capture.fetchFile(tab, job.address, job.source || this.start), x = sha && await saved();
     if (!sha) {
-      if (await this.copy.wasRefused({address: job.address})) return this.put(kept, {state: 'skipped', reason: 'The safety check held it.'});
+      const no = await this.copy.wasRefused({address: job.address});
+      if (no && no.reason !== SEPARATE) return this.put(kept, {state: 'skipped', reason: 'The safety check held it.'});
       if (this.capture.tooMuch && this.set.bytes && this.copy.record.bytes >= this.set.bytes || job.tries + 1 >= TRIES) return this.put(kept, {state: 'failed', reason: 'The site did not give the file.', again: true});
       return this.later(kept, 'The site did not give the file.', 3 ** job.tries);
     }
@@ -474,6 +488,7 @@ async function work(r) {
     r.capture.cache(true);
     await Promise.all(Array.from({length: AT_ONCE}, () => r.worker()));
     r.collect();
+    for (const f of r.all('file', 'done')) await r.fetched(f.address);
     await Promise.allSettled([...r.writes]);
   } catch (e) { problem = e.message; console.warn('CEREBRO:', e); }
   if (!r.halted && !problem && !r.capture.over && !r.all('page', 'done').length) problem = (r.all('page', 'failed', 'skipped')[0] || {}).reason || 'Not one page could be opened.';      // never "done" with nothing in it
