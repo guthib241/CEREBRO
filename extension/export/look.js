@@ -75,7 +75,7 @@ export function looker() {
     if (tag === 'select') { if (e.multiple || e.options.length < 2 || e.options.length > 40) return null; k.kind = 'choose'; k.options = [...e.options].filter(o => !o.disabled && !o.selected).map(o => o.value); k.now = e.value; }
     else if (link && !/^(#|javascript:)/i.test(link)) { if (!e.matches(PRESS) && !REVEALS.test(label(e)) && !e.hasAttribute('data-remote')) return null; k.kind = 'link'; }
     else if (tag === 'a' || e.matches(PRESS)) { /* a button of some kind */ }
-    else if (e.matches('[tabindex="0"],[aria-haspopup]') && !hand) k.kind = 'hover';
+    else if (e.matches('[tabindex="0"],[aria-haspopup]') && cs.cursor !== 'pointer') k.kind = 'hover';
     else if (!hand || cs.cursor !== 'pointer' || tag === 'label' || tag === 'option' || e.closest('label')) return null;
     const r = e.getBoundingClientRect();
     if (r.width < 2 || r.height < 2) return null;

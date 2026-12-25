@@ -17,7 +17,7 @@ const LOOK = `(${looker})()`;
 export class Stage extends Replay {
   constructor(copy) {
     super({copy, nearest: true});
-    this.worlds = new Map(); this.arriving = false; this.answer = null; this.moved = null; this.trail = []; this.firstJar = null;
+    this.worlds = new Map(); this.arriving = false; this.answer = null; this.moved = null; this.trail = []; this.firstJar = null; this.held = null;
   }
 
   get pageScript() { return this.before + inject(onStage) + this.storageScript() + this.after; }
@@ -88,13 +88,14 @@ export class Stage extends Replay {
   }
 
   async show({address, answer = null}) {
+    await this.letGo();
     await this.fresh();
     await soft(send(this.tab.top, 'Page.navigate', {url: 'about:blank'}));
     this.worlds.clear(); this.trail = []; this.moved = null; this.answer = answer; this.arriving = true;
     const before = this.tab.loads, r = await soft(send(this.tab.top, 'Page.navigate', {url: address})), end = Date.now() + 25000;
     if (!r || r.errorText && r.errorText !== 'net::ERR_ABORTED') { this.arriving = false; return {ok: false, url: address}; }
     while (!this.tab.closed && Date.now() < end && this.tab.loads === before) await pause(25);
-    await this.settle(250, 12000);
+    await this.settle(250, 12000, 400);              // some pages ask the same thing again until they like the answer
     await this.tab.everywhere('self.__cbFreeze && __cbFreeze()', 2500);
     await this.settle(100, 3000);
     this.arriving = false;
@@ -135,10 +136,10 @@ export class Stage extends Replay {
   }
 
   // Until nothing is asked for and nothing changes any more.
-  async settle(quiet, most) {
+  async settle(quiet, most, net = Math.min(quiet, 120)) {
     const end = Date.now() + most;
     while (!this.tab.closed && Date.now() < end) {
-      if (this.tab.waiting || Date.now() - this.tab.lastBusy < Math.min(quiet, 120)) { await pause(15); continue; }
+      if (this.tab.waiting || Date.now() - this.tab.lastBusy < net) { await pause(15); continue; }
       const asked = this.tab.lastBusy;
       await Promise.all(this.views().map(f => this.look(f, `__cbLook.still(${quiet}, ${Math.max(50, end - Date.now())})`, end - Date.now() + 500)));
       if (!this.tab.waiting && this.tab.lastBusy === asked) return true;
@@ -176,16 +177,35 @@ export class Stage extends Replay {
 
   async press(path, kind = 'press', value = '') {
     this.moved = null; this.trail = [];
+    await this.letGo();
     let f = this.views()[0], at = path;
     for (let i; (i = at.search(/\/f(\/|$)/)) >= 0;) {
       const id = await this.look(f, `(() => { const e = __cbLook.at(${JSON.stringify(at.slice(0, i))}); return e && __cbLook.frames.get(e) || ''; })()`), next = this.views().find(x => x.id === id);
       if (!next) return null;
       f = next; at = at.slice(i + 2);
     }
+    if (kind === 'hover') await this.hold(f, at);
     if (!await this.look(f, `__cbLook.press(${JSON.stringify(at)}, ${JSON.stringify(kind)}, ${JSON.stringify(value)})`)) return null;
     await this.settle(130, 5000);
     const lost = this.trail.find(t => ['missing', 'held', 'failed'].includes(t.where) && ['data', 'page', 'connection'].includes(t.what));
     return {moved: this.moved, lost: this.moved && this.moved.lost ? this.moved.address : lost ? lost.address : ''};
+  }
+
+  // The browser is told to draw this place as if the mouse were on it, until something else is pressed.
+  async hold(f, path) {
+    const ask = (m, p) => soft(send(f.where, m, p));
+    await ask('DOM.enable'); await ask('CSS.enable'); await ask('DOM.getDocument', {depth: 0});
+    await this.look(f, '1');
+    const e = await ask('Runtime.evaluate', {expression: `__cbLook.at(${JSON.stringify(path)})`, contextId: this.worlds.get(f.id)}), n = e && e.result.objectId && await ask('DOM.requestNode', {objectId: e.result.objectId});
+    if (n && n.nodeId) { await ask('CSS.forcePseudoState', {nodeId: n.nodeId, forcedPseudoClasses: ['hover']}); this.held = {where: f.where, nodeId: n.nodeId}; }
+    else await ask('CSS.disable').then(() => ask('DOM.disable'));
+  }
+
+  async letGo() {
+    if (!this.held) return;
+    const {where, nodeId} = this.held;
+    this.held = null;
+    await soft(send(where, 'CSS.forcePseudoState', {nodeId, forcedPseudoClasses: []})); await soft(send(where, 'CSS.disable')); await soft(send(where, 'DOM.disable'));
   }
 
   async end() {

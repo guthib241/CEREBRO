@@ -149,7 +149,7 @@ export async function explore(stage, reload, {until = Date.now() + 40000, skip =
       else if (r.lost) e = {lost: r.lost};
       else if (c.kind !== 'hover' && stage.tab.url !== before && stage.isPage && stage.isPage(stage.tab.url)) { e = {page: {address: stage.tab.url, answer: null}}; here = null; s.go.set(key, e); told(c, true); return e; }
       else e = now === s ? {none: 1} : {to: now};
-      here = e.to || now === s ? now : null;                 // something was not in the copy, or the page is half on its way: begin again
+      here = e.lost || !e.to && now !== s ? null : now;      // something was not in the copy, or the page is half on its way: begin again
       if (!e.to && now !== s && !now.go.size && now === states[states.length - 1]) { states.pop(); byName.delete(now.name); }
     }
     s.go.set(key, e);

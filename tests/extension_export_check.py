@@ -196,6 +196,8 @@ def simple(playwright, chrome, copy, sheet, work, options, log, secrets):
 
         # the answer sheet; the addresses of pictures are different here, so only whether they show counts
         sheet = json.loads(json.dumps(sheet).replace("i.src === new URL(i.dataset.src, location).href", "i.naturalWidth > 0"))
+        for p in sheet["pages"]:                   # a page that moved on is one file here, with what it ended up showing
+            p["moved"] = p.pop("ends_at", None)
         w.sheet = sheet
         pages = {p["address"]: p for p in sheet["pages"]}
         for x in w.look():
@@ -204,7 +206,7 @@ def simple(playwright, chrome, copy, sheet, work, options, log, secrets):
             if x.ok or state.get("held_is_fine"):
                 continue
             why = next((v for k, v in CANNOT.items() if k in address), None)
-            if not w.file_of(address) and "ends_at" in pages.get(address, {}):
+            if not w.file_of(address) and pages.get(address, {}).get("moved"):
                 why = "an address that only sends on to another page"
             (notes if why else wrong).append(f"the simple copy, {x.kind} {x.name}: {x.why}" + (f" ({why})" if why else ""))
         # every page by itself: pictures, links, scripts

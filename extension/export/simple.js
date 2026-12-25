@@ -61,6 +61,7 @@ class Work {
     const r = this.copy.record, all = (await this.copy.pages()).filter(p => web(p.address)).sort((a, b) => a.first_seen - b.first_seen), start = pageName(r.start || '');
     all.sort((a, b) => (b.address === start) - (a.address === start));
     const titles = new Map();
+    for (const p of all) if (!p.title && !new URL(p.address).hash) p.title = await this.titleOf(p.address);
     for (const p of all) titles.set(p.title, (titles.get(p.title) || 0) + 1);
     for (const p of all) {
       const u = new URL(p.address), {x} = await this.files.find(p.address, {document: true}), type = x ? one(x.headers, 'content-type') : '';
@@ -81,6 +82,13 @@ class Work {
     this.playlists = new Map();                    // by page: what says how the pieces of a film belong together
     for await (const x of this.copy.each()) if (x.status === 200 && x.body && x.size < 5e6 && (/mpegurl/i.test(one(x.headers, 'content-type')) || /\.m3u8([?#]|$)/i.test(x.address)))
       this.playlists.set(x.page, [...(this.playlists.get(x.page) || []), x]);
+  }
+
+  // Some pages were gone again before they had said their name.
+  async titleOf(address) {
+    const {x} = await this.files.find(address, {document: true});
+    if (!x || !x.body || x.status !== 200 || !/html/i.test(one(x.headers, 'content-type'))) return '';
+    return textOf((/<title[^>]*>([^<]*)/i.exec(new TextDecoder().decode(await this.copy.readBody(x.body, 0, 50000))) || [])[1] || '');
   }
 
   async run(stage) {
@@ -168,7 +176,7 @@ class Work {
     const name = pageName(address) + ' ' + answer.sha;
     if (!this.answers.has(name)) {
       if (this.answers.size >= MOST_ANSWERS) return {away: address};
-      const from = this.pages.get(pageName(address)), title = (/<title[^>]*>([^<]*)/i.exec(new TextDecoder().decode(answer.bytes.subarray(0, 20000))) || [])[1]?.trim() || (from ? from.title : 'Page');
+      const from = this.pages.get(pageName(address)), title = textOf((/<title[^>]*>([^<]*)/i.exec(new TextDecoder().decode(answer.bytes.subarray(0, 20000))) || [])[1] || '') || (from ? from.title : 'Page');
       const page = {address: pageName(address), title, file: this.names.take('pages/', plainName(title) || 'page', 'html'), answer: {...answer, bytes: undefined, b64: toBase64(answer.bytes)}, after: true};
       this.answers.set(name, page); this.queue.push(page);
     }
@@ -360,6 +368,7 @@ class Work {
   }
 }
 
+const textOf = s => s.replace(/&(?:#(\d+)|#x([0-9a-f]+)|(amp|lt|gt|quot|apos|nbsp));/gi, (all, d, h, n) => n ? {amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' '}[n.toLowerCase()] : String.fromCodePoint(Math.min(0x10ffff, d ? +d : parseInt(h, 16)))).replace(/\s+/g, ' ').trim();
 const decodeURI_ = s => { try { return decodeURIComponent(s); } catch (e) { return s; } };
 const short = address => { address = shown(address); try { const u = new URL(address); return u.host + decodeURI_(u.pathname === '/' ? '' : u.pathname) + decodeURI_(u.search) + decodeURI_(u.hash); } catch (e) { return address; } };
 

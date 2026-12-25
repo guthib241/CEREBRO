@@ -10,7 +10,7 @@
 //           marks(path, node) -> attributes, styles: more styles for the head, data: what the small script needs}
 //   Both are run twice: the first time url() and link() only collect what is needed, then it is fetched, then the text is made.
 import {one, web} from '../core/tab.js';
-import {fromBase64, sha256Fast, text, utf8} from '../core/bytes.js';
+import {fromBase64, sha256Fast, text, toBase64, utf8} from '../core/bytes.js';
 
 const KINDS = [[/^image\//, 'pictures'], [/^text\/css/, 'styles'], [/font|opentype|truetype/, 'fonts'], [/^(video|audio)\/|mpegurl/, 'films and sound']];
 const ENDINGS = {'text/css': 'css', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp', 'image/avif': 'avif', 'image/svg+xml': 'svg', 'image/x-icon': 'ico', 'image/vnd.microsoft.icon': 'ico', 'image/bmp': 'bmp',
@@ -152,7 +152,7 @@ export class Files {
   async asData(address, page) {
     const {x} = await this.find(address);
     if (!x || !x.body || x.status !== 200 || x.size > EMBED) return null;
-    const type = one(x.headers, 'content-type').split(';')[0].trim() || 'application/octet-stream', {toBase64} = await import('../core/bytes.js');
+    const type = one(x.headers, 'content-type').split(';')[0].trim() || 'application/octet-stream';
     let bytes = await this.copy.readBody(x.body);
     if (/svg/.test(type)) bytes = utf8(harmless(text(bytes)));
     this.missing.delete(address);
