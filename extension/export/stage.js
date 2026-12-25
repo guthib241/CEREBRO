@@ -6,12 +6,13 @@
 //   await s.snap() -> snapshot    see look.js; the pages in its frames are in their nodes as "f"
 //   await s.press(path, kind, value) -> {moved: null or {address, answer}, lost: address or ''}
 //   await s.end()                 s.methods: address -> how a button asked for something that is not in the copy
-import {fromBase64, sha256Fast} from '../core/bytes.js';
+import {fromBase64, sha256Fast, utf8} from '../core/bytes.js';
 import {inject} from '../core/inpage.js';
 import {Replay} from '../core/replay.js';
 import {bodyOf, one, pause, send, soft, web, within} from '../core/tab.js';
 import {looker, onStage} from './look.js';
 
+const FILE = 'cerebro: a file';
 const LOOK = `(${looker})()`;
 
 export class Stage extends Replay {
@@ -67,6 +68,13 @@ export class Stage extends Replay {
       else this.moved.answer = {status: 200, headers: a.headers, bytes: a.bytes, sha: await sha256Fast(a.bytes)};
     }
     return tab.answer(where, e, 204, []);
+  }
+
+  // A PDF inside a page is shown by a part of the browser that throws every debugger out of the tab, so the page gets an empty one instead.
+  // The real file goes into the ZIP all the same.
+  async answerTo(asked) {
+    const a = await super.answerTo(asked);
+    return a && ['document', 'other'].includes(asked.type) && /^application\/(x-)?pdf/i.test(one([...a.headers, ...(a.own || [])], 'content-type')) ? {status: 200, headers: [['content-type', 'text/html']], bytes: utf8(`<title>${FILE}</title>`)} : a;
   }
 
   list(where, method, address, page, type, what, why) {
@@ -180,7 +188,7 @@ export class Stage extends Replay {
     if (!main) throw new Error('The page could not be read.');
     const put = n => {
       if (typeof n === 'string') return;
-      if (n.frame) { const id = n.frame; n.f = got.get(id); delete n.frame; if (n.f) { got.delete(id); put(n.f.root); } }
+      if (n.frame) { const id = n.frame; n.f = got.get(id); delete n.frame; if (n.f && n.f.title === FILE) { delete n.f; return; } if (n.f) { got.delete(id); put(n.f.root); } }
       n.c.forEach(put); if (n.s) n.s.forEach(put);
     };
     put(main.root);

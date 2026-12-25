@@ -5,6 +5,7 @@
 The parts: any of the sites in tests/sites (default: the ones in USUAL), and
   zip        the ZIP writer: other programs can read what it makes, with names in many languages, long paths, and files over 4 GB (in small)
   big        a copy with 500 MB of films becomes a file without needing that much memory
+  corners    a page with everything on it that is easily forgotten: fonts, masks, drawings, odd titles, sign-in boxes
   stop       giving up in the middle leaves nothing behind
 
 For every site: a person saves it, following its answer sheet. Then the site is switched off, and something else listens at its address
@@ -45,8 +46,11 @@ from sites.walk import Walker, sha256  # noqa: E402
 USUAL = ["hidden", "plain", "token", "spa", "pictures", "embed", "traps", "paging", "odds", "video", "soft",
          "live", "worker", "downloads", "strict"]
 
-# What a page without the site's own programs can not do. Everything else on the answer sheets has to work.
-CANNOT = {}
+# What the CEREBRO program itself can not show yet, although everything it needs is in the copy. Told, but not held against the export.
+PROGRAM = {
+    "live.test/chat": "the program only plays a live connection back when the page's messages are exactly the saved ones",
+    "pwa.localhost/": "the program has nothing to give a page that waits for the site's own service worker",
+}
 
 
 class Exporter(Chrome):
@@ -102,7 +106,7 @@ class Reader(Walker):
 
     def new_page(self):
         page = super().new_page()
-        page.on("request", lambda r: None if re.match(r"(file|data|blob|about|chrome-error|chrome-extension):", r.url) else self.asked.append(r.url))
+        page.on("request", lambda r: None if re.match(r"(file|data|blob|about|chrome-error|chrome|chrome-extension):", r.url) else self.asked.append(r.url))
         return page
 
     def file_of(self, address):
@@ -182,7 +186,7 @@ def simple(playwright, chrome, copy, sheet, work, options, log, secrets):
         args=["--no-proxy-server", f"--host-resolver-rules=MAP * 127.0.0.1:{options.port}"])
     try:
         page = context.new_page()
-        page.on("request", lambda r: None if re.match(r"(file|data|blob|chrome-extension):", r.url) else asked.append(r.url))
+        page.on("request", lambda r: None if re.match(r"(file|data|blob|chrome|chrome-extension):", r.url) else asked.append(r.url))
         page.goto((top / "index.html").as_uri())
         listed = page.evaluate("window.cerebroPages || []")
         if page.locator("#packed").is_visible():
@@ -218,7 +222,7 @@ def simple(playwright, chrome, copy, sheet, work, options, log, secrets):
             state = next((s for s in sheet["states"] if x.kind == "state" and x.name.endswith(" > " + s["id"])), {})
             if x.ok or state.get("held_is_fine"):
                 continue
-            why = next((v for k, v in CANNOT.items() if k in address), None)
+            why = ""
             if not w.file_of(address) and pages.get(address, {}).get("moved"):
                 why = "an address that only sends on to another page"
             (notes if why else wrong).append(f"the simple copy, {x.kind} {x.name}: {x.why}" + (f" ({why})" if why else ""))
@@ -355,7 +359,7 @@ def into_the_program(playwright, path, sheet, work, counts, options, log, secret
     os.environ["CEREBRO_PRIVATE_DIR"] = str(work / "private")
     from anysite import replay_core
     from anysite.store import Store
-    wrong, folder = [], work / f"{sheet['name']}-program"
+    wrong, notes, folder = [], [], work / f"{sheet['name']}-program"
     got = read_copy(path, folder)
     with Store(folder) as s:
         n = s.counts()
@@ -373,14 +377,15 @@ def into_the_program(playwright, path, sheet, work, counts, options, log, secret
             replay_core.answer_from_store(context, s)
             for x in Walker(context, sheet, options.patience, log).look():
                 held = any(x.kind == "state" and x.name.endswith(" > " + t["id"]) and t.get("held_is_fine") for t in sheet["states"])
+                why = next((v for k, v in PROGRAM.items() if k in x.name), "")
                 if not x.ok and not held:
-                    wrong.append(f"in the CEREBRO program, {x.kind} {x.name}: {x.why}")
+                    (notes if why else wrong).append(f"in the CEREBRO program, {x.kind} {x.name}: {x.why}" + (f" ({why})" if why else ""))
         finally:
             browser.close()
     wrong += find_secrets(folder, secrets)
     if got["damaged"]:
         wrong.append(f"the CEREBRO program found {got['damaged']} damaged files")
-    return wrong, []
+    return wrong, notes
 
 
 def a_site(playwright, name, work, options, log):
@@ -467,6 +472,107 @@ def zip_part(playwright, name, work, options, log):
                     log(f"  {tool[0]}: {r.returncode}")
                     if r.returncode:
                         wrong.append(f"{how}: {tool[0]} says {(r.stdout + r.stderr)[-300:]}")
+    finally:
+        chrome.close()
+    return wrong, []
+
+
+CORNERS = {      # address after http://odd.test: (type, what is there)
+    "/": ("text/html", """<!doctype html><html><head><title>CON</title><base href="/deep/er/"><meta http-equiv="refresh" content="900;url=http://away.test/">
+<link rel="stylesheet" href="../main.css"><link rel="preconnect" href="http://away.test/"><style>@import "http://odd.test/more.css"; #mask{width:9px;height:9px;mask-image:url(/drop.svg)}</style></head>
+<body onload="document.title='x'" background="http://away.test/back.png"><h1 id="word">Straße &amp; 日本</h1><p id="more">More</p><div id="mask">m</div><svg id="drawing" width="20" height="20"><use href="/sprite.svg#dot"></use></svg>
+<img id="set" srcset="/a,b.png 1x, /big.png 2x" sizes="10px"><picture><source srcset="/gone.webp" type="image/webp"><img id="pic" src="/a,b.png"></picture><img id="lost" src="/lost.png" alt="Lost">
+<a id="one" href="/one?x=1#part">One</a><a id="two" href="javascript:alert(1)" onclick="alert(2)">Two</a><a id="away" href="http://away.test/x?token=abcdef123">Away</a><a id="mail" href="mailto:a@b.test">Mail</a><a id="here" href="#mask">Here</a>
+<form action="http://away.test/send"><input name="q"><input type="password" value="letmein-please"><button id="send">Send</button></form><canvas id="drawn" width="30" height="20"></canvas>
+<object id="paper" data="/words.pdf"></object><iframe id="paper2" src="/words.pdf"></iframe><iframe srcdoc="&lt;p&gt;Inside a frame&lt;script&gt;document.body.append('made by a script')&lt;/script&gt;"></iframe>
+<script>const c = document.getElementById('drawn').getContext('2d'); c.fillStyle = 'rgb(200,0,0)'; c.fillRect(0, 0, 30, 20);
+const s = new CSSStyleSheet(); s.replaceSync('#more{color:rgb(1,2,3)}'); document.adoptedStyleSheets = [s]; const t = document.createElement('style'); document.head.append(t); t.sheet.insertRule('#word{letter-spacing:7px}');
+document.body.insertAdjacentHTML('beforeend', '<p id="said">Said by a script &lt;/script&gt; </p>');</script></body></html>"""),
+    "/one?x=1": ("text/html", "<!doctype html><title>" + "A very long title that goes on and on " * 9 + "</title><p id=part>Page one"),
+    "/one?x=2": ("text/html", "<!doctype html><title>日本語: \"ページ\"? / 二</title><p>Page two"),
+    "/one?x=3": ("text/html", "<!doctype html><title>日本語: \"ページ\"? / 二</title><p>Page three"),
+    "/up/../UPPER": ("text/html", "<!doctype html><title></script><script>alert(1)</script></title><p>Page four"),
+    "/deep/main.css": ("text/css", "@charset \"utf-8\"; @font-face{font-family:Own;src:url('../own.ttf') format('truetype')} #word{font-family:Own;background:url( \"/a,b.png\" )} /* url(/not-this.png) */"),
+    "/more.css": ("text/css", "#more{font-weight:700;background:url(http://away.test/never.png)}"),
+    "/drop.svg": ("image/svg+xml", '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><script>alert(1)</script><circle cx="4" cy="4" r="4"/></svg>'),
+    "/sprite.svg": ("image/svg+xml", '<svg xmlns="http://www.w3.org/2000/svg"><symbol id="dot" viewBox="0 0 10 10"><rect width="10" height="10" fill="green"/></symbol></svg>'),
+}
+
+
+def corners(playwright, name, work, options, log):
+    """A page with everything on it that is easily forgotten, and titles that make bad file names."""
+    from sites.base import picture
+    wrong = []
+    font = next(Path("/usr/share/fonts").rglob("*.ttf"), None)
+    things = {a: (t, x.encode()) for a, (t, x) in CORNERS.items()}
+    things.update({"/a,b.png": ("image/png", picture("a", 30, 20)), "/big.png": ("image/png", picture("big", 60, 40)), "/words.pdf": ("application/pdf", b"%PDF-1.4 nothing")})
+    if font:
+        things["/own.ttf"] = ("font/ttf", font.read_bytes())
+    chrome = Exporter(playwright, work, options.port)
+    try:
+        import base64
+        copy = chrome.run("""async (S, things) => {
+          const {fromBase64} = await import(chrome.runtime.getURL('core/bytes.js')), c = await S.create({name: 'Odd: <b>"things"</b>', start: 'http://odd.test/'});
+          for (const [a, type, data] of things) {
+            const address = new URL(a, 'http://odd.test').href, html = type === 'text/html';
+            await c.addExchange({method: 'GET', address, status: 200, headers: [['content-type', type + (/^text/.test(type) ? '; charset=utf-8' : '')]], body: fromBase64(data), page: html ? address : 'http://odd.test/', type: html ? 'document' : 'other'});
+            if (html) await c.addPage({address, title: '', how: 'link', document: address});
+          }
+          await c.update({state: 'done'});
+          return c.id; }""", [[a, t, base64.b64encode(b).decode()] for a, (t, b) in things.items()])
+        with Tripwire(options.port) as wire:
+            path, said = chrome.export("simple", copy)
+        with zipfile.ZipFile(path) as z:
+            names = z.namelist()
+            z.extractall(work / "corners")
+        log("  " + "\n        ".join(names))
+        top = next((work / "corners").iterdir())
+        for n in names:
+            for part in n.split("/"):
+                if re.search(r'[<>:"|?*\x00-\x1f]|[. ]$', part) or re.match(r"(con|nul|aux|prn)(\.|$)", part, re.I) or len(part.encode()) > 200:
+                    wrong.append(f"not every computer takes the name {part!r}")
+        if len({n.lower() for n in names}) != len(names):
+            wrong.append("two files differ only in capitals")
+        context = playwright.chromium.launch_persistent_context(tempfile.mkdtemp(dir=work), executable_path=BROWSER, headless=True,
+                                                                args=["--no-proxy-server", f"--host-resolver-rules=MAP * 127.0.0.1:{options.port}"])
+        with Tripwire(options.port) as wire2:
+            page, asked, talk = context.new_page(), [], []
+            page.on("request", lambda r: None if re.match(r"(file|data|blob|about|chrome|chrome-extension):", r.url) else asked.append(r.url))
+            page.on("dialog", lambda d: (talk.append(d.message), d.dismiss()))
+            page.goto((top / "index.html").as_uri())
+            files = {a: f for _, a, f, _ in page.evaluate("cerebroPages")}
+            if page.locator("#list a").count() != 5 or page.locator("b").count() != 1:
+                wrong.append("the start page took a title for a part of the page, or left a page out")
+            page.goto((top / unquote(files["http://odd.test/"])).as_uri())
+            page.wait_for_timeout(300)
+            got = page.evaluate("""async () => { const e = id => document.getElementById(id), css = id => getComputedStyle(e(id)); await document.fonts.ready;
+              const px = i => { const c = document.createElement('canvas'); c.width = c.height = 1; c.getContext('2d').drawImage(i, 0, 0); return 1; };
+              return {word: e('word').textContent, spacing: css('word').letterSpacing, font: [...document.fonts].map(f => f.family + ' ' + f.status).join(), back: css('word').backgroundImage.slice(0, 9), bold: css('more').fontWeight, colour: css('more').color,
+                mask: css('mask').maskImage.slice(0, 18), drawing: e('drawing').querySelector('use').getBBox().width, set: e('set').naturalWidth, pic: e('pic').naturalWidth, drawn: [e('drawn').localName, e('drawn').naturalWidth], lost: e('lost').getAttribute('alt'),
+                mail: e('mail').href, here: e('here').getAttribute('href'), one: e('one').getAttribute('href').split('#')[1], away: e('away').dataset.cbAway, said: e('said').textContent.trim(), title: document.title, papers: [e('paper').getAttribute('data'), e('paper2').getAttribute('src')].map(x => x.endsWith('/documents/words.pdf')), password: document.querySelector('[type=password]').value,
+                frame: document.querySelector('iframe:not([id])').getAttribute('src').startsWith('parts/'), refresh: document.querySelectorAll('meta[http-equiv=refresh], base, body[background], [onclick], [onload]').length}; }""")
+            want = {"word": "Straße & 日本", "spacing": "7px", "font": "Own loaded" if font else "Own unloaded", "back": 'url("file', "bold": "700", "colour": "rgb(1, 2, 3)", "mask": 'url("data:image/sv', "drawing": 20, "set": 30, "pic": 30,
+                    "drawn": ["img", 30], "lost": "Lost", "mail": "mailto:a@b.test", "here": "#mask", "one": "part", "away": "http://away.test/x?token=...", "said": "Said by a script </script>", "title": "x", "papers": [True, True], "password": "", "frame": True, "refresh": 0}
+            wrong += [f"{k}: {got[k]!r} instead of {v!r}" for k, v in want.items() if got[k] != v]
+            inside = next(f for f in page.frames if "/parts/" in f.url)
+            if "Inside a frame" not in inside.inner_text("body") or "made by a script" not in inside.inner_text("body"):
+                wrong.append("the page in the frame is not as it was")
+            for what in ("two", "away", "send"):
+                page.click("#" + what)
+            if options.shots:
+                page.screenshot(path=str(work / "corners.png"))
+            page.click("#one")
+            if "Page one" not in page.inner_text("body"):
+                wrong.append("the link to page one does not work")
+            if talk or asked or wire.asked or wire2.asked:
+                wrong.append(f"something got out: {talk} {asked[:3]} {wire.asked[:3]} {wire2.asked[:3]}")
+            text = (top / "not in this copy.html").read_text("utf-8")
+            for a in ("http://odd.test/lost.png", "http://away.test/never.png"):
+                if a not in text:
+                    wrong.append(f"{a} is not on the page about what is missing")
+            if b"letmein" in b"".join(f.read_bytes() for f in top.rglob("*.html")):
+                wrong.append("a password that stood on the page is in the copy")
+        context.close()
     finally:
         chrome.close()
     return wrong, []
@@ -599,7 +705,7 @@ def main():
     ap.add_argument("--patience", type=float, default=12)
     options = ap.parse_args()
     log = (lambda s: print("     ", s, flush=True)) if options.talk else (lambda s: None)
-    does = {"zip": zip_part, "big": big, "stop": stop}
+    does = {"zip": zip_part, "corners": corners, "big": big, "stop": stop}
     work, bad = Path(tempfile.mkdtemp(prefix="export-check-")), 0
     try:
         for part in options.parts or [*does, *USUAL]:
