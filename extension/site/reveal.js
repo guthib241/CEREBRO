@@ -27,7 +27,9 @@ import {pause, send, soft, web, within} from '../core/tab.js';
 import {family, whatIsWrong} from './scope.js';
 
 export const LIMITS = {secondsPerPage: 180, controls: 150, more: 100, dates: 12, values: 60, hovers: 25, linksInApp: 30, depth: 3, scrolls: 400, scrollSeconds: 90, sizes: 150, videoSeconds: 120};
-export const newShared = () => ({tally: new Map(), words: new Set(), inApp: new Map(), walked: new Set(), compared: new Map(), asked: new Set(), freshIn: new Map(), sizes: new Set(), players: new Set(), hosts: new Set()});
+export const newShared = () => ({tally: new Map(), words: new Set(), inApp: new Map(), walked: new Set(), compared: new Map(), asked: new Set(), freshIn: new Map(), sizes: new Set(), players: new Set(), hosts: new Set(), calm: new Map()});
+// calm: pages of one kind that did not change by themselves and did not grow. After a few of them the others are not watched for as long.
+const CALM = 4;
 
 // The safety rules let this request go: did a press ask for something that was never asked for before?
 export function countAsk(shared, a) {
@@ -247,7 +249,7 @@ export class Reveal {
   constructor({capture, gate, tab, address, how = 'link', from = '', shared = newShared(), set = {}, offer = () => 0, leave = () => 0, pulse = () => 0, spoiled = () => 0}) {
     Object.assign(this, {capture, gate, tab, address, how, from, shared, offer, leave, pulse, spoiled, set: {...LIMITS, ...set}});
     this.state = []; this.places = new Set(); this.texts = new Set(); this.known = new Set(); this.rest = new Map();
-    this.opened = this.presses = this.hovers = this.appLinks = 0; this.restless = this.scrolled = this.moreLinks = false; this.end = 0; this.why = ''; this.found = null;
+    this.opened = this.presses = this.hovers = this.appLinks = 0; this.restless = this.scrolled = this.moreLinks = this.calm = this.grew = false; this.end = 0; this.why = ''; this.found = null;
   }
 
   // ---- asking the page
@@ -301,7 +303,8 @@ export class Reveal {
     if (this.gate.kept.has(page)) throw new NotAPage('file');
     if (!web(tab.url)) throw new NotAPage(tab.held.some(h => h.address.split('#')[0] === page) ? 'held' : /^net::/.test(got.why) ? 'The site did not answer.' : 'The site sent no page.');
     this.restless = !got.ok;
-    this.before = await this.steady(this.opened > 0);
+    this.calm = (this.shared.calm.get(family(this.address)) || 0) >= CALM;
+    this.before = await this.steady(this.opened > 0 || this.calm);
     this.opened++;
     const trouble = whatIsWrong(await this.controls(), this.address, tab.url, this.found.status);
     this.state = []; this.rest = new Map([[key([]), [[], this.sum(this.before)]]]);
@@ -357,13 +360,16 @@ export class Reveal {
       await pause(40);
       if (!left || still) await capture.settled(tab, {quiet: 150, most: this.restless ? 600 : 5000});
       still = at > far + 4 || height > tall ? 0 : still + 1;
+      if (n && height > tall) this.grew = true;
       tall = Math.max(tall, height); far = Math.max(far, at);
-      if (still >= 4 || n === 0 && !left && this.restless) break;
+      if (still >= (this.calm && !this.grew ? 2 : 4) || n === 0 && !left && this.restless) break;
       if (Date.now() > end) { this.leave('The end of a long page', 'the page is so long that CEREBRO stopped going down'); break; }
     }
     if (n >= set.scrolls) this.leave('The end of a long page', 'the page goes on without an end');
     for (const [, c] of all) await this.ask(c, script(scrollStep, ['top']), 3000);
     this.scrolled = true;
+    const kind = family(this.address);
+    this.shared.calm.set(kind, this.grew || this.places.size || this.restless ? -1000 : (this.shared.calm.get(kind) || 0) + 1);
     await capture.settled(tab, {quiet: 300, most: this.restless ? 600 : 5000});
     this.before = await this.steady(true);
     this.rest.set(key([]), [[], this.sum(this.before)]);
