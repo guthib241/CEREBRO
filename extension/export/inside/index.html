@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file: 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>{{name}} - offline copy</title>
+<style>
+:root{color-scheme:light dark;--line:#d9ddd9;--soft:#5c6762;--key:#1f6b4c}
+@media(prefers-color-scheme:dark){:root{--line:#3a423e;--soft:#a3ada8;--key:#7fd1ae}}
+body{font:17px/1.5 system-ui,sans-serif;max-width:46em;margin:2.5em auto;padding:0 1.2em}
+h1{line-height:1.2;margin-bottom:.2em}h2{margin-top:2em;font-size:1.15em}
+a{color:var(--key)}small{color:var(--soft)}
+.about{color:var(--soft);margin-top:0;overflow-wrap:anywhere}
+label{display:block;margin:1.6em 0 .4em;font-weight:600}
+input{font:inherit;width:100%;box-sizing:border-box;padding:.6em .8em;border:1px solid var(--soft);border-radius:8px;background:transparent;color:inherit}
+input:focus{outline:3px solid var(--key);outline-offset:1px}
+.list{list-style:none;padding:0;margin:1em 0}
+.list li{border-top:1px solid var(--line);padding:.6em 0;overflow-wrap:anywhere}
+.list a{font-weight:600;display:block}.list small{display:block}.list p{margin:.3em 0 0;font-size:.9em}
+mark{background:#ffe27a;color:#222}
+#packed{border:2px solid #b3261e;border-radius:8px;padding:.8em 1em}
+</style>
+</head>
+<body>
+<p id="packed" hidden><b>This copy is still packed, or a part of it is missing.</b> Unpack the whole ZIP file first (on Windows: right-click it, then "Extract All"), then open index.html in the unpacked folder.</p>
+<h1>{{name}}</h1>
+<p class="about">An offline copy of {{address}}, saved on {{day}}. {{count}}. No internet is needed.</p>
+<p>Begin with <a href="{{first}}">{{firstname}}</a>. {{left}} <a href="not%20in%20this%20copy.html">What is not in this copy</a></p>
+<label for="search">Search in all pages</label>
+<input id="search" type="search" autocomplete="off" placeholder="Type a word">
+<p id="found" role="status" class="about"></p>
+<ul id="list" class="list">
+{{list}}
+</ul>
+<div id="after">{{after}}</div>
+<script src="_copy/list.js"></script>
+<script>
+(function () {
+  'use strict';
+  var pages = window.cerebroPages, box = document.getElementById('search'), list = document.getElementById('list'), all = list.innerHTML, found = document.getElementById('found');
+  if (!pages) { document.getElementById('packed').hidden = false; box.disabled = true; return; }
+  var plain = function (s) { return s.normalize ? s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase() : s.toLowerCase(); };
+  function piece(text, word) {
+    var p = document.createElement('p'), low = text.toLowerCase(), at = low.indexOf(word.toLowerCase());
+    if (at < 0) return null;
+    var m = document.createElement('mark'), from = Math.max(0, at - 60);
+    m.textContent = text.slice(at, at + word.length);
+    p.appendChild(document.createTextNode((from ? '...' : '') + text.slice(from, at)));
+    p.appendChild(m);
+    p.appendChild(document.createTextNode(text.slice(at + word.length, at + word.length + 90) + '...'));
+    return p;
+  }
+  function look() {
+    var wanted = plain(box.value).split(/\s+/).filter(Boolean), n = 0, i, k, title, text, ok, score, hits = [];
+    document.getElementById('after').hidden = !!wanted.length;
+    if (!wanted.length) { list.innerHTML = all; found.textContent = ''; return; }
+    for (i = 0; i < pages.length; i++) {
+      title = plain(pages[i][0] + ' ' + pages[i][1]); text = plain(pages[i][3]); ok = true; score = 0;
+      for (k = 0; k < wanted.length; k++) { if (title.indexOf(wanted[k]) >= 0) score += 10; else if (text.indexOf(wanted[k]) >= 0) score++; else ok = false; }
+      if (ok) hits.push([score, pages[i]]);
+    }
+    hits.sort(function (a, b) { return b[0] - a[0]; });
+    list.innerHTML = '';
+    for (; n < hits.length && n < 300; n++) {
+      var p = hits[n][1], li = document.createElement('li'), a = document.createElement('a'), s = document.createElement('small'), t = piece(p[3], box.value.trim().split(/\s+/)[0]);
+      a.href = p[2]; a.textContent = p[0]; s.textContent = p[1];
+      li.appendChild(a); li.appendChild(s); if (t) li.appendChild(t);
+      list.appendChild(li);
+    }
+    found.textContent = hits.length === 1 ? 'Found on one page.' : hits.length ? 'Found on ' + hits.length + ' pages.' : 'Not found on any page.';
+  }
+  box.addEventListener('input', look);
+})();
+</script>
+</body>
+</html>

@@ -12,6 +12,8 @@
     "webNavigation",
     "declarativeNetRequest",
     "storage",
+    "downloads",
+    "offscreen",
     "unlimitedStorage"
   ],
   "host_permissions": [

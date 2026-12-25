@@ -73,6 +73,7 @@ export function setNote(name, value) { if (job) { job.notes[name] = value; retur
 
 function free() {
   if (turn.program()) throw new Error('CEREBRO is busy with the copy on your computer. Finish that first.');
+  if (turn.download()) throw new Error('A download is being prepared. Wait until it is ready, or stop it first.');
   if (what === 'open') throw new Error('Close the copy first.');
   if (what) throw new Error('A site is being saved already.');
 }
@@ -421,7 +422,7 @@ const messages = {
   'core.open': m => open(m),
   'core.close': () => close(),
   'core.copies': async () => { const store = await openStore(); return {copies: await Promise.all((await store.copies()).map(c => about(c, store))), room: await store.room()}; },
-  'core.delete': async m => { if (job && job.copy.id === m.copy) throw new Error(what === 'open' ? 'Close the copy first.' : 'This copy is being saved right now.'); return (await openStore()).remove(m.copy); },
+  'core.delete': async m => { if (turn.download()) throw new Error('A download is being prepared. Wait until it is ready, or stop it first.'); if (job && job.copy.id === m.copy) throw new Error(what === 'open' ? 'Close the copy first.' : 'This copy is being saved right now.'); return (await openStore()).remove(m.copy); },
   'core.rename': async m => { await (await (await openStore()).copy(m.copy)).update({name: String(m.name).slice(0, 200)}); return {}; },
   'core.notSaved': async m => { const c = await (await openStore()).copy(m.copy); return {list: await c.notSaved(), opened: (await c.noted('opened', 'last')) || null}; },
   'core.pages': async m => ({pages: await (await (await openStore()).copy(m.copy)).pages()}),

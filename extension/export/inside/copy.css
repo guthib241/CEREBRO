@@ -1,0 +1,6 @@
+/* Belongs to CEREBRO, not to the saved site. */
+a[data-cb-away]{text-decoration-line:underline!important;text-decoration-style:dotted!important;cursor:help!important}
+img[data-cb-gone]{outline:1px dashed #999;min-width:24px;min-height:24px}
+.cb-film{font:15px/1.4 system-ui,sans-serif;border:1px dashed #999;border-radius:6px;padding:10px 12px;margin:8px 0;max-width:34em}
+dialog[data-cb-front="2"]{position:fixed;inset:0;margin:auto;z-index:2147483000;max-width:calc(100% - 2em);max-height:calc(100% - 2em);overflow:auto;box-shadow:0 0 0 100vmax rgba(0,0,0,.35)}
+[popover][data-cb-front="3"]{display:block;position:fixed;inset:0;margin:auto;width:fit-content;height:fit-content;z-index:2147483000}
