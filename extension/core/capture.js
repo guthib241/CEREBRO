@@ -557,9 +557,9 @@ export class Capture {
     for (const id of [...this.tabs.keys()]) await this.release(id);
     note('Taking your sign-in out of the copy...');
     await this.learn();
-    for (const x of await this.copy.losses()) {    // a page that is only there as "no such page" stays on the list
+    for (const x of await this.copy.losses()) {    // a page that is only there as "no such page" stays on the list, and so does one that a whole-site run gave up ("page")
       const got = (await this.copy.find({method: x.method, address: x.address})).exchange;
-      if (got && (got.status < 400 || x.type !== 'document')) await this.copy.foundAgain(x.address, x.method);
+      if (got && x.type !== 'page' && (got.status < 400 || x.type !== 'document')) await this.copy.foundAgain(x.address, x.method);
     }
     const left = await this.copy.clean({final: true});
     this.stop();

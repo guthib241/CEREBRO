@@ -185,7 +185,7 @@ class Run {
 
   fail(job, reason, again = false) {
     this.put(job, {state: 'failed', reason, again});
-    this.write(this.copy.lose({address: job.address, reason, page: job.source, type: job.kind === 'page' ? 'document' : 'other'}));
+    this.write(this.copy.lose({address: job.address, reason, page: job.source, type: job.kind === 'page' ? 'page' : 'other'}));
   }
 
   // ---------------------------------------------------------------- tabs of our own
@@ -249,7 +249,7 @@ class Run {
   async page(tab, job, kept) {
     const since = Date.now(), pulse = () => this.pulse(tab), depth = job.depth + 1;
     const look = new Reveal({capture: this.capture, gate: this.gate, tab, address: job.address, how: job.how, from: job.source, shared: this.shared, set: this.set.reveal, pulse,
-      offer: (address, source, how) => this.offer(address, source, how, depth), leave: (label, why) => this.refuse(job.address, `${label}: ${why}.`, job.address), spoiled: (addresses, press) => this.wipe(since, addresses, {everything: true, press, keep: pageName(job.address)})});
+      offer: (address, source, how) => this.offer(address, source, how, depth), leave: (label, why) => this.refuse(job.address, `${label}: ${why}.`, job.address), spoiled: (addresses, press) => this.wipe(since, addresses, {everything: true, press})});
     this.now.set(kept, true);
     this.pace.busyPages.delete(pageName(job.address));
     let trouble, stage = 'open';
@@ -347,8 +347,8 @@ class Run {
     await this.wipe(since, addresses, {everything});
   }
 
-  // press: only what this press asked for.
-  async wipe(since, addresses, {everything = false, press = null, keep = ''} = {}) {
+  // press: only what this press asked for, and no row of a page that somebody is opening or has saved.
+  async wipe(since, addresses, {everything = false, press = null} = {}) {
     await this.stored();
     const names = new Set(addresses.filter(web).map(a => this.copy.redact(pageName(a))));
     await this.copy.store.step(['exchanges', 'pages'], 'readwrite', async of => {
@@ -359,7 +359,8 @@ class Run {
       });
       for (const x of mine) if (names.has(x.page) && (press === null || x.press === press) && (x.type === 'document' || x.status === 401 || x.status === 403 || x.status === 429)) of('exchanges').delete(x.id);
       if (!everything) return;
-      for (const name of names) if (name !== this.copy.redact(keep)) {
+      const taken = press === null ? new Set() : new Set(this.all('page', 'taken', 'done').map(j => this.copy.redact(pageName(j.address))));
+      for (const name of names) if (!taken.has(name)) {
         const get = of('pages').index('address').get([this.copy.id, name]);
         await new Promise((yes, no) => { get.onerror = () => no(get.error); get.onsuccess = () => { if (get.result && get.result.first_seen >= since) of('pages').delete(get.result.id); yes(); }; });
       }
@@ -426,7 +427,7 @@ async function borrow(id) {
 chrome.debugger.onEvent.addListener((source, name) => {
   if (name !== 'Inspector.targetCrashed' || !run || source.sessionId) return;
   const tab = run.capture.tabs.get(source.tabId);
-  if (tab) { tab.crashed = true; tab.flying.clear(); }
+  if (tab) { tab.crashed = tab.closed = true; tab.flying.clear(); }
 });
 
 const limit = (v, usual) => v === undefined ? usual : v === null || !(Number(v) > 0) ? null : Number(v);
@@ -486,7 +487,7 @@ async function work(r) {
     why = how === 'stop' ? 'stopped' : r.limit;
     r.finishing = true; news();
     const reason = {pages: 'Not opened: the number of pages you chose was reached.', bytes: 'Not opened: the size you chose was reached.', stopped: 'Not opened: you ended the saving before it was its turn.'}[why];
-    if (reason) for (const j of [...r.all('page', 'todo'), ...r.all('file', 'todo')].slice(0, 2000)) await r.copy.lose({address: j.address, reason, page: j.source});
+    if (reason) for (const j of [...r.all('page', 'todo'), ...r.all('file', 'todo')].slice(0, 2000)) await r.copy.lose({address: j.address, reason, page: j.source, type: j.kind === 'page' ? 'page' : 'other'});
     try { await finish(); } catch (e) { why = 'problem'; problem = e.message; }
   }
   const done = ['finish', 'stop'].includes(how) && why !== 'problem' && (await coreState(false)).last?.done !== 'paused';

@@ -20,6 +20,8 @@ what is not there was told, no sign-in value is in what was saved, and nothing i
 Options: --port N (uses N), --talk, --patience SECONDS, --keep
 """
 import argparse
+import base64
+import hashlib
 import json
 import os
 import shutil
@@ -46,6 +48,18 @@ class Chrome(core.Chrome):
     def __init__(self, playwright, work, port, log=lambda s: None):
         super().__init__(playwright, work, port)
         self.worker().on("console", lambda m: log(f"  the background says: {m.text}"))
+
+    def worker(self):
+        """An ordinary browser has extensions of its own; ours is known by its key."""
+        key = base64.b64decode(json.loads((core.EXT / "manifest.json").read_text("utf-8"))["key"])
+        name = "".join(chr(97 + int(x, 16)) for x in hashlib.sha256(key).hexdigest()[:32])
+        end = time.monotonic() + 60
+        while time.monotonic() < end:
+            ours = [w for w in self.context.service_workers if w.url.startswith(f"chrome-extension://{name}/")]
+            if ours:
+                return ours[-1]
+            self.context.pages[0].wait_for_timeout(100)
+        raise RuntimeError("the background of the extension did not start")
 
     def site(self, what, **more):
         got = self.desk.evaluate("m => chrome.runtime.sendMessage(m)", {"what": "site." + what, **more})
@@ -366,16 +380,25 @@ def background(playwright, name, work, options, log):
     import subprocess
     if not shutil.which("Xvfb"):
         return ["there is no Xvfb on this computer, so this was not checked"], []
-    wrong, screen = [], f":{options.port % 1000 + 100}"
+    wrong, screen, b = [], f":{options.port % 1000 + 100}", None
     x = subprocess.Popen(["Xvfb", screen, "-screen", "0", "1280x900x24"], stderr=subprocess.DEVNULL)
-    ground, was, plain = Ground(options.port), os.environ.get("DISPLAY"), playwright.chromium.launch_persistent_context
-    os.environ["DISPLAY"] = screen
+    ground, plain = Ground(options.port), playwright.chromium.launch_persistent_context
     time.sleep(1)
     try:
         ground.start()
         site = ground.site("pictures")
         sheet = json.loads(json.dumps(site.sheet))
-        playwright.chromium.launch_persistent_context = lambda *a, **k: plain(*a, **{**k, "headless": False, "no_viewport": True})
+
+        # Started by itself and only spoken to: a browser that Playwright starts keeps every tab awake, and would hide the question.
+        def ordinary(profile, args=(), **k):
+            nonlocal b
+            b = subprocess.Popen([core.BROWSER or playwright.chromium.executable_path, f"--user-data-dir={profile}", "--remote-debugging-port=0", "--no-first-run", "--no-sandbox", *args, "about:blank"],
+                                 env={**os.environ, "DISPLAY": screen}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            door, end = Path(profile) / "DevToolsActivePort", time.monotonic() + 60
+            while not (door.exists() and door.read_text().strip()) and time.monotonic() < end:
+                time.sleep(0.2)
+            return playwright.chromium.connect_over_cdp(f"http://127.0.0.1:{door.read_text().split()[0]}", no_defaults=True).contexts[0]
+        playwright.chromium.launch_persistent_context = ordinary
         chrome = Chrome(playwright, work, options.port, log)
         try:
             # a tab nobody looks at really sleeps in this browser, or this part would prove nothing
@@ -406,11 +429,9 @@ def background(playwright, name, work, options, log):
     finally:
         playwright.chromium.launch_persistent_context = plain
         ground.stop()
+        if b:
+            b.terminate()
         x.terminate()
-        if was is None:
-            os.environ.pop("DISPLAY", None)
-        else:
-            os.environ["DISPLAY"] = was
     return wrong, []
 
 

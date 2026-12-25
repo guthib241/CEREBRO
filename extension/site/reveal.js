@@ -7,7 +7,7 @@
 //       set        limits, see LIMITS
 //       offer(address, source, how)          an address was found                leave(label, why, times)     something was not tried
 //       pulse()    called between two steps; it throws when everything must stop
-//       spoiled(addresses, press)            a press led to "please sign in" or "come back later" instead of a page: that must not stay in the copy
+//       spoiled(addresses, press)            a press led to "please sign in", "come back later" or a page that is saved in its own turn: what came of it is taken out
 //   const trouble = await look.open()        open the page -> null, or {kind, why} as whatIsWrong gives it. Throws NotAPage.
 //   await look.everything()                  the rest of what is said above
 //   look.found                               {title, links, ...}: what stands on the page            look.since    when it was opened last
@@ -525,7 +525,7 @@ export class Reveal {
     for (const t of texts) this.texts.add(t);
     c.new = texts.filter(t => !this.shared.words.has(t)).length;
     for (const t of texts) if (this.shared.words.size < 200000) this.shared.words.add(t);
-    c.sum = this.sum(after); c.moved = c.sum !== this.sum(before); c.newPage = newPage;
+    c.number = number; c.sum = this.sum(after); c.moved = c.sum !== this.sum(before); c.newPage = newPage;
     if (held.length) changed.held = true;
     await capture.copy.updatePress(number, {changed: capture.copy.cleanJson(changed), state: !(Object.keys(changed).length || c.moved) ? 'nothing' : again ? 'again' : 'done'});
     return changed;
@@ -682,7 +682,12 @@ export class Reveal {
     const kind = family(this.address), {inApp, walked} = this.shared, here = this.tab.url;
     this.appLinks++;
     walked.add(pageName(c.at));
-    if (c.newPage || !web(here)) { if (inApp.get(kind) === undefined) inApp.set(kind, false); }
+    if (c.newPage || !web(here)) {
+      if (inApp.get(kind) === undefined) inApp.set(kind, false);
+      if (web(here)) this.offer(here, this.address, 'link');
+      await leaveTab(this.capture, this.tab);
+      await this.spoiled([c.at, here], c.number);
+    }
     else if (pageName(here) !== pageName(this.address)) {
       if (!inApp.get(kind)) this.moreLinks = true;                          // now it is known: the other links of this page as well
       inApp.set(kind, true);

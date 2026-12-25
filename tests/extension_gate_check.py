@@ -134,6 +134,7 @@ def main():
     mine = {"never": ["Teleport"], "allow": ["Save filter", "heart"], "never_address": ["/members/"]}
     controls_mine = [{"name": n} for n in ("Teleport now", "Save filter", "Save", "Next")] + [{"kind": "button", "states": ["aria-pressed"], "hint": "icon-heart"}]
     addresses = ["http://a.test" + a for a in cases.WRITING_ADDRESSES + cases.READING_ADDRESSES] + [
+        "http://files.a.test/handout.pdf?Expires=1798221021&Nonce=3&Signature=636cf1", "http://files.a.test/handout.pdf?Nonce=3", "http://a.test/hide?Expires=1798221021&Nonce=3&Signature=636cf1",
         "http://a.test/lesson/1?do=hide&_wpnonce=5f1d7c0b9a", "http://a.test/lesson/1/complete?next=/", "http://a.test/mail/unsubscribe?u=kim", "http://a.test/caf%C3%A9/%C3%A9t%C3%A9"]
     names = cases.READ_NAMES + cases.NOT_READ_NAMES
     print("the program's own check of its rules:")
@@ -142,7 +143,8 @@ def main():
                '["1","2","lv:x","heartbeat",{}]', '["1","2","lv:x","event",{"type":"click","event":"next-page"}]', '{"action":"load_page","page":2}', "mark_complete:lesson5",
                '{"type":"mark_complete","id":5}', '42["enroll",{"id":5}]', '{"msg":"method","method":"deleteLesson"}', '{"type":"subscribe","payload":{"query":"mutation A { a }"}}',
                '["1","2","lv:x","event",{"type":"click","event":"like"}]', b"\x00\xff\x01", '{"x":1}', '{"t":"d","d":{"r":1,"a":"p","b":{}}}', '{"t":"d","d":{"r":1,"a":"q","b":{}}}',
-               '{"type":"message","action":"delete"}', "hello there, all"]
+               '{"type":"message","action":"delete"}', "hello there, all", '{"type":"history","before":1}', '{"type":"load_older","room":"a","limit":20}', '{"type":"history"}',
+               '{"type":"clear_history","before":1}', '{"type":"history","before":1,"text":"hello"}', '{"type":"wave","before":1}']
     got = in_node({
         "controls": controls, "mine": mine, "controls_mine": controls_mine, "addresses": addresses, "names": names, "graphql": list(cases.GRAPHQL),
         "requests": [{"method": r.method, "address": r.url, "headers": {k.lower(): v for k, v in r.headers.items()}, "type": r.resource_type,

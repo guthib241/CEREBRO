@@ -328,6 +328,28 @@ def signout_address(url):
     return any(signs_out(k) or (ACTION_PARAM.match(k) and signs_out(v)) for k, v in parse_qsl(p.query, True))
 
 
+def signed_file(url):
+    """A link to one file that the site signed and that runs out: such a link only shows the file, whatever else it carries."""
+    names = {k.lower() for k, _ in parse_qsl(urlsplit(url).query, True)}
+    return bool(kind_of(url)) and any(re.fullmatch(r"(?:x-\w+-)?signature|sig", k) for k in names) and any(
+        re.fullmatch(r"(?:x-\w+-)?expires|exp|se", k) for k in names)
+
+
+def asks_for_older(message):
+    """A message on a live connection that asks for what was said before: {"type": "history", "before": 1}."""
+    try:
+        data = json.loads(message)
+    except ValueError:
+        return False
+    if not isinstance(data, dict):
+        return False
+    named = [str(data[k]) for k in ("target", "method", "action", "event", "command", "cmd", "op", "type", "msg", "name") if data.get(k)]
+    fields = {words_of(k)[-1] for k in (re.sub(r"\.\d+(?=\.|$)", "", x) for x in flatten(data)) if words_of(k)}
+    return (len(named) == 1 and words_of(named[0])[-1:] in (["history"], ["older"], ["earlier"]) and not writes(named[0])
+            and bool(fields & {"before", "after", "cursor", "offset", "limit", "page", "until", "since"})
+            and not fields & {"title", "text", "content", "description", "body", "note", "message", "comment", "value"})
+
+
 def address_writes(url):
     """Why opening this address with a plain GET would change something, or ''."""
     p = urlsplit(url)
@@ -348,7 +370,7 @@ def address_writes(url):
             if w and w[0] in WRITE_TOKENS:
                 return f"its address says '{bare}'"
     for k, v in parse_qsl(p.query, True):
-        if FORGERY_PARAM.match(k):
+        if FORGERY_PARAM.match(k) and not (k.lower() == "nonce" and signed_file(url)):
             return f"it carries a one-time code ('{k}') that sites add to links that change something"
         if ACTION_PARAM.match(k) and v and writes(v) and not KNOWN_READ_ACTIONS.match(v):
             return f"it asks for '{v[:60]}'"
@@ -1541,7 +1563,7 @@ class Gate:
         said = self._socket_names(message)
         if said is None:
             return Decision(True, "it keeps the connection open", "read")
-        verdicts = {name_says(n) for n in said}
+        verdicts = {name_says(n) for n in said} if own or not asks_for_older(message) else {"read"}
         if own:
             for n in said:
                 w = set(words_of(n))

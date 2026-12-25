@@ -70,6 +70,9 @@ export function nameSays(name) {
 const looksLikeId = s => /^(?:\d+|[0-9a-f-]{8,}|[\w-]*\d[\w-]*)$/i.test(s || '');
 const signOutAddress = u => u.pathname.split('/').some(s => s && signsOut(s)) || params(u).some(([k, v]) => signsOut(k) || W.ACTION_PARAM.test(k) && signsOut(v));
 
+// A link to one file that the site signed and that runs out: such a link only shows the file, whatever else it carries.
+const signedFile = u => !!fileKind(u.href) && params(u).some(([k]) => /^(?:(?:x-\w+-)?signature|sig)$/i.test(k)) && params(u).some(([k]) => /^(?:(?:x-\w+-)?expires|exp|se)$/i.test(k));
+
 // Why opening this address in the ordinary way would change something, or ''.
 export function addressWrites(address) {
   const u = new URL(address);
@@ -83,7 +86,7 @@ export function addressWrites(address) {
     if ((/[a-z][A-Z]/.test(bare) || bare.includes('_') && bare === low) && !bare.includes('-') && !/(?:^|\/)wiki\//i.test(u.pathname) && WRITE.has(wordsOf(bare)[0])) return `its address says '${bare}'`;
   }
   for (const [k, v] of params(u)) {
-    if (W.FORGERY_PARAM.test(k)) return `it carries a one-time code ('${k}') that sites add to links that change something`;
+    if (W.FORGERY_PARAM.test(k) && !(k.toLowerCase() === 'nonce' && signedFile(u))) return `it carries a one-time code ('${k}') that sites add to links that change something`;
     if (W.ACTION_PARAM.test(k) && v && writes(v) && !W.KNOWN_READ_ACTIONS.test(v)) return `it asks for '${v.slice(0, 60)}'`;
     const w = wordsOf(k);
     if (w.length === 1 && (VERBS.has(w[0]) && !['cart', 'basket'].includes(w[0]) || ['mark', 'done', 'completed', 'toggle'].includes(w[0]))) return `its address says '${k}'`;
@@ -266,9 +269,19 @@ function socketNames(message) {
   if (typeof data.t === 'string' && isRow(data.d) && 'a' in data.d) return ['q', 'g', 'n', 's', 'auth', 'gauth', 'unauth'].includes(data.d.a) ? null : ['write'];      // Firebase
   if (data.msg === 'method') return [String(data.method || '?')];          // Meteor
   if (isRow(data.payload) && typeof data.payload.query === 'string') return [onlyAsks(graphqlKinds(data.payload.query)) ? 'query' : 'mutation'];
-  const names = ['target', 'method', 'action', 'event', 'command', 'cmd', 'op', 'type', 'msg', 'name'].map(k => data[k]).filter(x => typeof x === 'string' && x);
+  const names = NAMES.map(k => data[k]).filter(x => typeof x === 'string' && x);
   if (names.length && W.CONNECTION_WORDS.test(names[0]) && !names.slice(1).some(n => nameSays(n) === 'write' && !W.CONNECTION_WORDS.test(n))) return null;
   return names;
+}
+
+// A message that asks for what was said before: {"type": "history", "before": 1}.
+const NAMES = ['target', 'method', 'action', 'event', 'command', 'cmd', 'op', 'type', 'msg', 'name'], WHERE = set(['before', 'after', 'cursor', 'offset', 'limit', 'page', 'until', 'since']);
+function asksForOlder(message) {
+  let data;
+  try { data = JSON.parse(message); } catch (e) { return false; }
+  if (!isRow(data)) return false;
+  const named = NAMES.map(k => data[k]).filter(Boolean).map(String), fields = [...flatten(data).keys()].map(k => wordsOf(k.replace(/\.\d+(?=\.|$)/g, '')).pop()).filter(Boolean);
+  return named.length === 1 && ['history', 'older', 'earlier'].includes(wordsOf(named[0]).pop()) && !writes(named[0]) && any(fields, WHERE) && !fields.some(f => f !== 'name' && CONTENT.has(f) || f === 'value');
 }
 
 // ---------------------------------------------------------------- the rules
@@ -515,7 +528,7 @@ export function makeGate({mode = 'person', words = {}, pace = null, heard = null
         const said = m === null ? [] : socketNames(m);
         if (said === null) d = yes();
         else if (mine) d = said.some(n => { const w = wordsOf(n); return !any(w, READ) && (any(w, PROGRESS) || any(w, OWN_NEVER)); }) ? no('This message would have reported or changed something on the site.') : yes('own');
-        else d = said.length && said.every(n => nameSays(n) === 'read') ? yes() : no('Nothing showed that this message only reads something, so it was not sent.');
+        else d = said.length && (said.every(n => nameSays(n) === 'read') || asksForOlder(m)) ? yes() : no('Nothing showed that this message only reads something, so it was not sent.');
       } catch (e) { d = no(CHECK_FAILED, 'error', {detail: e.message}); }
       if (!d.allow && held) held({...a, method: 'SOCKET'}, d);
       return d;
