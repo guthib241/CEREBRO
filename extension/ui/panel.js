@@ -84,7 +84,7 @@ const drawing = {
     put('save-linked-hint', t('reach_hint_' + (set.steps === 1 ? 'one' : 'more'), count(set.steps)));
     $('save-site').disabled = $('save-linked').disabled = !!why || busy || !site.there;
     show('site-reason', !site.there); show('limits', site.there);
-    const plain = why ? 'example.org' : name.replace(/^www\.|:\d+$/g, '');
+    const plain = why || /^[\d.:]+$|^\[/.test(name) ? 'example.org' : name.replace(/^www\.|:\d+$/g, '');
     put('subdomains-hint', t('subdomains_hint', 'shop.' + plain));
     const waiting = (copies || []).filter(c => c.state === 'paused').slice(0, 1), box = $('unfinished'), key = JSON.stringify([waiting.map(c => [c.id, c.name]), busy]);
     if (box.dataset.now === key) return;
