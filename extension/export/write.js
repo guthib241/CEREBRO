@@ -2,9 +2,11 @@
 //
 //   const files = new Files(copy, zip)           the pictures, styles, fonts... of the copy, each put into the ZIP once, under a name one can read
 //     await files.get(address, from) -> path in the ZIP, or null (then files.missing has it)
-//     await files.put(data address, name) -> path
+//     await files.put(data address, name) -> path        await files.asData(address) -> the file as a data address, or null
+//     await files.film(playlists, name) -> {path, silent} or null       a film that came in pieces, as one file
 //   write(snapshot, ctx) -> text of a whole HTML file       inner(nodes, ctx, path) -> text of a part of one
 //     ctx: {here: path of the file, url(address, kind) -> path or '', link(address) -> {file}, {away} or null, part(snapshot, path) -> path,
+//           inline(address) -> the file as a data address, film(node) -> path of a film that came in pieces, or '',
 //           marks(path, node) -> attributes, styles: more styles for the head, data: what the small script needs}
 //   Both are run twice: the first time url() and link() only collect what is needed, then it is fetched, then the text is made.
 import {one, web} from '../core/tab.js';
@@ -121,6 +123,32 @@ export class Files {
     return path;
   }
 
+  // A film that the site's player put together from pieces (a "playlist" says which). Pieces in the form that browsers play as they are
+  // are simply put behind each other. rows: the saved playlists of the page.
+  async film(rows, page, name) {
+    let best = null, sound = false;
+    for (const x of rows) {
+      const s = text(await this.copy.readBody(x.body)), full = u => safely(() => new URL(u, x.address).href), map = /#EXT-X-MAP:.*?URI="([^"]+)"([^\r\n]*)/.exec(s);
+      if (!/#EXTINF/.test(s) || !map || /BYTERANGE/i.test(s) || /#EXT-X-KEY:(?!METHOD=NONE)/.test(s) || (s.match(/#EXT-X-MAP/g) || []).length > 1) continue;
+      const pieces = [];
+      for (const u of [map[1], ...s.split(/\r?\n/).map(l => l.trim()).filter(l => l && l[0] !== '#')]) {
+        const {x: got} = await this.find(full(u)), f = got && got.body && got.status === 200 && got.body_state !== 'partial' ? await this.copy.file(got.body) : null;
+        if (!f) break;
+        pieces.push(f);
+      }
+      const all = 1 + (s.match(/#EXTINF/g) || []).length;
+      if (pieces.length < 2) continue;
+      const head = text(new Uint8Array(await pieces[0].slice(0, 1e6).arrayBuffer())), film = {pieces, size: pieces.reduce((n, f) => n + f.size, 0), sound: head.includes('soun'), cut: pieces.length < all};
+      if (!head.includes('vide')) { sound = true; continue; }
+      if (!best || best.cut && !film.cut || best.cut === film.cut && film.size > best.size) best = film;
+    }
+    if (!best) return null;
+    const path = this.names.take('files/films and sound/', plainName(name) || 'film', 'mp4');
+    this.count++; this.bytes += best.size;
+    await this.zip.add(path, new Blob(best.pieces), {squeeze: false});
+    return {path, silent: sound && !best.sound, cut: best.cut};
+  }
+
   async asData(address, page) {
     const {x} = await this.find(address);
     if (!x || !x.body || x.status !== 200 || x.size > EMBED) return null;
@@ -173,6 +201,8 @@ function cut(s) {
 const harmless = s => s.replace(/<script\b[\s\S]*?(<\/script\s*>|\/>|$)/gi, '').replace(/\son\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '').replace(/<(iframe|object|embed|link|base|meta\s+http-equiv)\b[^>]*>/gi, '').replace(/((?:xlink:)?href|src)\s*=\s*(["'])\s*(?:https?:)?\/\/[^"']*\2/gi, '$1=$2$2');
 
 // ---------------------------------------------------------------- pages
+// An address as people may read it: without the values that open a door for whoever has the link.
+export const shown = address => String(address).replace(/([?&#](?:[\w.%-]*(?:token|signature|secret|passw|credential|session|api[-_]?key|hmac|ticket|auth(?!or))[\w.%-]*|sig|sid|nonce|key-pair-id)=)[^&#]+/gi, '$1...');
 export const html = s => String(s).replace(/[&<>"\u00a0]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', '\u00a0': '&nbsp;'})[c]);
 const VOID = /^(area|br|col|embed|hr|img|input|source|track|wbr|link|meta)$/, NO_CHILDREN = /^(area|br|col|embed|hr|img|input|source|track|wbr|link|meta|iframe|canvas|object|applet)$/;
 const LEFT_OUT = /^(on.*|integrity|crossorigin|nonce|ping|srcdoc|sandbox|csp|allow|is|action|formaction|method|formmethod|formtarget|target|http-equiv|referrerpolicy|attributionsrc|fetchpriority|imagesrcset|imagesizes|background|dynsrc|lowsrc|longdesc|manifest|profile|cite|codebase|archive|classid|data-cb-.*)$/i;
@@ -208,7 +238,7 @@ export function attributesOf(n, ctx, path) {
       const to = /^\s*(javascript:|$)/i.test(raw) ? null : /^\s*#/.test(raw) && !/^\s*#[/!]/.test(raw) ? {file: raw.trim()} : /^\s*(mailto|tel):/i.test(raw) ? {file: raw.trim()} : ctx.link(full(raw));
       if (!to) out.href = '#';
       else if (to.file) { out.href = to.file; if (!to.saved && a.download === undefined) delete out.download; }
-      else { out.href = '#not-in-this-copy'; out['data-cb-away'] = to.away || raw; out.title = 'This page is not in the copy'; }
+      else { out.href = '#not-in-this-copy'; out['data-cb-away'] = shown(to.away || raw); out.title = 'This page is not in the copy'; }
     }
   } else if (tag === 'img' || tag === 'source' || n.n === 'svg' && tag === 'image') {
     const later = a['data-src'] || a['data-original'] || a['data-lazy-src'] || a['data-lazy'], raw = a.src ?? a.href ?? a['xlink:href'], empty = !raw || /^data:/i.test(raw) && raw.length < 600 && later;
@@ -219,13 +249,13 @@ export function attributesOf(n, ctx, path) {
     if (set.length && !n.data) out.srcset = set.map(([x, w]) => x.replace(/,/g, '%2C') + (w ? ' ' + w : '')).join(', '); else delete out.sizes;
     if (tag === 'source' && !src && !set.length) return null;
   } else if (tag === 'video' || tag === 'audio') {
-    const src = n.film ? ctx.film ? ctx.film(n) : '' : file(a.src, 'film');
+    const src = n.film ? ctx.film(n) : file(a.src, 'film');
     if (src) out.src = src;
     const poster = file(a.poster, 'picture');
     if (poster) out.poster = poster;
     out.controls = '';
     delete out.autoplay;
-  } else if (tag === 'track') { const src = file(a.src, 'words'); if (!src) return null; out.src = src; }
+  } else if (tag === 'track') { const src = a.src && web(full(a.src)) ? ctx.inline(full(a.src)) : file(a.src); if (!src) return null; out.src = src; }
   else if (tag === 'input' && a.src) { const src = file(a.src, 'picture'); if (src) out.src = src; }
   else if (tag === 'object' || tag === 'embed') { const src = file(a.data || a.src, 'file'); if (src) out[tag === 'object' ? 'data' : 'src'] = src; }
   else if (n.n === 'svg' && (a.href || a['xlink:href'])) { const raw = a.href || a['xlink:href']; if (raw[0] === '#') out.href = raw; else if (tag === 'use') out.href = ctx.shape(full(raw)); else if (tag === 'feImage') out.href = file(raw, 'picture'); }

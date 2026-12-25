@@ -18,7 +18,7 @@ import {one, pause, web} from '../core/tab.js';
 import {toBase64} from '../core/bytes.js';
 import {sha256Fast, utf8} from '../core/bytes.js';
 import {explore, at as nodeAt} from './states.js';
-import {attributesOf, Files, html, inner, Names, plainName, way, write} from './write.js';
+import {attributesOf, Files, html, inner, Names, plainName, shown, way, write} from './write.js';
 import {Stage} from './stage.js';
 
 const MOST_DATA = 12e6;                            // of what the buttons of one page do, in one file
@@ -35,14 +35,14 @@ export async function simpleCopy(copy, zip, {folder, windowId, told = () => 0, s
     for (let i = 0; i < n; i++) {
       const s = new Stage(copy);
       stages.add(s); all.push(s);
-      await s.start(windowId, i ? 0 : (await chrome.tabs.query({windowId}))[0]?.id);
+      await s.start(windowId, i ? 0 : (await chrome.tabs.query({windowId}))[0]?.id, !i);
     }
     work.each = most.each ?? Math.max(5000, Math.min(45000, 45 * 60000 / work.pages.size));
     await Promise.all(all.map(s => work.run(s)));
     if (stopper.stopped) throw stopped();
     return await work.ending();
   } finally {
-    await Promise.all(all.map(s => s.end().catch(() => 0).finally(() => stages.delete(s))));
+    for (const some of [all.slice(1), all.slice(0, 1)]) await Promise.all(some.map(s => s.end().catch(() => 0).finally(() => stages.delete(s))));
   }
 }
 
@@ -78,6 +78,9 @@ class Work {
       this.pages.set(p.address, page); this.queue.push(page);
     }
     if (!this.pages.size) throw new Error('There is no saved page in this copy yet.');
+    this.playlists = new Map();                    // by page: what says how the pieces of a film belong together
+    for await (const x of this.copy.each()) if (x.status === 200 && x.body && x.size < 5e6 && (/mpegurl/i.test(one(x.headers, 'content-type')) || /\.m3u8([?#]|$)/i.test(x.address)))
+      this.playlists.set(x.page, [...(this.playlists.get(x.page) || []), x]);
   }
 
   async run(stage) {
@@ -190,11 +193,12 @@ class Work {
       const to = ways[i];
       if (typeof to === 'number') continue;
       const end = to.lost !== undefined ? {away: to.lost} : await this.target(to);
-      ways[i] = end.page || end.path ? {file: end.page ? end.page.file : end.path} : {lost: end.away};
+      ways[i] = end.page || end.path ? {file: end.page ? end.page.file : end.path} : {lost: shown(end.away)};
       if (end.away && !this.asked.has(end.away)) this.asked.set(end.away, page.address);
     }
 
-    const need = {urls: new Map(), css: new Map(), made: new Map(), shapes: new Map(), links: new Set()}, out = {text: ''};
+    if (count(base.root, n => n.film) === 1 && this.playlists.has(pageName(page.address))) page.film = await this.files.film(this.playlists.get(pageName(page.address)), page.address, page.title);
+    const need = {urls: new Map(), inline: new Map(), css: new Map(), made: new Map(), shapes: new Map(), links: new Set()}, out = {text: ''};
     for (const pass of ['collect', 'write']) {
       out.parts = 0;
       out.text = write(base, this.context(page, page.file, base, '', plans, null, need, pass, more), '');
@@ -211,6 +215,7 @@ class Work {
     const all = [...need.urls.keys()];
     for (let i = 0; i < all.length; i += 20) await Promise.all(all.slice(i, i + 20).map(async x => need.urls.set(x, await this.files.get(x, page.address))));
     for (const [key, {text, base, here}] of need.css) need.css.set(key, {done: await this.files.css(text, base, here, page.address)});
+    for (const x of need.inline.keys()) need.inline.set(x, await this.files.asData(x, page.address) || (this.files.missing.set(x, page.address), ''));
     for (const x of need.made.keys()) need.made.set(x, await this.files.put(x));
     for (const x of need.shapes.keys()) need.shapes.set(x, await this.shape(x));
   }
@@ -241,6 +246,15 @@ class Work {
         return need.css.get(key).done;
       },
       made(data) { if (!last) { need.made.set(data, null); return ''; } const p = need.made.get(data); return p ? near(p) : ''; },
+      inline(address) { if (!last) { need.inline.has(address) || need.inline.set(address, ''); return ''; } return need.inline.get(address) || ''; },
+      film() {
+        if (!last) return '';
+        const f = page.film;
+        if (!f) work.lost(page.address, 'A film that only the site\u2019s own player can show. \u201cOpen my copy\u201d in CEREBRO can play it.');
+        else if (f.silent) work.lost(page.address, 'A film that is here without its sound. \u201cOpen my copy\u201d in CEREBRO can play both.');
+        else if (f.cut) work.lost(page.address, 'A film of which only the beginning was saved.');
+        return f ? near(f.path) : '';
+      },
       shape(address) { const [file, id] = address.split('#'); if (!last) { need.shapes.set(file, null); return '#'; } const s = need.shapes.get(file); if (!s) return ''; used.add(file); return `#${s.own}${id || ''}`; },
       shapes: () => [...(last ? need.shapes : new Map()).values()].filter(Boolean).map(s => `<svg aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden">${s.inside}</svg>`).join(''),
       link(address) {
@@ -274,7 +288,7 @@ class Work {
         }
         return out;
       },
-      data: () => ({page: page.address, title: page.title, home: near('index.html'), names: [...own(snap.root)], sets: view ? [] : plans.map((p, g) => work.states(p, g, {page, here, path, plans, need, pass, more, near}))}),
+      data: () => ({page: shown(page.address), title: page.title, home: near('index.html'), names: [...own(snap.root)], sets: view ? [] : plans.map((p, g) => work.states(p, g, {page, here, path, plans, need, pass, more, near}))}),
     };
     return ctx;
   }
@@ -312,14 +326,14 @@ class Work {
     const text = p => { const s = (p.words || '').slice(0, Math.min(20000, room)); room -= s.length; return s; };
     await this.zip.add('_copy/copy.js', await get('copy.js'));
     await this.zip.add('_copy/copy.css', await get('copy.css'));
-    await this.zip.add('_copy/list.js', 'window.cerebroPages = ' + JSON.stringify([...pages, ...after].map(p => [p.title, p.address, way('index.html', p.file), text(p)])).replace(/</g, '\\u003c').replace(/\u2028|\u2029/g, ' ') + ';\n');
+    await this.zip.add('_copy/list.js', 'window.cerebroPages = ' + JSON.stringify([...pages, ...after].map(p => [p.title, shown(p.address), way('index.html', p.file), text(p)])).replace(/</g, '\\u003c').replace(/\u2028|\u2029/g, ' ') + ';\n');
     const line = p => `<li><a href="${html(way('index.html', p.file))}">${html(p.title || p.address)}</a><small>${html(short(p.address))}</small></li>`;
     await this.zip.add('index.html', (await get('index.html')).replace(/\{\{(\w+)\}\}/g, (all, k) => ({
       name: html(r.name || folder), day: html(day), count: pages.length === 1 ? 'One page' : pages.length + ' pages', first: start ? html(way('index.html', start.file)) : '#', firstname: start ? html(start.title) : '',
       list: pages.map(line).join('\n'), after: after.length ? `<h2>Seen after pressing something</h2><ul class="list">${after.map(line).join('\n')}</ul>` : '',
       left: left ? `${left === 1 ? 'One thing was' : left + ' things were'} not saved.` : 'Nothing is known to be missing.', address: html(r.start || '')})[k] ?? all));
     await this.zip.add('not in this copy.html', plain('What is not in this copy', `<p><a href="index.html">All pages of this copy</a></p><h1>What is not in this copy</h1>
-<p>Saved from ${html(short(r.start || ''))} on ${html(day)}.</p>${rows.map(g => `<h2>${html(g.title)}</h2><p>${html(g.what)}</p><ul>${g.list.slice(0, 1000).map(x => `<li><code>${html(x.address)}</code>${x.more ? `<br>${html(x.more)}` : ''}</li>`).join('')}</ul>${g.list.length > 1000 ? `<p>And ${g.list.length - 1000} more.</p>` : ''}`).join('\n') || '<p>Nothing is known to be missing.</p>'}
+<p>Saved from ${html(short(r.start || ''))} on ${html(day)}.</p>${rows.map(g => `<h2>${html(g.title)}</h2><p>${html(g.what)}</p><ul>${g.list.slice(0, 1000).map(x => `<li><code>${html(shown(x.address))}</code>${x.more ? `<br>${html(x.more)}` : ''}</li>`).join('')}</ul>${g.list.length > 1000 ? `<p>And ${g.list.length - 1000} more.</p>` : ''}`).join('\n') || '<p>Nothing is known to be missing.</p>'}
 <h2>How this copy differs from the site</h2><ul><li>The site\u2019s own programs do not run here. Tabs, parts that fold out, \u201cload more\u201d and slides work when CEREBRO could try them out. Search boxes, forms and games do not.</li>
 <li>Links to pages that were not saved have a dotted line under them. Pressing one shows its address and does not open the internet.</li><li>To use the site as it was, with everything working, open the copy with \u201cOpen my copy\u201d in CEREBRO.</li></ul>`));
     await this.zip.add('Read me first.txt', `${r.name || folder}\r\nSaved from ${r.start} on ${day} with CEREBRO.\r\n\r\n1. Unpack this ZIP file first. On Windows: right-click it, then "Extract All". On a Mac: double-click it.\r\n2. Open the unpacked folder and double-click "index.html".\r\n\r\nNo internet is needed. Keep the whole folder together: the pages need the other files in it.\r\n\r\nPages may show your own name or email address, as they did when you saved them. Think of that before you give this copy to somebody.\r\n`);
@@ -331,7 +345,7 @@ class Work {
     const said = await this.copy.notSaved(), groups = new Map(), names = new Map(pages.map(p => [p.address, p.title])), once = new Set();
     const put = (title, what, address, more = '') => { const k = title + ' ' + address; if (once.has(k)) return; once.add(k); if (!groups.has(title)) groups.set(title, {title, what, list: []}); groups.get(title).list.push({address, more}); };
     const on = p => p ? 'On: ' + (names.get(p) || p) : '';
-    for (const x of this.notes) put(x.reason.replace(/\.$/, ''), {'The page for signing in is left out. You do not need it here.': ''}[x.reason] ?? '', x.address, on(x.page));
+    for (const x of this.notes) put(x.reason.replace(/\.$/, ''), {'The page for signing in is left out. You do not need it here.': ''}[x.reason] ?? '', x.address, on(x.page) || x.more);
     for (const x of said.filter(x => !x.held)) put('Could not be saved', 'CEREBRO tried, and it did not work.', x.address, x.reason + (x.page ? ' ' + on(x.page) : ''));
     for (const [address, page] of this.files.missing) put('Pictures and files that are not here', 'A page uses these, but they were not saved.', address, on(page));
     for (const p of pages) if (p.status >= 400) put('Pages the site itself did not have', 'The site answered with an error. What it showed is in the copy.', p.address, 'Its answer was ' + p.status + '.');
@@ -347,7 +361,7 @@ class Work {
 }
 
 const decodeURI_ = s => { try { return decodeURIComponent(s); } catch (e) { return s; } };
-const short = address => { try { const u = new URL(address); return u.host + decodeURI_(u.pathname === '/' ? '' : u.pathname) + decodeURI_(u.search) + decodeURI_(u.hash); } catch (e) { return address; } };
+const short = address => { address = shown(address); try { const u = new URL(address); return u.host + decodeURI_(u.pathname === '/' ? '' : u.pathname) + decodeURI_(u.search) + decodeURI_(u.hash); } catch (e) { return address; } };
 
 const plain = (title, inside) => `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>${html(title)}</title>
@@ -388,6 +402,8 @@ function wordsOf({base, sets}) {
   for (const set of sets) for (const snap of set.states.slice(1)) for (const r of set.roots) { const n = r.kind !== 'a' && nodeAt(snap.root, r.path); if (n) { go(n); end(); } }
   return [...lines].join(' \u00b7 ');
 }
+
+const count = (n, test) => words(n) ? 0 : (test(n) ? 1 : 0) + n.c.reduce((sum, c) => sum + count(c, test), 0) + (n.s || []).reduce((sum, c) => sum + count(c, test), 0) + (n.f ? count(n.f.root, test) : 0);
 
 // Elements that the site made up. They have no meaning without its scripts, and some styles hide them for that reason.
 function own(n, out = new Set()) { if (!words(n)) { if (n.t.includes('-') && !n.n) out.add(n.t); n.c.forEach(c => own(c, out)); if (n.s) n.s.forEach(c => own(c, out)); } return out; }

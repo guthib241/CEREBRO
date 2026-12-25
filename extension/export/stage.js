@@ -5,7 +5,7 @@
 //                                 -> {ok, url}
 //   await s.snap() -> snapshot    see look.js; the pages in its frames are in their nodes as "f"
 //   await s.press(path, kind, value) -> {moved: null or {address, answer}, lost: address or ''}
-//   await s.stop()
+//   await s.end()
 import {fromBase64, sha256Fast} from '../core/bytes.js';
 import {inject} from '../core/inpage.js';
 import {Replay} from '../core/replay.js';
@@ -22,8 +22,10 @@ export class Stage extends Replay {
 
   get pageScript() { return this.before + inject(onStage) + this.storageScript() + this.after; }
 
-  async start(windowId, tabId = 0) {
+  // first: only one of the tabs puts the site's databases back, and takes them away at the end.
+  async start(windowId, tabId = 0, first = true) {
     await this.ready();
+    if (!first) this.databases = [];
     this.firstJar = JSON.stringify(this.jar);
     this.tabId = tabId || (await chrome.tabs.create({windowId, url: 'about:blank', active: false})).id;
     this.tab = await this.take(this.tabId);
@@ -79,7 +81,7 @@ export class Stage extends Replay {
   // ---------------------------------------------------------------- pages
   // Every page is seen as somebody sees it who opens it first: nothing pressed on another page has an effect here.
   async fresh() {
-    await Promise.all(this.frames().map(f => this.look(f, '__cbLook.clear()', 1000)));
+    await Promise.all(this.views().map(f => this.look(f, '__cbLook.clear()', 1000)));
     this.jar = JSON.parse(this.firstJar);
     for (const s of this.scripts.values()) s.done.then(() => s.identifier && soft(send(this.tab.top, 'Page.removeScriptToEvaluateOnNewDocument', {identifier: s.identifier})));
     this.scripts.clear(); this.asked.clear();
@@ -99,7 +101,7 @@ export class Stage extends Replay {
     return {ok: !this.tab.closed && web(this.tab.url), url: this.tab.url};
   }
 
-  frames() {
+  views() {
     const main = this.tab.mainFrame, all = [{id: main, where: this.tab.top}], known = new Map([[main, this.tab.top]]), here = [...this.tab.contexts.values()];
     // Frames in frames: the outer ones first.
     for (let more = true, left = [...this.tab.parents]; more;) {
@@ -138,19 +140,19 @@ export class Stage extends Replay {
     while (!this.tab.closed && Date.now() < end) {
       if (this.tab.waiting || Date.now() - this.tab.lastBusy < Math.min(quiet, 120)) { await pause(15); continue; }
       const asked = this.tab.lastBusy;
-      await Promise.all(this.frames().map(f => this.look(f, `__cbLook.still(${quiet}, ${Math.max(50, end - Date.now())})`, end - Date.now() + 500)));
+      await Promise.all(this.views().map(f => this.look(f, `__cbLook.still(${quiet}, ${Math.max(50, end - Date.now())})`, end - Date.now() + 500)));
       if (!this.tab.waiting && this.tab.lastBusy === asked) return true;
     }
     return false;
   }
 
   async through(most = 15000) {
-    const got = await Promise.all(this.frames().map(f => this.look(f, `__cbLook.through(${most})`, most + 1000)));
+    const got = await Promise.all(this.views().map(f => this.look(f, `__cbLook.through(${most})`, most + 1000)));
     if (got.some(Boolean)) await this.settle(200, 6000);
   }
 
   async snap() {
-    const all = this.frames(), got = new Map();
+    const all = this.views(), got = new Map();
     // Which frame is in which box of the page above it.
     await Promise.all(all.filter(f => f.up).map(async f => {
       const o = await soft(send(f.above, 'DOM.getFrameOwner', {frameId: f.id}));
@@ -174,9 +176,9 @@ export class Stage extends Replay {
 
   async press(path, kind = 'press', value = '') {
     this.moved = null; this.trail = [];
-    let f = this.frames()[0], at = path;
+    let f = this.views()[0], at = path;
     for (let i; (i = at.search(/\/f(\/|$)/)) >= 0;) {
-      const id = await this.look(f, `(() => { const e = __cbLook.at(${JSON.stringify(at.slice(0, i))}); return e && __cbLook.frames.get(e) || ''; })()`), next = this.frames().find(x => x.id === id);
+      const id = await this.look(f, `(() => { const e = __cbLook.at(${JSON.stringify(at.slice(0, i))}); return e && __cbLook.frames.get(e) || ''; })()`), next = this.views().find(x => x.id === id);
       if (!next) return null;
       f = next; at = at.slice(i + 2);
     }
