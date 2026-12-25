@@ -6,6 +6,7 @@
 //                                        everything on it goes past us. copy: the id of a paused copy to carry on with. gate: safety rules.
 //                                        by: who leads: "person" (default), "page" (one page), or a name given to carryOnWith.
 //                                        page: false = do not open the page, the caller does it with capture.open
+//                                        start: the address the copy begins at, when the tab itself is still empty
 //   savePage({tab, name, twice})         save one page and finish -> {copy: id, left}. twice (true): open it a second time to learn what changes
 //   finish()                             end the saving -> {copy: id, left}
 //   pause(why)                           stop now, keep what is saved; can be carried on later
@@ -96,13 +97,13 @@ async function over() {
 const blocked = e => new Error('The browser did not let CEREBRO into this tab. Close its developer tools if they are open, then try again. (' + e.message + ')');
 
 // ---------------------------------------------------------------- saving
-export async function begin({tab: tabId, name = '', copy: id = '', gate = null, by = 'person', page = true, notes = {}}) {
+export async function begin({tab: tabId, name = '', copy: id = '', gate = null, by = 'person', page = true, notes = {}, start: from = ''}) {
   await ready;
   free();
   const t = await chrome.tabs.get(tabId);
   const store = await openStore();
   let copy = id ? await store.copy(id) : null;
-  const url = web(t.url) ? t.url : copy ? copy.record.start : '';
+  const url = web(from) ? from : web(t.url) ? t.url : copy ? copy.record.start : '';
   if (!url) throw new Error('Open the site you want to save in this tab first, then press the button again.');
   if ((await store.room()).free < 50e6) throw new StoreFull();
   what = 'saving';                                 // from here on nobody else can begin
@@ -110,7 +111,7 @@ export async function begin({tab: tabId, name = '', copy: id = '', gate = null, 
     if (copy) await copy.update({state: 'saving'});
     else copy = await store.create({name: name || new URL(url).hostname, start: url});
   } catch (e) { what = ''; throw e; }
-  const capture = new Capture({copy, gate: gate || makeGate({copy, start: url}), changed: news, trouble: e => pause(e.message)});
+  const capture = new Capture({copy, gate: gate || makeGate({copy, start: url, by}), changed: news, trouble: e => pause(e.message)});
   await start('saving', {copy, capture, by, tabs: capture.tabs, windowId: t.windowId, start: url, notes});
   let tab;
   try {

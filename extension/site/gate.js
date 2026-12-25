@@ -14,8 +14,9 @@
 //               gate.refused     [{page, find, label, reason, times}]: what was not pressed; "needs the live site"
 //   Requests:   gate.judge(asked), judgeSocket, sawAnswer, pressed, navigated, pageScript, workerScript: as core/capture.js wants them
 //               gate.files       Map address -> {address, page, label, method}: files that a press would have downloaded
+//               gate.kept        Set: addresses that turned out to be a file when they were opened; it is saved
 //               gate.expect(address)     let this one through, although its address looks like a file
-//               gate.keepsBack(asked, status, headers) -> true     the page must not get this answer (a download would begin)
+//               gate.keepsBack(asked, status, headers) -> true     the page must not get this answer (a download would begin; it is saved all the same)
 //
 // How a request is judged. It is the page's own when nothing was pressed since its page was opened and the page is still
 // busy with itself; everything else counts as caused by a press.
@@ -281,7 +282,7 @@ const LONGEST_LOAD = 60_000, QUIET = 5000;
 export function makeGate({mode = 'person', words = {}, pace = null, heard = null, held = null} = {}) {
   const explore = mode === 'explore', never = alone((words.never || []).map(escape)), allowed = new Set((words.allow || []).map(w => w.toLowerCase().split(/\s+/).join(' ')));
   const neverAddress = (words.never_address || []).map(r => new RegExp(r, 'i')), reads = (words.read_address || []).map(r => new RegExp(r, 'i'));
-  const exact = new Set(), shapes = new Map(), hashes = new Map(), gets = new Set(), tabs = new Map(), expected = new Set(), refused = new Map(), files = new Map();
+  const exact = new Set(), shapes = new Map(), hashes = new Map(), gets = new Set(), tabs = new Map(), expected = new Set(), refused = new Map(), files = new Map(), kept = new Set();
   const listed = (all, address) => all.some(r => r.test(address));
 
   // ---- controls
@@ -490,7 +491,7 @@ export function makeGate({mode = 'person', words = {}, pace = null, heard = null
   }
 
   return {
-    mode, explore, files, decide, mayPress, addressOk, note, pageScript: explore ? `(${behave})();\n` : '', workerScript: '',
+    mode, explore, files, kept, decide, mayPress, addressOk, note, pageScript: explore ? `(${behave})();\n` : '', workerScript: '',
     get refused() { return [...refused.values()]; },
     expect: address => expected.add(noPart(address)),
 
@@ -529,9 +530,11 @@ export function makeGate({mode = 'person', words = {}, pace = null, heard = null
 
     // In an automatic run nothing may land in the person's downloads folder. The answer is saved; the page does not get it.
     keepsBack(a, status, headers) {
-      if (!explore || !a.first && a.type !== 'document' || a.type !== 'document' || status !== 200) return false;
+      if (!explore || a.type !== 'document' || status !== 200) return false;
       const one = name => (headers.find(([k]) => k.toLowerCase() === name) || [])[1] || '', type = one('content-type').toLowerCase();
-      return /^\s*attachment/i.test(one('content-disposition')) || !!type && !/^(?:text\/|image\/|application\/(?:xhtml|xml|json|javascript|ecmascript)|multipart\/x-mixed)|\+(?:xml|json)\b/.test(type);
+      const file = /^\s*attachment/i.test(one('content-disposition')) || !!type && !/^(?:text\/|image\/|application\/(?:xhtml|xml|json|javascript|ecmascript)|multipart\/x-mixed)|\+(?:xml|json)\b/.test(type);
+      if (file) kept.add(noPart(a.address));
+      return file;
     },
   };
 }

@@ -18,6 +18,7 @@
 //   cap.stop()                            stop at once, keep what is saved
 //   cap.cache(true)                       let the browser use what it has kept from pages saved before (a site with many
 //                                         pages goes faster); what is answered that way and not in the copy is fetched
+//   cap.tooMuch = size => ''              may be set: a sentence when a file of this size is not wanted any more (a limit)
 //   cap.tabs                              Map: tab number -> Tab (core/tab.js), with url, document, pressed, press, visit
 import {fromBase64, text, utf8} from './bytes.js';
 import {bodyOf, mayI, one, pairs, pause, send, soft, Tab, web, within} from './tab.js';
@@ -135,7 +136,8 @@ export class Capture {
   }
 
   async arriving(tab, where, e, info) {
-    const go = () => send(where, 'Fetch.continueRequest', {requestId: e.requestId}), status = e.responseStatusCode, headers = pairs(e.responseHeaders);
+    const status = e.responseStatusCode, headers = pairs(e.responseHeaders), kept = !!status && !!this.gate.keepsBack?.({address: info.url, type: info.type}, status, headers);
+    const go = () => kept ? tab.answer(where, e, 204, []) : send(where, 'Fetch.continueRequest', {requestId: e.requestId});
     if (e.responseErrorReason) {
       if (!['Aborted', 'BlockedByClient'].includes(e.responseErrorReason)) this.keep(async () => {
         await this.lose(tab, info, 'The site did not answer.', e.responseErrorReason);
@@ -274,6 +276,8 @@ export class Capture {
         try {
           const {resource: r} = await send(where, 'Network.loadNetworkResource', {frameId, url: info.url, options: {disableCache: true, includeCredentials: true}});
           if (!r.success || r.httpStatusCode !== 200) { why = r.netErrorName || 'answer ' + r.httpStatusCode; await w.drop(); continue; }
+          const much = this.tooMuch?.(Number(one(Object.entries(r.headers || {}), 'content-length')) || 0);
+          if (much) { if (r.stream) soft(send(where, 'IO.close', {handle: r.stream})); await w.drop(); await this.lose(tab, info, much); this.wholes.delete(info.url); return null; }
           for (let end = !r.stream; !end;) {
             const c = await send(where, 'IO.read', {handle: r.stream, size: PIECE});
             const bytes = c.base64Encoded ? fromBase64(c.data) : utf8(c.data);
@@ -478,7 +482,7 @@ export class Capture {
     const before = tab.loads, r = await soft(send(tab.top, 'Page.navigate', referrer ? {url: address, referrer} : {url: address}));
     if (!r) return {address, ok: false, why: 'The tab was closed.'};
     if (r.errorText && r.errorText !== 'net::ERR_ABORTED') return {address, ok: false, why: r.errorText};
-    const ok = await this.settled(tab, {quiet, most, after: r.loaderId ? before : undefined});
+    const ok = await this.settled(tab, {quiet, most, after: r.loaderId && !r.errorText ? before : undefined});
     tab.loading = false;
     return {address: tab.url, ok: ok && !tab.closed, why: tab.closed ? 'The tab was closed.' : ok ? '' : 'The page never became quiet.'};
   }
@@ -553,7 +557,10 @@ export class Capture {
     for (const id of [...this.tabs.keys()]) await this.release(id);
     note('Taking your sign-in out of the copy...');
     await this.learn();
-    for (const x of await this.copy.losses()) if ((await this.copy.find({method: x.method, address: x.address})).exchange) await this.copy.foundAgain(x.address, x.method);
+    for (const x of await this.copy.losses()) {    // a page that is only there as "no such page" stays on the list
+      const got = (await this.copy.find({method: x.method, address: x.address})).exchange;
+      if (got && (got.status < 400 || x.type !== 'document')) await this.copy.foundAgain(x.address, x.method);
+    }
     const left = await this.copy.clean({final: true});
     this.stop();
     return {left};
@@ -577,6 +584,7 @@ export const kindOf = browserName => { const low = (browserName || '').toLowerCa
 //        reason: a plain sentence for the person. status: answer the page with this empty answer instead of an error.
 //        store: false = let it go, but keep nothing of it (signing in)
 //   optional: judgeSocket({address, data, page, tab, loading, pressed}) -> {allow, reason}, sawAnswer(asked, status, headers), pressed({tab, label}),
+//        keepsBack({address, type}, status, headers) -> true: the answer is saved, but the page does not get it (a download would begin),
 //        navigated({tab, frame, main, address}), pageScript and workerScript (text, run before a page's first script)
 // judge may be asynchronous, but every request waits for it; it may be asked twice about the same one. When it fails, nothing is sent.
 export function plainGate() {
