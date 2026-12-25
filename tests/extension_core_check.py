@@ -31,7 +31,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
-from playwright.sync_api import sync_playwright  # noqa: E402
+from playwright.sync_api import Error, sync_playwright  # noqa: E402
 
 import extension_key_check  # noqa: E402
 from anysite_check import EXPIRED, check_counters, check_files, find_secrets  # noqa: E402
@@ -343,15 +343,18 @@ def one_page(playwright, name, work, options, log):
 
 def stop_background(chrome):
     """What the browser does to a background it finds idle, or what a crash does."""
-    old = chrome.worker()
+    chrome.worker().evaluate("() => { self.before = 1; }")
     page = chrome.context.new_page()
     page.goto("chrome://serviceworker-internals/")
     page.wait_for_function("id => [...document.querySelectorAll('.serviceworker-registration')].some(r => r.textContent.includes(id) && r.querySelector('[data-command=stop]'))", arg=chrome.id, timeout=10000)
     page.evaluate("id => [...document.querySelectorAll('.serviceworker-registration')].find(r => r.textContent.includes(id)).querySelector('[data-command=stop]').click()", chrome.id)
-    end = time.monotonic() + 10
-    while old in chrome.context.service_workers and time.monotonic() < end:
-        page.wait_for_timeout(100)
-    gone = old not in chrome.context.service_workers
+    gone, end = False, time.monotonic() + 15
+    while not gone and time.monotonic() < end:     # it comes back by itself when something needs it
+        page.wait_for_timeout(300)
+        try:
+            gone = chrome.worker().evaluate("() => !self.before")
+        except Error:
+            pass
     page.close()
     return gone
 
