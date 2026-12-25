@@ -1,0 +1,1467 @@
+{
+ "about": "Requests and the names they must get. Read by tests/extension_key_check.py (Python and Node) and tests/extension_core_check.py (in the browser).",
+ "cases": [
+  {
+   "name": "plain",
+   "method": "GET",
+   "address": "https://a.test/",
+   "expect": {
+    "canonical": "GET https://a.test/",
+    "strict": "GET https://a.test/",
+    "family": "GET https://a.test/",
+    "fields": {}
+   }
+  },
+  {
+   "name": "no slash, part, capitals",
+   "method": "GET",
+   "address": "HTTPS://A.Test:443#top",
+   "expect": {
+    "canonical": "GET https://a.test/",
+    "strict": "GET https://a.test/",
+    "family": "GET https://a.test/",
+    "fields": {}
+   }
+  },
+  {
+   "name": "another port",
+   "method": "GET",
+   "address": "https://a.test:8443/",
+   "expect": {
+    "canonical": "GET https://a.test:8443/",
+    "strict": "GET https://a.test:8443/",
+    "family": "GET https://a.test:8443/",
+    "fields": {}
+   }
+  },
+  {
+   "name": "a dot after the host",
+   "method": "GET",
+   "address": "https://a.test./",
+   "expect": {
+    "canonical": "GET https://a.test/",
+    "strict": "GET https://a.test/",
+    "family": "GET https://a.test/",
+    "fields": {}
+   }
+  },
+  {
+   "name": "escaped letters",
+   "method": "GET",
+   "address": "https://a.test/%7euser/a%2fb?q=%41",
+   "expect": {
+    "canonical": "GET https://a.test/~user/a%2Fb?q=A",
+    "strict": "GET https://a.test/~user/a%2Fb?q=A",
+    "family": "GET https://a.test/~user/a%2Fb",
+    "fields": {
+     "q:q": "A"
+    }
+   }
+  },
+  {
+   "name": "plain letters",
+   "method": "GET",
+   "address": "https://a.test/~user/a%2Fb?q=A",
+   "expect": {
+    "canonical": "GET https://a.test/~user/a%2Fb?q=A",
+    "strict": "GET https://a.test/~user/a%2Fb?q=A",
+    "family": "GET https://a.test/~user/a%2Fb",
+    "fields": {
+     "q:q": "A"
+    }
+   }
+  },
+  {
+   "name": "accents in the path",
+   "method": "GET",
+   "address": "https://a.test/caf%C3%A9",
+   "expect": {
+    "canonical": "GET https://a.test/caf%C3%A9",
+    "strict": "GET https://a.test/caf%C3%A9",
+    "family": "GET https://a.test/caf%C3%A9",
+    "fields": {}
+   }
+  },
+  {
+   "name": "accents not escaped",
+   "method": "GET",
+   "address": "https://a.test/caf\u00e9",
+   "expect": {
+    "canonical": "GET https://a.test/caf%C3%A9",
+    "strict": "GET https://a.test/caf%C3%A9",
+    "family": "GET https://a.test/caf%C3%A9",
+    "fields": {}
+   }
+  },
+  {
+   "name": "a name beyond ascii",
+   "method": "GET",
+   "address": "https://b\u00fccher.test/x",
+   "expect": {
+    "canonical": "GET https://xn--bcher-kva.test/x",
+    "strict": "GET https://xn--bcher-kva.test/x",
+    "family": "GET https://xn--bcher-kva.test/x",
+    "fields": {}
+   }
+  },
+  {
+   "name": "a name in punycode",
+   "method": "GET",
+   "address": "https://xn--bcher-kva.test/x",
+   "expect": {
+    "canonical": "GET https://xn--bcher-kva.test/x",
+    "strict": "GET https://xn--bcher-kva.test/x",
+    "family": "GET https://xn--bcher-kva.test/x",
+    "fields": {}
+   }
+  },
+  {
+   "name": "address with an IPv6 number",
+   "method": "GET",
+   "address": "http://[::1]:8080/x",
+   "expect": {
+    "canonical": "GET http://[::1]:8080/x",
+    "strict": "GET http://[::1]:8080/x",
+    "family": "GET http://[::1]:8080/x",
+    "fields": {}
+   }
+  },
+  {
+   "name": "user and password in the address",
+   "method": "GET",
+   "address": "https://me:pw@a.test/x",
+   "expect": {
+    "canonical": "GET https://a.test/x",
+    "strict": "GET https://a.test/x",
+    "family": "GET https://a.test/x",
+    "fields": {}
+   }
+  },
+  {
+   "name": "not a web address",
+   "method": "GET",
+   "address": "data:text/plain,hi#x",
+   "expect": {
+    "canonical": "GET data:text/plain,hi",
+    "strict": "GET data:text/plain,hi",
+    "family": "GET data:text/plain,hi",
+    "fields": {}
+   }
+  },
+  {
+   "name": "odd port",
+   "method": "GET",
+   "address": "https://a.test:notaport/x?b=1&a=2",
+   "expect": {
+    "canonical": "GET https://a.test/x?a=2&b=1",
+    "strict": "GET https://a.test/x?a=2&b=1",
+    "family": "GET https://a.test/x",
+    "fields": {
+     "q:b": "1",
+     "q:a": "2"
+    }
+   }
+  },
+  {
+   "name": "query order 1",
+   "method": "GET",
+   "address": "https://a.test/api?b=2&a=1&c",
+   "expect": {
+    "canonical": "GET https://a.test/api?a=1&b=2&c",
+    "strict": "GET https://a.test/api?a=1&b=2&c",
+    "family": "GET https://a.test/api",
+    "fields": {
+     "q:b": "2",
+     "q:a": "1",
+     "q:c": ""
+    }
+   }
+  },
+  {
+   "name": "query order 2",
+   "method": "GET",
+   "address": "https://a.test/api?a=1&c&b=2",
+   "expect": {
+    "canonical": "GET https://a.test/api?a=1&b=2&c",
+    "strict": "GET https://a.test/api?a=1&b=2&c",
+    "family": "GET https://a.test/api",
+    "fields": {
+     "q:a": "1",
+     "q:c": "",
+     "q:b": "2"
+    }
+   }
+  },
+  {
+   "name": "query repeated 1",
+   "method": "GET",
+   "address": "https://a.test/api?a=1&a=2",
+   "expect": {
+    "canonical": "GET https://a.test/api?a=1&a=2",
+    "strict": "GET https://a.test/api?a=1&a=2",
+    "family": "GET https://a.test/api",
+    "fields": {
+     "q:a": "1\n2"
+    }
+   }
+  },
+  {
+   "name": "query repeated 2",
+   "method": "GET",
+   "address": "https://a.test/api?a=2&a=1",
+   "expect": {
+    "canonical": "GET https://a.test/api?a=2&a=1",
+    "strict": "GET https://a.test/api?a=2&a=1",
+    "family": "GET https://a.test/api",
+    "fields": {
+     "q:a": "2\n1"
+    }
+   }
+  },
+  {
+   "name": "query plus and %20 a",
+   "method": "GET",
+   "address": "https://a.test/api?q=two+words",
+   "expect": {
+    "canonical": "GET https://a.test/api?q=two%20words",
+    "strict": "GET https://a.test/api?q=two%20words",
+    "family": "GET https://a.test/api",
+    "fields": {
+     "q:q": "two words"
+    }
+   }
+  },
+  {
+   "name": "query plus and %20 b",
+   "method": "GET",
+   "address": "https://a.test/api?q=two%20words",
+   "expect": {
+    "canonical": "GET https://a.test/api?q=two%20words",
+    "strict": "GET https://a.test/api?q=two%20words",
+    "family": "GET https://a.test/api",
+    "fields": {
+     "q:q": "two words"
+    }
+   }
+  },
+  {
+   "name": "query empty value",
+   "method": "GET",
+   "address": "https://a.test/api?a=",
+   "expect": {
+    "canonical": "GET https://a.test/api?a=",
+    "strict": "GET https://a.test/api?a=",
+    "family": "GET https://a.test/api",
+    "fields": {
+     "q:a": ""
+    }
+   }
+  },
+  {
+   "name": "query no value",
+   "method": "GET",
+   "address": "https://a.test/api?a",
+   "expect": {
+    "canonical": "GET https://a.test/api?a",
+    "strict": "GET https://a.test/api?a",
+    "family": "GET https://a.test/api",
+    "fields": {
+     "q:a": ""
+    }
+   }
+  },
+  {
+   "name": "query with a broken escape",
+   "method": "GET",
+   "address": "https://a.test/api?a=%zz&b=%e2%28",
+   "expect": {
+    "canonical": "GET https://a.test/api?a=%25zz&b=%EF%BF%BD(",
+    "strict": "GET https://a.test/api?a=%25zz&b=%EF%BF%BD(",
+    "family": "GET https://a.test/api",
+    "fields": {
+     "q:a": "%zz",
+     "q:b": "\ufffd("
+    }
+   }
+  },
+  {
+   "name": "query with quotes and pipes",
+   "method": "GET",
+   "address": "https://a.test/api?a='x'|(y)*,;?/:@!$\"<>&&b=~",
+   "expect": {
+    "canonical": "GET https://a.test/api?a='x'|(y)*,;?/:@!$%22%3C%3E&b=~",
+    "strict": "GET https://a.test/api?a='x'|(y)*,;?/:@!$%22%3C%3E&b=~",
+    "family": "GET https://a.test/api",
+    "fields": {
+     "q:a": "'x'|(y)*,;?/:@!$\"<>",
+     "q:b": "~"
+    }
+   }
+  },
+  {
+   "name": "query json 1",
+   "method": "GET",
+   "address": "https://a.test/api?filter=%7B%22b%22%3A1%2C%22a%22%3A%5B1%2C2%5D%7D",
+   "expect": {
+    "canonical": "GET https://a.test/api?filter=%7B%22a%22:%5B1,2%5D,%22b%22:1%7D",
+    "strict": "GET https://a.test/api?filter=%7B%22a%22:%5B1,2%5D,%22b%22:1%7D",
+    "family": "GET https://a.test/api",
+    "fields": {
+     "q:filter.b": "1",
+     "q:filter.a.[]": "1\n2"
+    }
+   }
+  },
+  {
+   "name": "query json 2",
+   "method": "GET",
+   "address": "https://a.test/api?filter=%7B%22a%22%3A%5B1%2C%202%5D%2C%20%22b%22%3A1%7D",
+   "expect": {
+    "canonical": "GET https://a.test/api?filter=%7B%22a%22:%5B1,2%5D,%22b%22:1%7D",
+    "strict": "GET https://a.test/api?filter=%7B%22a%22:%5B1,2%5D,%22b%22:1%7D",
+    "family": "GET https://a.test/api",
+    "fields": {
+     "q:filter.a.[]": "1\n2",
+     "q:filter.b": "1"
+    }
+   }
+  },
+  {
+   "name": "token in the query",
+   "method": "GET",
+   "address": "https://a.test/api?id=5&access_token=abc",
+   "expect": {
+    "canonical": "GET https://a.test/api?id=5",
+    "strict": "GET https://a.test/api?access_token=abc&id=5",
+    "family": "GET https://a.test/api",
+    "fields": {
+     "q:id": "5",
+     "q:access_token": "abc"
+    }
+   }
+  },
+  {
+   "name": "other token in the query",
+   "method": "GET",
+   "address": "https://a.test/api?access_token=xyz&id=5",
+   "expect": {
+    "canonical": "GET https://a.test/api?id=5",
+    "strict": "GET https://a.test/api?access_token=xyz&id=5",
+    "family": "GET https://a.test/api",
+    "fields": {
+     "q:access_token": "xyz",
+     "q:id": "5"
+    }
+   }
+  },
+  {
+   "name": "no token in the query",
+   "method": "GET",
+   "address": "https://a.test/api?id=5",
+   "expect": {
+    "canonical": "GET https://a.test/api?id=5",
+    "strict": "GET https://a.test/api?id=5",
+    "family": "GET https://a.test/api",
+    "fields": {
+     "q:id": "5"
+    }
+   }
+  },
+  {
+   "name": "nested credential name",
+   "method": "GET",
+   "address": "https://a.test/api?user%5Bcsrf-token%5D=1&user%5Bname%5D=x",
+   "expect": {
+    "canonical": "GET https://a.test/api?user%5Bname%5D=x",
+    "strict": "GET https://a.test/api?user%5Bcsrf-token%5D=1&user%5Bname%5D=x",
+    "family": "GET https://a.test/api",
+    "fields": {
+     "q:user[csrf-token]": "1",
+     "q:user[name]": "x"
+    }
+   }
+  },
+  {
+   "name": "name that only looks like one",
+   "method": "GET",
+   "address": "https://a.test/api?tokenize=1&author=2",
+   "expect": {
+    "canonical": "GET https://a.test/api?author=2&tokenize=1",
+    "strict": "GET https://a.test/api?author=2&tokenize=1",
+    "family": "GET https://a.test/api",
+    "fields": {
+     "q:tokenize": "1",
+     "q:author": "2"
+    }
+   }
+  },
+  {
+   "name": "signed file 1",
+   "method": "GET",
+   "address": "https://f.test/a.pdf?Expires=100&Signature=aaa&Key-Pair-Id=K1&v=2",
+   "expect": {
+    "canonical": "GET https://f.test/a.pdf?v=2",
+    "strict": "GET https://f.test/a.pdf?Expires=100&Key-Pair-Id=K1&Signature=aaa&v=2",
+    "family": "GET https://f.test/a.pdf",
+    "fields": {
+     "q:Expires": "100",
+     "q:Signature": "aaa",
+     "q:Key-Pair-Id": "K1",
+     "q:v": "2"
+    }
+   }
+  },
+  {
+   "name": "signed file 2",
+   "method": "GET",
+   "address": "https://f.test/a.pdf?v=2&Expires=999&Signature=bbb&Key-Pair-Id=K2",
+   "expect": {
+    "canonical": "GET https://f.test/a.pdf?v=2",
+    "strict": "GET https://f.test/a.pdf?Expires=999&Key-Pair-Id=K2&Signature=bbb&v=2",
+    "family": "GET https://f.test/a.pdf",
+    "fields": {
+     "q:v": "2",
+     "q:Expires": "999",
+     "q:Signature": "bbb",
+     "q:Key-Pair-Id": "K2"
+    }
+   }
+  },
+  {
+   "name": "expires without a signature",
+   "method": "GET",
+   "address": "https://f.test/a.pdf?Expires=100&v=2",
+   "expect": {
+    "canonical": "GET https://f.test/a.pdf?Expires=100&v=2",
+    "strict": "GET https://f.test/a.pdf?Expires=100&v=2",
+    "family": "GET https://f.test/a.pdf",
+    "fields": {
+     "q:Expires": "100",
+     "q:v": "2"
+    }
+   }
+  },
+  {
+   "name": "expires without a signature, later",
+   "method": "GET",
+   "address": "https://f.test/a.pdf?Expires=999&v=2",
+   "expect": {
+    "canonical": "GET https://f.test/a.pdf?Expires=999&v=2",
+    "strict": "GET https://f.test/a.pdf?Expires=999&v=2",
+    "family": "GET https://f.test/a.pdf",
+    "fields": {
+     "q:Expires": "999",
+     "q:v": "2"
+    }
+   }
+  },
+  {
+   "name": "amazon 1",
+   "method": "GET",
+   "address": "https://s3.test/x?X-Amz-Date=1&X-Amz-Signature=2&part=3",
+   "expect": {
+    "canonical": "GET https://s3.test/x?part=3",
+    "strict": "GET https://s3.test/x?X-Amz-Date=1&X-Amz-Signature=2&part=3",
+    "family": "GET https://s3.test/x",
+    "fields": {
+     "q:X-Amz-Date": "1",
+     "q:X-Amz-Signature": "2",
+     "q:part": "3"
+    }
+   }
+  },
+  {
+   "name": "amazon 2",
+   "method": "GET",
+   "address": "https://s3.test/x?part=3&X-Amz-Date=7&X-Amz-Signature=8",
+   "expect": {
+    "canonical": "GET https://s3.test/x?part=3",
+    "strict": "GET https://s3.test/x?X-Amz-Date=7&X-Amz-Signature=8&part=3",
+    "family": "GET https://s3.test/x",
+    "fields": {
+     "q:part": "3",
+     "q:X-Amz-Date": "7",
+     "q:X-Amz-Signature": "8"
+    }
+   }
+  },
+  {
+   "name": "volatile 1",
+   "method": "GET",
+   "address": "https://a.test/api?q=x&_=123",
+   "volatile": [
+    "q:_"
+   ],
+   "expect": {
+    "canonical": "GET https://a.test/api?q=x",
+    "strict": "GET https://a.test/api?q=x",
+    "family": "GET https://a.test/api",
+    "fields": {
+     "q:q": "x",
+     "q:_": "123"
+    }
+   }
+  },
+  {
+   "name": "volatile 2",
+   "method": "GET",
+   "address": "https://a.test/api?_=456&q=x",
+   "volatile": [
+    "q:_"
+   ],
+   "expect": {
+    "canonical": "GET https://a.test/api?q=x",
+    "strict": "GET https://a.test/api?q=x",
+    "family": "GET https://a.test/api",
+    "fields": {
+     "q:_": "456",
+     "q:q": "x"
+    }
+   }
+  },
+  {
+   "name": "volatile not learned",
+   "method": "GET",
+   "address": "https://a.test/api?q=x&_=123",
+   "expect": {
+    "canonical": "GET https://a.test/api?_=123&q=x",
+    "strict": "GET https://a.test/api?_=123&q=x",
+    "family": "GET https://a.test/api",
+    "fields": {
+     "q:q": "x",
+     "q:_": "123"
+    }
+   }
+  },
+  {
+   "name": "volatile inside json 1",
+   "method": "POST",
+   "address": "https://a.test/api",
+   "body": "{\"a\":1,\"meta\":{\"now\":5,\"k\":[1]}}",
+   "type": "application/json",
+   "volatile": [
+    "b:meta.now"
+   ],
+   "expect": {
+    "canonical": "POST https://a.test/api json:c7e8849f4c249d5d00af49486d12bfdfa2fea45753c3f95dcc86c00954d76621",
+    "strict": "POST https://a.test/api json:c7e8849f4c249d5d00af49486d12bfdfa2fea45753c3f95dcc86c00954d76621",
+    "family": "POST https://a.test/api",
+    "fields": {
+     "b:a": "1",
+     "b:meta.now": "5",
+     "b:meta.k.[]": "1"
+    }
+   }
+  },
+  {
+   "name": "volatile inside json 2",
+   "method": "POST",
+   "address": "https://a.test/api",
+   "body": "{\"meta\":{\"k\":[1],\"now\":99},\"a\":1}",
+   "type": "application/json",
+   "volatile": [
+    "b:meta.now"
+   ],
+   "expect": {
+    "canonical": "POST https://a.test/api json:c7e8849f4c249d5d00af49486d12bfdfa2fea45753c3f95dcc86c00954d76621",
+    "strict": "POST https://a.test/api json:c7e8849f4c249d5d00af49486d12bfdfa2fea45753c3f95dcc86c00954d76621",
+    "family": "POST https://a.test/api",
+    "fields": {
+     "b:meta.k.[]": "1",
+     "b:meta.now": "99",
+     "b:a": "1"
+    }
+   }
+  },
+  {
+   "name": "volatile list 1",
+   "method": "POST",
+   "address": "https://a.test/api",
+   "body": "{\"ids\":[1,2],\"a\":[{\"t\":1,\"x\":2}]}",
+   "type": "application/json",
+   "volatile": [
+    "b:ids.[]",
+    "b:a.[].t"
+   ],
+   "expect": {
+    "canonical": "POST https://a.test/api json:a49dc7e15589bdaf928b81472a938cfdf79b7741698194d00ada8ea5bb2ee9e3",
+    "strict": "POST https://a.test/api json:a49dc7e15589bdaf928b81472a938cfdf79b7741698194d00ada8ea5bb2ee9e3",
+    "family": "POST https://a.test/api",
+    "fields": {
+     "b:ids.[]": "1\n2",
+     "b:a.[].t": "1",
+     "b:a.[].x": "2"
+    }
+   }
+  },
+  {
+   "name": "volatile list 2",
+   "method": "POST",
+   "address": "https://a.test/api",
+   "body": "{\"ids\":[3],\"a\":[{\"t\":7,\"x\":2}]}",
+   "type": "application/json",
+   "volatile": [
+    "b:ids.[]",
+    "b:a.[].t"
+   ],
+   "expect": {
+    "canonical": "POST https://a.test/api json:a49dc7e15589bdaf928b81472a938cfdf79b7741698194d00ada8ea5bb2ee9e3",
+    "strict": "POST https://a.test/api json:a49dc7e15589bdaf928b81472a938cfdf79b7741698194d00ada8ea5bb2ee9e3",
+    "family": "POST https://a.test/api",
+    "fields": {
+     "b:ids.[]": "3",
+     "b:a.[].t": "7",
+     "b:a.[].x": "2"
+    }
+   }
+  },
+  {
+   "name": "json 1",
+   "method": "POST",
+   "address": "https://a.test/api",
+   "body": "{\"page\":1,\"size\":20,\"sort\":{\"by\":\"name\",\"up\":true}}",
+   "type": "application/json",
+   "expect": {
+    "canonical": "POST https://a.test/api json:b8daa2e34a65b0c0823eac92e4784e74383d1642760925598caa96f50baae297",
+    "strict": "POST https://a.test/api json:b8daa2e34a65b0c0823eac92e4784e74383d1642760925598caa96f50baae297",
+    "family": "POST https://a.test/api",
+    "fields": {
+     "b:page": "1",
+     "b:size": "20",
+     "b:sort.by": "\"name\"",
+     "b:sort.up": "true"
+    }
+   }
+  },
+  {
+   "name": "json 2",
+   "method": "POST",
+   "address": "https://a.test/api",
+   "body": "{ \"sort\": {\"up\": true, \"by\": \"name\"},\n \"size\": 20, \"page\": 1 }",
+   "type": "application/json; charset=utf-8",
+   "expect": {
+    "canonical": "POST https://a.test/api json:b8daa2e34a65b0c0823eac92e4784e74383d1642760925598caa96f50baae297",
+    "strict": "POST https://a.test/api json:b8daa2e34a65b0c0823eac92e4784e74383d1642760925598caa96f50baae297",
+    "family": "POST https://a.test/api",
+    "fields": {
+     "b:sort.up": "true",
+     "b:sort.by": "\"name\"",
+     "b:size": "20",
+     "b:page": "1"
+    }
+   }
+  },
+  {
+   "name": "json other page",
+   "method": "POST",
+   "address": "https://a.test/api",
+   "body": "{\"page\":2,\"size\":20,\"sort\":{\"by\":\"name\",\"up\":true}}",
+   "type": "application/json",
+   "expect": {
+    "canonical": "POST https://a.test/api json:96483138d81be85512f4373e6b8dbb7c04d93f07e32a1e1632d35de1d33248ce",
+    "strict": "POST https://a.test/api json:96483138d81be85512f4373e6b8dbb7c04d93f07e32a1e1632d35de1d33248ce",
+    "family": "POST https://a.test/api",
+    "fields": {
+     "b:page": "2",
+     "b:size": "20",
+     "b:sort.by": "\"name\"",
+     "b:sort.up": "true"
+    }
+   }
+  },
+  {
+   "name": "json with a token 1",
+   "method": "POST",
+   "address": "https://a.test/api",
+   "body": "{\"page\":1,\"csrfToken\":\"a\",\"deep\":[{\"nonce\":\"1\",\"n\":1}]}",
+   "type": "application/json",
+   "expect": {
+    "canonical": "POST https://a.test/api json:b61f6921c5ab909b5abe4ff516f3fb215a6c8c9dbf140d729ba7de8d112f19f7",
+    "strict": "POST https://a.test/api json:5e4a473c2cb4d2f069f8b7e12ea3e9dafd4f0c790785cbc2b99f5ef9ea617127",
+    "family": "POST https://a.test/api",
+    "fields": {
+     "b:page": "1",
+     "b:csrfToken": "\"a\"",
+     "b:deep.[].nonce": "\"1\"",
+     "b:deep.[].n": "1"
+    }
+   }
+  },
+  {
+   "name": "json with a token 2",
+   "method": "POST",
+   "address": "https://a.test/api",
+   "body": "{\"csrfToken\":\"b\",\"page\":1,\"deep\":[{\"n\":1,\"nonce\":\"2\"}]}",
+   "type": "application/json",
+   "expect": {
+    "canonical": "POST https://a.test/api json:b61f6921c5ab909b5abe4ff516f3fb215a6c8c9dbf140d729ba7de8d112f19f7",
+    "strict": "POST https://a.test/api json:482dc74331a0b5a44468e8081d21caf837aecb463359f01b2319ba5b10ac1a69",
+    "family": "POST https://a.test/api",
+    "fields": {
+     "b:csrfToken": "\"b\"",
+     "b:page": "1",
+     "b:deep.[].n": "1",
+     "b:deep.[].nonce": "\"2\""
+    }
+   }
+  },
+  {
+   "name": "json token that is an object",
+   "method": "POST",
+   "address": "https://a.test/api",
+   "body": "{\"token\":{\"a\":1}}",
+   "type": "application/json",
+   "expect": {
+    "canonical": "POST https://a.test/api json:da4bcd6167827e8e857bc416333ea20eeb9fb1188f1d5fb2ff2ce5ce0b94d543",
+    "strict": "POST https://a.test/api json:da4bcd6167827e8e857bc416333ea20eeb9fb1188f1d5fb2ff2ce5ce0b94d543",
+    "family": "POST https://a.test/api",
+    "fields": {
+     "b:token.a": "1"
+    }
+   }
+  },
+  {
+   "name": "json numbers",
+   "method": "POST",
+   "address": "https://a.test/api",
+   "body": "[1,1.0,-0,-0.0,1e5,1E-5,0.0001,1e16,123456789012345678901234567890,1.5e300,1e999,123456.789,1e22,0.1,5e-324]",
+   "type": "application/json",
+   "expect": {
+    "canonical": "POST https://a.test/api json:112229ea4807fb43fb18de596c5fcc1687cf569907ac0973f99996a245f54bd8",
+    "strict": "POST https://a.test/api json:112229ea4807fb43fb18de596c5fcc1687cf569907ac0973f99996a245f54bd8",
+    "family": "POST https://a.test/api",
+    "fields": {
+     "b:[]": "1\n1.0\n0\n-0.0\n100000.0\n1e-05\n0.0001\n1e+16\n123456789012345678901234567890\n1.5e+300\nInfinity\n123456.789\n1e+22\n0.1\n5e-324"
+    }
+   }
+  },
+  {
+   "name": "json one",
+   "method": "POST",
+   "address": "https://a.test/api",
+   "body": "[1]",
+   "type": "application/json",
+   "expect": {
+    "canonical": "POST https://a.test/api json:080a9ed428559ef602668b4c00f114f1a11c3f6b02a435f0bdc154578e4d7f22",
+    "strict": "POST https://a.test/api json:080a9ed428559ef602668b4c00f114f1a11c3f6b02a435f0bdc154578e4d7f22",
+    "family": "POST https://a.test/api",
+    "fields": {
+     "b:[]": "1"
+    }
+   }
+  },
+  {
+   "name": "json one point nought",
+   "method": "POST",
+   "address": "https://a.test/api",
+   "body": "[1.0]",
+   "type": "application/json",
+   "expect": {
+    "canonical": "POST https://a.test/api json:c2272c0a862f11de35da66ec8be34349001ddebae43b85ab1dafb188f8ad7b30",
+    "strict": "POST https://a.test/api json:c2272c0a862f11de35da66ec8be34349001ddebae43b85ab1dafb188f8ad7b30",
+    "family": "POST https://a.test/api",
+    "fields": {
+     "b:[]": "1.0"
+    }
+   }
+  },
+  {
+   "name": "json special numbers",
+   "method": "POST",
+   "address": "https://a.test/api",
+   "body": "[NaN,Infinity,-Infinity]",
+   "type": "application/json",
+   "expect": {
+    "canonical": "POST https://a.test/api json:b1ec71618b1e885b866bc52473ebb29432cd8babf979d53a05c12053c0f1a9c9",
+    "strict": "POST https://a.test/api json:b1ec71618b1e885b866bc52473ebb29432cd8babf979d53a05c12053c0f1a9c9",
+    "family": "POST https://a.test/api",
+    "fields": {
+     "b:[]": "NaN\nInfinity\n-Infinity"
+    }
+   }
+  },
+  {
+   "name": "json text",
+   "method": "POST",
+   "address": "https://a.test/api",
+   "body": "{\"\u00e9\":\"\\u00e9 \\ud83d\\ude00 \\ud800 \\/ \\u007f\\u2028\\b\\f\\n\\r\\t\",\"\ud83d\ude00\":1,\"\uffee\":2,\"Z\":\"\ud83d\ude00\"}",
+   "type": "application/json",
+   "expect": {
+    "canonical": "POST https://a.test/api json:296262a530f0d9f7cbe14da1493a63254d8aafce0582f10647e7d073513db2f9",
+    "strict": "POST https://a.test/api json:296262a530f0d9f7cbe14da1493a63254d8aafce0582f10647e7d073513db2f9",
+    "family": "POST https://a.test/api",
+    "fields": {
+     "b:\u00e9": "\"\\u00e9 \\ud83d\\ude00 \\ud800 / \\u007f\\u2028\\b\\f\\n\\r\\t\"",
+     "b:\ud83d\ude00": "1",
+     "b:\uffee": "2",
+     "b:Z": "\"\\ud83d\\ude00\""
+    }
+   }
+  },
+  {
+   "name": "json twice the same name",
+   "method": "POST",
+   "address": "https://a.test/api",
+   "body": "{\"a\":1,\"b\":2,\"a\":3}",
+   "type": "application/json",
+   "expect": {
+    "canonical": "POST https://a.test/api json:493df656a590967c84d643bdd55ee956fb53262c51b154115083c9bcc4c992e3",
+    "strict": "POST https://a.test/api json:493df656a590967c84d643bdd55ee956fb53262c51b154115083c9bcc4c992e3",
+    "family": "POST https://a.test/api",
+    "fields": {
+     "b:a": "3",
+     "b:b": "2"
+    }
+   }
+  },
+  {
+   "name": "json once",
+   "method": "POST",
+   "address": "https://a.test/api",
+   "body": "{\"a\":3,\"b\":2}",
+   "type": "application/json",
+   "expect": {
+    "canonical": "POST https://a.test/api json:493df656a590967c84d643bdd55ee956fb53262c51b154115083c9bcc4c992e3",
+    "strict": "POST https://a.test/api json:493df656a590967c84d643bdd55ee956fb53262c51b154115083c9bcc4c992e3",
+    "family": "POST https://a.test/api",
+    "fields": {
+     "b:a": "3",
+     "b:b": "2"
+    }
+   }
+  },
+  {
+   "name": "json said to be text",
+   "method": "POST",
+   "address": "https://a.test/api",
+   "body": "{\"size\":20,\"page\":1,\"sort\":{\"by\":\"name\",\"up\":true}}",
+   "type": "text/plain",
+   "expect": {
+    "canonical": "POST https://a.test/api json:b8daa2e34a65b0c0823eac92e4784e74383d1642760925598caa96f50baae297",
+    "strict": "POST https://a.test/api json:b8daa2e34a65b0c0823eac92e4784e74383d1642760925598caa96f50baae297",
+    "family": "POST https://a.test/api",
+    "fields": {
+     "b:size": "20",
+     "b:page": "1",
+     "b:sort.by": "\"name\"",
+     "b:sort.up": "true"
+    }
+   }
+  },
+  {
+   "name": "broken json",
+   "method": "POST",
+   "address": "https://a.test/api",
+   "body": "{\"a\":1,}",
+   "type": "application/json",
+   "expect": {
+    "canonical": "POST https://a.test/api raw:aa99a5ce3eb0dd8355f0bfb15376ea1d862ad75d0d278af1f8c280ca8c02c640",
+    "strict": "POST https://a.test/api raw:aa99a5ce3eb0dd8355f0bfb15376ea1d862ad75d0d278af1f8c280ca8c02c640",
+    "family": "POST https://a.test/api",
+    "fields": {
+     "b:": "aa99a5ce3eb0dd8355f0bfb15376ea1d862ad75d0d278af1f8c280ca8c02c640"
+    }
+   }
+  },
+  {
+   "name": "json with white space around",
+   "method": "POST",
+   "address": "https://a.test/api",
+   "body": "\n {\"a\":3,\"b\":2} \n",
+   "type": "application/json",
+   "expect": {
+    "canonical": "POST https://a.test/api json:493df656a590967c84d643bdd55ee956fb53262c51b154115083c9bcc4c992e3",
+    "strict": "POST https://a.test/api json:493df656a590967c84d643bdd55ee956fb53262c51b154115083c9bcc4c992e3",
+    "family": "POST https://a.test/api",
+    "fields": {
+     "b:a": "3",
+     "b:b": "2"
+    }
+   }
+  },
+  {
+   "name": "a lone word",
+   "method": "POST",
+   "address": "https://a.test/api",
+   "body": "\"hello\"",
+   "type": "application/json",
+   "expect": {
+    "canonical": "POST https://a.test/api raw:5aa762ae383fbb727af3c7a36d4940a5b8c40a989452d2304fc958ff3f354e7a",
+    "strict": "POST https://a.test/api raw:5aa762ae383fbb727af3c7a36d4940a5b8c40a989452d2304fc958ff3f354e7a",
+    "family": "POST https://a.test/api",
+    "fields": {
+     "b:": "5aa762ae383fbb727af3c7a36d4940a5b8c40a989452d2304fc958ff3f354e7a"
+    }
+   }
+  },
+  {
+   "name": "empty body",
+   "method": "POST",
+   "address": "https://a.test/api",
+   "body": "",
+   "type": "application/json",
+   "expect": {
+    "canonical": "POST https://a.test/api",
+    "strict": "POST https://a.test/api",
+    "family": "POST https://a.test/api",
+    "fields": {}
+   }
+  },
+  {
+   "name": "no body",
+   "method": "POST",
+   "address": "https://a.test/api",
+   "expect": {
+    "canonical": "POST https://a.test/api",
+    "strict": "POST https://a.test/api",
+    "family": "POST https://a.test/api",
+    "fields": {}
+   }
+  },
+  {
+   "name": "form 1",
+   "method": "POST",
+   "address": "https://a.test/api",
+   "body": "b=2&a=1&authenticity_token=zzz",
+   "type": "application/x-www-form-urlencoded",
+   "expect": {
+    "canonical": "POST https://a.test/api form:8e85be58c1c372ac29fe7bfa80d8ddcbd04a4032c7b51c1c026d67c55b1ab23f",
+    "strict": "POST https://a.test/api form:e8b637eaf9f306125718c248f3cf7feef3ef4807a9a4f9497252696e40e76c55",
+    "family": "POST https://a.test/api",
+    "fields": {
+     "b:b": "2",
+     "b:a": "1",
+     "b:authenticity_token": "zzz"
+    }
+   }
+  },
+  {
+   "name": "form 2",
+   "method": "POST",
+   "address": "https://a.test/api",
+   "body": "a=1&authenticity_token=yyy&b=2",
+   "type": "application/x-www-form-urlencoded; charset=UTF-8",
+   "expect": {
+    "canonical": "POST https://a.test/api form:8e85be58c1c372ac29fe7bfa80d8ddcbd04a4032c7b51c1c026d67c55b1ab23f",
+    "strict": "POST https://a.test/api form:370b2dfe1c334a33f64e02c293e95c6dd72ba4a5fd193e149da867e8f0593956",
+    "family": "POST https://a.test/api",
+    "fields": {
+     "b:a": "1",
+     "b:authenticity_token": "yyy",
+     "b:b": "2"
+    }
+   }
+  },
+  {
+   "name": "form no type",
+   "method": "POST",
+   "address": "https://a.test/api",
+   "body": "a=1&b=2",
+   "expect": {
+    "canonical": "POST https://a.test/api form:8e85be58c1c372ac29fe7bfa80d8ddcbd04a4032c7b51c1c026d67c55b1ab23f",
+    "strict": "POST https://a.test/api form:8e85be58c1c372ac29fe7bfa80d8ddcbd04a4032c7b51c1c026d67c55b1ab23f",
+    "family": "POST https://a.test/api",
+    "fields": {
+     "b:": "8e85be58c1c372ac29fe7bfa80d8ddcbd04a4032c7b51c1c026d67c55b1ab23f"
+    }
+   }
+  },
+  {
+   "name": "form other",
+   "method": "POST",
+   "address": "https://a.test/api",
+   "body": "a=1&b=3",
+   "type": "application/x-www-form-urlencoded",
+   "expect": {
+    "canonical": "POST https://a.test/api form:be0928277c62086e908289acaa93cc0360a96fcf1cc1479a4002dcf682577056",
+    "strict": "POST https://a.test/api form:be0928277c62086e908289acaa93cc0360a96fcf1cc1479a4002dcf682577056",
+    "family": "POST https://a.test/api",
+    "fields": {
+     "b:a": "1",
+     "b:b": "3"
+    }
+   }
+  },
+  {
+   "name": "form signature in the body",
+   "method": "POST",
+   "address": "https://a.test/api?ts=1",
+   "body": "sig=1&a=1",
+   "type": "application/x-www-form-urlencoded",
+   "expect": {
+    "canonical": "POST https://a.test/api form:c22fea5d7428e5cf47ef6354c97c9223c95d6dcdc3e0d2300ff79056b1ff3d85",
+    "strict": "POST https://a.test/api?ts=1 form:2a656bb92139393bdadaaae92d672fae730bb2687fddadcfedbd377803f2d91d",
+    "family": "POST https://a.test/api",
+    "fields": {
+     "q:ts": "1",
+     "b:sig": "1",
+     "b:a": "1"
+    }
+   }
+  },
+  {
+   "name": "form signature in the body, later",
+   "method": "POST",
+   "address": "https://a.test/api?ts=2",
+   "body": "sig=2&a=1",
+   "type": "application/x-www-form-urlencoded",
+   "expect": {
+    "canonical": "POST https://a.test/api form:c22fea5d7428e5cf47ef6354c97c9223c95d6dcdc3e0d2300ff79056b1ff3d85",
+    "strict": "POST https://a.test/api?ts=2 form:d4943c73fdf6ff3b49ba358d3692b20e6b6abbaaac478446de9eb26a668eb7d6",
+    "family": "POST https://a.test/api",
+    "fields": {
+     "q:ts": "2",
+     "b:sig": "2",
+     "b:a": "1"
+    }
+   }
+  },
+  {
+   "name": "upload 1",
+   "method": "POST",
+   "address": "https://a.test/api",
+   "body": "------WebKitFormBoundaryAAAA\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nHello\r\n------WebKitFormBoundaryAAAA\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.txt\"\r\nContent-Type: text/plain\r\n\r\nsome\r\ntext\r\n------WebKitFormBoundaryAAAA\r\nContent-Disposition: form-data; name=\"csrf_token\"\r\n\r\none\r\n------WebKitFormBoundaryAAAA--\r\n",
+   "type": "multipart/form-data; boundary=----WebKitFormBoundaryAAAA",
+   "expect": {
+    "canonical": "POST https://a.test/api form:8faa1901ed6223c1a36c1fdc8a0b90cfaeba6a488d783ad71ca8322c07b78a3d",
+    "strict": "POST https://a.test/api form:d1181878d92af8ab3ad5137e2c1026f4ea2cac295344ecd020ba547f563c5fdf",
+    "family": "POST https://a.test/api",
+    "fields": {
+     "b:title": "185f8db32271fe25f561a6fc938b2e264306ec304eda518007d1764826381969",
+     "b:file": "6afa1b612e00f52799aefa5ecc9b0d109a1d1af8ccb1c071a794cc52a38e79f9",
+     "b:csrf_token": "7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed"
+    }
+   }
+  },
+  {
+   "name": "upload 2",
+   "method": "POST",
+   "address": "https://a.test/api",
+   "body": "------WebKitFormBoundaryBBBB\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.txt\"\r\nContent-Type: text/plain\r\n\r\nsome\r\ntext\r\n------WebKitFormBoundaryBBBB\r\nContent-Disposition: form-data; name=\"csrf_token\"\r\n\r\ntwo\r\n------WebKitFormBoundaryBBBB\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nHello\r\n------WebKitFormBoundaryBBBB--\r\n",
+   "type": "multipart/form-data; boundary=----WebKitFormBoundaryBBBB",
+   "expect": {
+    "canonical": "POST https://a.test/api form:8faa1901ed6223c1a36c1fdc8a0b90cfaeba6a488d783ad71ca8322c07b78a3d",
+    "strict": "POST https://a.test/api form:a4754fd11ee9d4a9ddbb0dd0de500a21d6ab4ddf1228c6025663862d9111412b",
+    "family": "POST https://a.test/api",
+    "fields": {
+     "b:file": "6afa1b612e00f52799aefa5ecc9b0d109a1d1af8ccb1c071a794cc52a38e79f9",
+     "b:csrf_token": "3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3",
+     "b:title": "185f8db32271fe25f561a6fc938b2e264306ec304eda518007d1764826381969"
+    }
+   }
+  },
+  {
+   "name": "upload other file",
+   "method": "POST",
+   "address": "https://a.test/api",
+   "body": "--X\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nHello\r\n--X\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.txt\"\r\n\r\nother\r\n--X--\r\n",
+   "type": "multipart/form-data; boundary=\"X\"",
+   "expect": {
+    "canonical": "POST https://a.test/api form:8d110f8c92ae826fbb745fe321cd95cbe742186f8c3798196680ae7a0e648854",
+    "strict": "POST https://a.test/api form:8d110f8c92ae826fbb745fe321cd95cbe742186f8c3798196680ae7a0e648854",
+    "family": "POST https://a.test/api",
+    "fields": {
+     "b:title": "185f8db32271fe25f561a6fc938b2e264306ec304eda518007d1764826381969",
+     "b:file": "d9298a10d1b0735837dc4bd85dac641b0f3cef27a47e5d53a54f2f3f5b2fcffa"
+    }
+   }
+  },
+  {
+   "name": "upload without a boundary in the type",
+   "method": "POST",
+   "address": "https://a.test/api",
+   "body": "--Y\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nHello\r\n--Y\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.txt\"\r\nContent-Type: text/plain\r\n\r\nsome\r\ntext\r\n--Y\r\nContent-Disposition: form-data; name=\"csrf_token\"\r\n\r\none\r\n--Y--\r\n",
+   "type": "multipart/form-data",
+   "expect": {
+    "canonical": "POST https://a.test/api form:8faa1901ed6223c1a36c1fdc8a0b90cfaeba6a488d783ad71ca8322c07b78a3d",
+    "strict": "POST https://a.test/api form:d1181878d92af8ab3ad5137e2c1026f4ea2cac295344ecd020ba547f563c5fdf",
+    "family": "POST https://a.test/api",
+    "fields": {
+     "b:title": "185f8db32271fe25f561a6fc938b2e264306ec304eda518007d1764826381969",
+     "b:file": "6afa1b612e00f52799aefa5ecc9b0d109a1d1af8ccb1c071a794cc52a38e79f9",
+     "b:csrf_token": "7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed"
+    }
+   }
+  },
+  {
+   "name": "upload that is not one",
+   "method": "POST",
+   "address": "https://a.test/api",
+   "body": "nothing like it",
+   "type": "multipart/form-data; boundary=Q",
+   "expect": {
+    "canonical": "POST https://a.test/api raw:6ab8b5d35ae5134e9a1784707d2334a08cf140f759727076bc6744b9092db0b4",
+    "strict": "POST https://a.test/api raw:6ab8b5d35ae5134e9a1784707d2334a08cf140f759727076bc6744b9092db0b4",
+    "family": "POST https://a.test/api",
+    "fields": {
+     "b:": "6ab8b5d35ae5134e9a1784707d2334a08cf140f759727076bc6744b9092db0b4"
+    }
+   }
+  },
+  {
+   "name": "upload of bytes",
+   "method": "POST",
+   "address": "https://a.test/api",
+   "body_b64": "LS1aDQpDb250ZW50LURpc3Bvc2l0aW9uOiBmb3JtLWRhdGE7IG5hbWU9ImYiOyBmaWxlbmFtZT0iw6kuYmluIg0KDQoAAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4/QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl9gYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1+f4CBgoOEhYaHiImKi4yNjo+QkZKTlJWWl5iZmpucnZ6foKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9vr/AwcLDxMXGx8jJysvMzc7P0NHS09TV1tfY2drb3N3e3+Dh4uPk5ebn6Onq6+zt7u/w8fLz9PX29/j5+vv8/f7/DQotLVotLQ0K",
+   "type": "multipart/form-data; boundary=Z",
+   "expect": {
+    "canonical": "POST https://a.test/api form:115ba3369c8a4a81af10a6a51c1fd6feda73b797e8b62622254c106af8735fe4",
+    "strict": "POST https://a.test/api form:115ba3369c8a4a81af10a6a51c1fd6feda73b797e8b62622254c106af8735fe4",
+    "family": "POST https://a.test/api",
+    "fields": {
+     "b:f": "40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880"
+    }
+   }
+  },
+  {
+   "name": "graphql 1",
+   "method": "POST",
+   "address": "https://a.test/graphql",
+   "body": "{\"operationName\": \"People\", \"query\": \"query People($page: Int!) { people(page: $page) { name } }\", \"variables\": {\"page\": 1, \"size\": 3}}",
+   "type": "application/json",
+   "expect": {
+    "canonical": "POST https://a.test/graphql graphql:0790544a4a6c5942bf0b13c12e59af0c2c69f582649433fba15d07f1e266ba4e",
+    "strict": "POST https://a.test/graphql graphql:0790544a4a6c5942bf0b13c12e59af0c2c69f582649433fba15d07f1e266ba4e",
+    "family": "POST https://a.test/graphql",
+    "fields": {
+     "b:operationName": "\"People\"",
+     "b:query": "\"query People($page: Int!) { people(page: $page) { name } }\"",
+     "b:variables.page": "1",
+     "b:variables.size": "3"
+    }
+   }
+  },
+  {
+   "name": "graphql 2",
+   "method": "POST",
+   "address": "https://a.test/graphql",
+   "body": "{\"variables\": {\"size\": 3, \"page\": 1}, \"query\": \"# a note\\n query   People($page: Int!) {\\n  people(page: $page) { name }\\n}\", \"operationName\": \"People\", \"extensions\": {\"trace\": 1}}",
+   "type": "application/json",
+   "expect": {
+    "canonical": "POST https://a.test/graphql graphql:0790544a4a6c5942bf0b13c12e59af0c2c69f582649433fba15d07f1e266ba4e",
+    "strict": "POST https://a.test/graphql graphql:0790544a4a6c5942bf0b13c12e59af0c2c69f582649433fba15d07f1e266ba4e",
+    "family": "POST https://a.test/graphql",
+    "fields": {
+     "b:variables.size": "3",
+     "b:variables.page": "1",
+     "b:query": "\"# a note\\n query   People($page: Int!) {\\n  people(page: $page) { name }\\n}\"",
+     "b:operationName": "\"People\"",
+     "b:extensions.trace": "1"
+    }
+   }
+  },
+  {
+   "name": "graphql page 2",
+   "method": "POST",
+   "address": "https://a.test/graphql",
+   "body": "{\"operationName\": \"People\", \"query\": \"query People($page: Int!) { people(page: $page) { name } }\", \"variables\": {\"page\": 2, \"size\": 3}}",
+   "type": "application/json",
+   "expect": {
+    "canonical": "POST https://a.test/graphql graphql:db89d22103f3504d91b2de93a1e66e15207426010b3e45bf1a2caec47e27f5c3",
+    "strict": "POST https://a.test/graphql graphql:db89d22103f3504d91b2de93a1e66e15207426010b3e45bf1a2caec47e27f5c3",
+    "family": "POST https://a.test/graphql",
+    "fields": {
+     "b:operationName": "\"People\"",
+     "b:query": "\"query People($page: Int!) { people(page: $page) { name } }\"",
+     "b:variables.page": "2",
+     "b:variables.size": "3"
+    }
+   }
+  },
+  {
+   "name": "graphql by hash 1",
+   "method": "POST",
+   "address": "https://a.test/graphql",
+   "body": "{\"operationName\": \"KeepUp\", \"variables\": {\"course\": 1}, \"extensions\": {\"persistedQuery\": {\"version\": 1, \"sha256Hash\": \"b9e1\"}}}",
+   "type": "application/json",
+   "expect": {
+    "canonical": "POST https://a.test/graphql graphql:3aaa2cb5f44dbc641b798e3d8cdad3a992bd0b30e9dbf6a093a5ff93cee7d6b1",
+    "strict": "POST https://a.test/graphql graphql:3aaa2cb5f44dbc641b798e3d8cdad3a992bd0b30e9dbf6a093a5ff93cee7d6b1",
+    "family": "POST https://a.test/graphql",
+    "fields": {
+     "b:operationName": "\"KeepUp\"",
+     "b:variables.course": "1",
+     "b:extensions.persistedQuery.version": "1",
+     "b:extensions.persistedQuery.sha256Hash": "\"b9e1\""
+    }
+   }
+  },
+  {
+   "name": "graphql by hash 2",
+   "method": "POST",
+   "address": "https://a.test/graphql",
+   "body": "{\"operationName\": \"KeepUp\", \"variables\": {\"course\": 2}, \"extensions\": {\"persistedQuery\": {\"version\": 1, \"sha256Hash\": \"b9e1\"}}}",
+   "type": "application/json",
+   "expect": {
+    "canonical": "POST https://a.test/graphql graphql:6134606ca8cd343c1dd68e0a4e4b070f52bbaffc1e2130e3dff3d05f34ffa90f",
+    "strict": "POST https://a.test/graphql graphql:6134606ca8cd343c1dd68e0a4e4b070f52bbaffc1e2130e3dff3d05f34ffa90f",
+    "family": "POST https://a.test/graphql",
+    "fields": {
+     "b:operationName": "\"KeepUp\"",
+     "b:variables.course": "2",
+     "b:extensions.persistedQuery.version": "1",
+     "b:extensions.persistedQuery.sha256Hash": "\"b9e1\""
+    }
+   }
+  },
+  {
+   "name": "graphql by number",
+   "method": "POST",
+   "address": "https://a.test/graphql",
+   "body": "{\"doc_id\":123456,\"variables\":{\"a\":1}}",
+   "type": "application/json",
+   "expect": {
+    "canonical": "POST https://a.test/graphql graphql:bd23029055354077ff42ca68d7d273a4ffa284581533df7309d7466a504ce127",
+    "strict": "POST https://a.test/graphql graphql:bd23029055354077ff42ca68d7d273a4ffa284581533df7309d7466a504ce127",
+    "family": "POST https://a.test/graphql",
+    "fields": {
+     "b:doc_id": "123456",
+     "b:variables.a": "1"
+    }
+   }
+  },
+  {
+   "name": "graphql several at once",
+   "method": "POST",
+   "address": "https://a.test/graphql",
+   "body": "[{\"query\": \"{ a }\"}, {\"query\": \"mutation M { b }\", \"variables\": null}]",
+   "type": "application/json",
+   "expect": {
+    "canonical": "POST https://a.test/graphql graphql:74649e6668c2f297cbb18ea62bb0bd7229d8e105294b1d9bd5f1238acc140dc7",
+    "strict": "POST https://a.test/graphql graphql:74649e6668c2f297cbb18ea62bb0bd7229d8e105294b1d9bd5f1238acc140dc7",
+    "family": "POST https://a.test/graphql",
+    "fields": {
+     "b:[].query": "\"{ a }\"\n\"mutation M { b }\"",
+     "b:[].variables": "null"
+    }
+   }
+  },
+  {
+   "name": "graphql with a token in the variables",
+   "method": "POST",
+   "address": "https://a.test/graphql",
+   "body": "{\"operationName\": \"People\", \"query\": \"query People($page: Int!) { people(page: $page) { name } }\", \"variables\": {\"page\": 1, \"size\": 3, \"accessToken\": \"x\"}}",
+   "type": "application/json",
+   "expect": {
+    "canonical": "POST https://a.test/graphql graphql:0790544a4a6c5942bf0b13c12e59af0c2c69f582649433fba15d07f1e266ba4e",
+    "strict": "POST https://a.test/graphql graphql:68278fd94e372162d690ddcb074713cba95f68b8bc5563da8f93207a2cb3dd91",
+    "family": "POST https://a.test/graphql",
+    "fields": {
+     "b:operationName": "\"People\"",
+     "b:query": "\"query People($page: Int!) { people(page: $page) { name } }\"",
+     "b:variables.page": "1",
+     "b:variables.size": "3",
+     "b:variables.accessToken": "\"x\""
+    }
+   }
+  },
+  {
+   "name": "graphql by address",
+   "method": "GET",
+   "address": "https://a.test/graphql?query=%7Ba%7D&variables=%7B%22b%22%3A1%2C%22a%22%3A2%7D",
+   "expect": {
+    "canonical": "GET https://a.test/graphql?query=%7Ba%7D&variables=%7B%22a%22:2,%22b%22:1%7D",
+    "strict": "GET https://a.test/graphql?query=%7Ba%7D&variables=%7B%22a%22:2,%22b%22:1%7D",
+    "family": "GET https://a.test/graphql",
+    "fields": {
+     "q:query": "{a}",
+     "q:variables.b": "1",
+     "q:variables.a": "2"
+    }
+   }
+  },
+  {
+   "name": "looks like graphql and is not",
+   "method": "POST",
+   "address": "https://a.test/api",
+   "body": "{\"query\":\"shoes\",\"page\":1}",
+   "type": "application/json",
+   "expect": {
+    "canonical": "POST https://a.test/api json:fa8636ad982301d7939a4d78eb6a573e1a3827faa811c659416e48d4bc18f9f1",
+    "strict": "POST https://a.test/api json:fa8636ad982301d7939a4d78eb6a573e1a3827faa811c659416e48d4bc18f9f1",
+    "family": "POST https://a.test/api",
+    "fields": {
+     "b:query": "\"shoes\"",
+     "b:page": "1"
+    }
+   }
+  },
+  {
+   "name": "bytes",
+   "method": "POST",
+   "address": "https://a.test/api",
+   "body_b64": "/wABAg==",
+   "type": "application/octet-stream",
+   "expect": {
+    "canonical": "POST https://a.test/api raw:0c252d844a815f83c51e1c7deee73e3a71120487d7f6df6364645b711a8a33a7",
+    "strict": "POST https://a.test/api raw:0c252d844a815f83c51e1c7deee73e3a71120487d7f6df6364645b711a8a33a7",
+    "family": "POST https://a.test/api",
+    "fields": {
+     "b:": "0c252d844a815f83c51e1c7deee73e3a71120487d7f6df6364645b711a8a33a7"
+    }
+   }
+  },
+  {
+   "name": "text with a byte order mark",
+   "method": "POST",
+   "address": "https://a.test/api",
+   "body_b64": "77u/eyJhIjoxfQ==",
+   "type": "application/json",
+   "expect": {
+    "canonical": "POST https://a.test/api raw:e3170108e7583c4ad52e05763a606c1dceef76c81a8e1503dde511b5ca764f81",
+    "strict": "POST https://a.test/api raw:e3170108e7583c4ad52e05763a606c1dceef76c81a8e1503dde511b5ca764f81",
+    "family": "POST https://a.test/api",
+    "fields": {
+     "b:": "e3170108e7583c4ad52e05763a606c1dceef76c81a8e1503dde511b5ca764f81"
+    }
+   }
+  },
+  {
+   "name": "a socket",
+   "method": "SOCKET",
+   "address": "wss://a.test:443/live?token=1&room=2",
+   "expect": {
+    "canonical": "SOCKET wss://a.test/live?room=2",
+    "strict": "SOCKET wss://a.test/live?room=2&token=1",
+    "family": "SOCKET wss://a.test/live",
+    "fields": {
+     "q:token": "1",
+     "q:room": "2"
+    }
+   }
+  }
+ ],
+ "same": [
+  [
+   "plain",
+   "no slash, part, capitals",
+   "a dot after the host"
+  ],
+  [
+   "escaped letters",
+   "plain letters"
+  ],
+  [
+   "accents in the path",
+   "accents not escaped"
+  ],
+  [
+   "a name beyond ascii",
+   "a name in punycode"
+  ],
+  [
+   "query order 1",
+   "query order 2"
+  ],
+  [
+   "query plus and %20 a",
+   "query plus and %20 b"
+  ],
+  [
+   "query json 1",
+   "query json 2"
+  ],
+  [
+   "token in the query",
+   "other token in the query",
+   "no token in the query"
+  ],
+  [
+   "signed file 1",
+   "signed file 2"
+  ],
+  [
+   "amazon 1",
+   "amazon 2"
+  ],
+  [
+   "volatile 1",
+   "volatile 2"
+  ],
+  [
+   "volatile inside json 1",
+   "volatile inside json 2"
+  ],
+  [
+   "json 1",
+   "json 2",
+   "json said to be text"
+  ],
+  [
+   "json with a token 1",
+   "json with a token 2"
+  ],
+  [
+   "json twice the same name",
+   "json once",
+   "json with white space around"
+  ],
+  [
+   "form 1",
+   "form 2",
+   "form no type"
+  ],
+  [
+   "form signature in the body",
+   "form signature in the body, later"
+  ],
+  [
+   "upload 1",
+   "upload 2",
+   "upload without a boundary in the type"
+  ],
+  [
+   "graphql 1",
+   "graphql 2",
+   "graphql with a token in the variables"
+  ],
+  [
+   "empty body",
+   "no body"
+  ]
+ ],
+ "different": [
+  [
+   "plain",
+   "another port"
+  ],
+  [
+   "query repeated 1",
+   "query repeated 2"
+  ],
+  [
+   "query empty value",
+   "query no value"
+  ],
+  [
+   "expires without a signature",
+   "expires without a signature, later"
+  ],
+  [
+   "volatile not learned",
+   "volatile 1"
+  ],
+  [
+   "json 1",
+   "json other page"
+  ],
+  [
+   "json one",
+   "json one point nought"
+  ],
+  [
+   "form 1",
+   "form other"
+  ],
+  [
+   "upload 1",
+   "upload other file"
+  ],
+  [
+   "graphql 1",
+   "graphql page 2",
+   "graphql by hash 1",
+   "graphql by hash 2"
+  ]
+ ]
+}
