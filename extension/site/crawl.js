@@ -372,6 +372,7 @@ class Run {
   async filesHere(tab, job) {
     for (const f of this.all('file', 'todo').filter(x => pageName(x.source) === pageName(job.address) && x.until <= Date.now())) {
       this.pulse(tab);
+      if (f.state !== 'todo') continue;                                     // another tab has taken it in the meantime
       if (this.set.bytes && this.copy.record.bytes >= this.set.bytes) return;
       this.put(f, {state: 'taken'});
       try { await this.file(tab, {...f, address: this.raw.get(this.key('file', f.address)) || f.address}, f, true); } catch (e) { this.trouble(f, tab, e); }
@@ -427,7 +428,7 @@ async function borrow(id) {
 chrome.debugger.onEvent.addListener((source, name) => {
   if (name !== 'Inspector.targetCrashed' || !run || source.sessionId) return;
   const tab = run.capture.tabs.get(source.tabId);
-  if (tab) { tab.crashed = tab.closed = true; tab.flying.clear(); }
+  if (tab) { tab.crashed = true; tab.flying.clear(); tab.detach(); }      // letting go ends everything that still waits for an answer from it
 });
 
 const limit = (v, usual) => v === undefined ? usual : v === null || !(Number(v) > 0) ? null : Number(v);

@@ -21,7 +21,7 @@
 // How a request is judged. It is the page's own when nothing was pressed since its page was opened and the page is still
 // busy with itself; everything else counts as caused by a press.
 //   - The page's own: reads go, and so do its POSTs, because pages do not show without them. Not sent: reports about the
-//     person ("viewed", "completed", counting), deletions and other plain changes, uploads.
+//     person ("viewed", "completed", counting), deletions and other plain changes, whatever is called an upload.
 //   - Caused by a press: a GET goes unless its address says it changes something. Anything else is held unless there is
 //     proof that it only reads.
 // What it can't do: some sites note a visit just because a page was opened. No program can prevent that.
@@ -400,7 +400,7 @@ export function makeGate({mode = 'person', words = {}, pace = null, heard = null
       if (reading && ['GET', 'HEAD'].includes(method)) return get();
       // everything below sends something to the site
       if (['refresh_token', 'client_credentials'].includes(body.get('grant_type')) || W.SIGN_IN_PATH.test(u.pathname) && !u.pathname.split('/').some(writes)) return yes('sign-in', {store: false});
-      if (body.files) return no('This would have sent a file to the site.', 'write', stay);
+      if (body.files && !mine) return no('This would have sent a file to the site.', 'write', stay);
       if (listed(reads, a.address)) return yes();
       const names = namesIn(u, headers, body), gql = graphql(u, body);
       if (reading && gql === null && !names.some(writes)) return get();    // a GET that travels as a POST, and says so
