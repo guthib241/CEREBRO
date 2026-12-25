@@ -31,8 +31,8 @@ function groups(list) {
     all.length > MOST && make('li', {}, t('and_more', count(all.length - MOST))))));
 }
 
-// How many things are missing that should be there.
-export const lostOf = list => list.map(why).filter(x => x.where === 'lost').length;
+// How many things are missing that should be there. A link of the website that leads nowhere is not one of them.
+export const lostOf = list => list.map(why).filter(x => x.where === 'lost' && x.why !== t('why_no_page')).length;
 
 // list: from core.notSaved. asked: what an open copy, or one opened before, did not have.
 export function drawMissing(box, list, asked = []) {

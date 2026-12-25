@@ -8,15 +8,15 @@ const $ = id => document.getElementById(id);
 const show = (id, on) => { $(id).hidden = !on; };
 const put = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text; };
 const VIEWS = ['hello', 'home', 'working', 'big', 'halted', 'done', 'open', 'copies', 'missing', 'settings'];
-const PAGES = [100, 500, 1000, 5000, null], SIZES = [100e6, 500e6, 1e9, 5e9, null], REACH = [null, 1, 2, 3];
+const PAGES = [100, 500, 1000, 5000, null], SIZES = [100e6, 500e6, 1e9, 5e9, null], REACH = [1, 2, 3, 4, 5, 10];
 
-let set = {welcomed: false, pages: 500, bytes: 500e6, steps: null, subdomains: false, own: false};     // what the person chose
+let set = {welcomed: false, pages: 500, bytes: 500e6, steps: 1, subdomains: false, own: false};     // what the person chose
 let kinds = {};                                    // {copy: 'page', 'site' or 'look'}: how it was saved, so that it can be saved the same way again
 let place = 'save', view = '', seen = {core: {what: ''}, site: {phase: ''}, folder: {}}, here = null;
 let wrong = null, halt = null, busy = false, moved = false;
 let kept = null;                                   // {done, copy, left}: a paused copy that the person called finished
-let copies = null, room = null, pictures = {}, asking = null, missingOf = null, told = false;
-let big = null, sure = new Set(), folderOf = '', adding = null;     // a big site that waits for a yes; copies that got one; whose file is being made; a file being read
+let copies = null, room = null, extras = {}, asking = null, missingOf = null, told = false;
+let big = null, sure = new Set(), folderOf = '', adding = null;     // the copy of a big site that waits for a yes; copies that were asked about; whose file is being made; a file being read
 
 // ---------------------------------------------------------------- the tab this is about
 const ours = new URLSearchParams(location.search).get('tab');
@@ -46,9 +46,9 @@ function which() {
   if (place !== 'save') return place;
   if (c.what === 'open') return 'open';
   if (c.what || running(s)) return 'working';
-  if (big && s.phase === 'paused') return 'big';
+  if (big && s.phase === 'paused' && s.copy === big) return 'big';
   if (halt) return 'halted';
-  if (kept || c.last && c.last.done === 'saved' && !c.problem) return 'done';
+  if (kept || (c.last ? c.last.done === 'saved' && !c.problem : s.phase === 'done')) return 'done';
   return 'home';
 }
 
@@ -81,26 +81,27 @@ const drawing = {
     else { put('here-title', here.title || name); put('here-host', name); put('here-letter', letter(name)); }
     put('save-site-hint', why ? t('save_site_hint_none') : t('save_site_hint', name));
     $('save-page').disabled = $('look').disabled = !!why || busy;
-    $('save-site').disabled = !!why || busy || !site.there;
+    put('save-linked-hint', t('reach_hint_' + (set.steps === 1 ? 'one' : 'more'), count(set.steps)));
+    $('save-site').disabled = $('save-linked').disabled = !!why || busy || !site.there;
     show('site-reason', !site.there); show('limits', site.there);
     const plain = why ? 'example.org' : name.replace(/^www\.|:\d+$/g, '');
     put('subdomains-hint', t('subdomains_hint', 'shop.' + plain));
-    const waiting = (copies || []).filter(c => c.state === 'paused').slice(0, 3), box = $('unfinished'), key = JSON.stringify([waiting.map(c => [c.id, c.name]), busy]);
+    const waiting = (copies || []).filter(c => c.state === 'paused').slice(0, 1), box = $('unfinished'), key = JSON.stringify([waiting.map(c => [c.id, c.name]), busy]);
     if (box.dataset.now === key) return;
     box.dataset.now = key;
-    box.replaceChildren(...waiting.map(c => make('div', {class: 'notice'}, make('p', {}, t('paused_strip', c.name)), make('button', {class: 'second', disabled: busy, on: {click: press(() => carryOn(c))}}, t('carry_on')))));
+    box.replaceChildren(...waiting.map(c => make('div', {class: 'notice'}, make('p', {}, t('paused_strip', short(c.name, 60))), make('button', {class: 'second', disabled: busy, on: {click: press(() => carryOn(c))}}, t('carry_on')))));
   },
 
   working() {
     const {core: c, site: s} = seen, whole = running(s), by = whole ? 'site' : c.by === 'page' ? 'page' : 'look', ending = c.what === 'finishing' || s.phase === 'finishing', n = (c.copy && c.copy.counts) || {pages: 0, bytes: 0};
-    put('working-title', t(ending ? 'working_finish' : 'working_' + by));
+    put('working-title', t(ending ? 'working_finish' : 'working_' + (whole && s.limits && s.limits.steps ? 'linked' : by)));
     put('working-host', host((c.copy && c.copy.start) || s.start || ''));
     const done = whole ? s.done || 0 : n.pages, todo = s.todo || 0, saved = c.saved || 0;
     put('n-done', whole || by === 'look' ? count(done) : many('files', saved));
     show('n-todo-box', whole); put('n-todo', count(todo));
     put('n-size', size(n.bytes || s.bytes || 0));
     let line = c.note ? sentence(c.note) : '';
-    if (whole && !ending) line = s.now ? t('now_page', short(s.now, 70)) : line || t('now_starting');
+    if (whole && !ending) line = s.resting > 2 ? t('now_resting', count(s.resting)) : s.now ? t('now_page', short(s.now, 70)) : line || t('now_starting');
     if (by === 'look' && !ending && !line) line = t('now_look');
     put('now', line || t(ending ? 'now_last_files' : 'now_starting'));
     const share = whole ? done / Math.max(1, done + todo) : 1 - Math.exp(-(saved || done) / 40);
@@ -115,7 +116,7 @@ const drawing = {
     $('over-all').disabled = busy;
     show('pause', !ending && by !== 'page');
     show('stop', !ending);
-    put('stop', t(by === 'look' ? 'finish' : whole ? 'stop_keep' : 'stop'));
+    put('stop', by === 'look' ? t('finish') : whole && done ? t('stop_keep', many('pages', done)) : t('stop'));
     $('pause').disabled = $('stop').disabled = busy;
     put('keep-open', t(ending ? 'finishing_hint' : 'keep_open'));
     show('bar-hint', !ending);
@@ -132,7 +133,7 @@ const drawing = {
   halted() {
     const h = halt, kind = {signed_out: 'out', problem: 'cut'}[h.kind] || h.kind, c = h.copy && (copies || []).find(x => x.id === h.copy);
     put('halted-title', t(kind === 'full' && !h.copy ? 'room_title' : (kind || 'paused') + '_title'));
-    put('halted-text', t(kind || 'paused'));
+    put('halted-text', h.text || t(kind || 'paused'));
     put('halted-name', c ? [c.name, many('pages', c.counts.pages), size(c.counts.bytes)].join(', ') : '');
     show('halted-out', kind === 'out'); show('halted-room', kind === 'full');
     show('halted-on', !!h.copy); show('halted-keep', !!h.copy && (!c || c.counts.pages > 0));
@@ -142,13 +143,13 @@ const drawing = {
   done() {
     const last = lastOne(), c = (copies || []).find(x => x.id === last.copy), s = seen.site;
     if (!c) return;
-    const parts = missingOf && missingOf.id === c.id ? missingOf : null, lost = parts ? lostOf(parts.list) : 0, part = s.phase === 'done' && s.why;
-    put('done-title', t(lost ? 'done_part_title' : 'done_title'));
+    const parts = missingOf && missingOf.id === c.id ? missingOf : null, lost = parts ? lostOf(parts.list) : 0, mine = s.phase === 'done' && s.copy === c.id, part = mine && s.why, linked = mine && !part && s.limits && s.limits.steps;
+    put('done-title', t(part ? 'done_some_title' : lost ? 'done_part_title' : 'done_title'));
     put('done-name', c.name); put('done-amount', amount(c));
     face($('done-picture'), c);
     show('done-limit', !!part);
     if (part) put('done-limit', part === 'pages' && s.limits.pages ? t('done_limit_pages', many('pages', s.limits.pages)) : part === 'bytes' && s.limits.bytes ? t('done_limit_size', size(s.limits.bytes)) : t('done_stopped'));
-    show('done-more', !!part); $('done-more').disabled = busy;
+    show('done-more', !!(part || linked)); $('done-more').disabled = busy; put('done-more-text', t(part ? 'done_more' : 'done_further'));
     const holds = (last.left || []).map(x => short(x.address, 50));
     show('done-holds', holds.length); put('done-holds', holds.length ? t('still_holds', holds.slice(0, 3).join(', ')) : '');
     $('done-open').disabled = busy;
@@ -184,14 +185,15 @@ const drawing = {
 };
 
 const lastOne = () => kept || seen.core.last || {};
+const picture = id => extras[id] && extras[id].picture || '', waiting = c => c.state === 'done' && extras[c.id] ? extras[c.id].waiting : 0;
 const letter = name => (name.replace(/^www\./, '')[0] || '?').toUpperCase();
 const amount = c => [kinds[c.id] === 'page' ? t('kind_page') : many('pages', c.counts.pages), size(c.counts.bytes)].join(', ');
 
 function face(box, c) {
-  const key = c.id + (pictures[c.id] || '').length;
+  const key = c.id + picture(c.id).length;
   if (box.dataset.now === key) return;
   box.dataset.now = key;
-  box.replaceChildren(pictures[c.id] ? make('img', {class: 'picture', src: pictures[c.id], alt: ''}) : make('span', {class: 'letter picture', 'aria-hidden': 'true'}, letter(host(c.start))));
+  box.replaceChildren(picture(c.id) ? make('img', {class: 'picture', src: picture(c.id), alt: ''}) : make('span', {class: 'letter picture', 'aria-hidden': 'true'}, letter(host(c.start))));
 }
 
 const folderBusy = () => !!seen.folder.busy;
@@ -215,21 +217,23 @@ function folderWords(f) {
 
 function drawCopies() {
   const list = $('copies-list'), f = seen.folder, working = !!seen.core.what || running(seen.site) || folderBusy();
-  const key = JSON.stringify([copies, asking, busy, working, folder.there, f, folderOf, Object.entries(pictures).map(([k, v]) => k + v.length), kinds]);
+  const key = JSON.stringify([copies, asking, busy, working, folder.there, f, folderOf, Object.entries(extras).map(([k, v]) => [k, v.picture.length, v.waiting]), kinds]);
   if (!copies || list.dataset.now === key) return;
   list.dataset.now = key;
   const focus = document.activeElement?.dataset?.key, typed = document.activeElement?.value;
   list.replaceChildren(...copies.map(c => {
     const paused = c.state === 'paused', mine = asking && asking.id === c.id ? asking.what : '';
     const button = (what, label, work, how = {}) => make('button', {class: 'plain', 'data-key': c.id + what, 'aria-label': `${t(label)}: ${c.name}`, disabled: busy || working, ...how, on: {click: work}}, t(label));
-    const picture = make('span'); face(picture, c); delete picture.dataset.now;
+    const image = make('span'); face(image, c); delete image.dataset.now;
     return make('li', {'data-copy': c.id},
-      make('div', {class: 'saved'}, picture, make('div', {}, make('b', {}, c.name), make('p', {class: 'quiet'}, amount(c)), make('p', {class: 'quiet'}, when(c.updated)))),
+      make('div', {class: 'saved'}, image, make('div', {}, make('b', {}, c.name), make('p', {class: 'quiet'}, amount(c)), make('p', {class: 'quiet'}, when(c.updated)))),
       paused && make('p', {}, make('span', {class: 'mark'}, t('copy_paused'))),
+      waiting(c) > 0 && make('p', {}, make('span', {class: 'mark'}, many('copy_part', waiting(c)))),
       make('div', {class: 'acts'},
         paused && button('on', 'carry_on', press(() => carryOn(c)), {class: 'second'}),
         button('open', 'copy_open', press(() => open(c.id)), {class: 'second'}),
         !paused && button('folder', 'copy_folder', () => { asking = mine === 'folder' ? null : {id: c.id, what: 'folder'}; draw(); document.querySelector('[data-key="simple"]')?.focus(); }, {class: 'second', 'aria-expanded': String(mine === 'folder'), disabled: busy || working || !folder.there, title: folder.there ? null : t('not_ready_folder')}),
+        waiting(c) > 0 && button('rest', 'copy_rest', press(() => theRest(c))),
         !paused && button('update', 'copy_update', press(() => again(c)), {title: t('updating_hint')}),
         button('rename', 'copy_rename', () => { asking = mine === 'rename' ? null : {id: c.id, what: 'rename'}; draw(); document.querySelector('[data-key="newname"]')?.select(); }, {disabled: busy, 'aria-expanded': String(mine === 'rename')}),
         button('delete', 'copy_delete', () => { asking = mine === 'delete' ? null : {id: c.id, what: 'delete'}; draw(); document.querySelector('[data-key="no"]')?.focus(); }, {'aria-expanded': String(mine === 'delete')}),
@@ -259,8 +263,8 @@ function refresh() {
       if (!c) continue;
       seen = {core: c, site: s, folder: f}; here = tab;
       const ended = (was.core.what && !c.what) || was.site.phase !== s.phase || JSON.stringify(was.core.last) !== JSON.stringify(c.last);
-      if (!copies || ended) await readCopies();
-      if (s.phase === 'saving' && s.limits && !s.limits.pages && !sure.has(s.copy) && !busy && (found(s) > BIG || room && guess(s) > room.free * 0.9)) { sure.add(s.copy); chrome.storage.session.set({sure: [...sure]}); big = {copy: s.copy}; await site.pause(); again_ = true; }
+      if (!copies || ended || !c.what && !running(s) && copies.some(x => x.state === 'saving')) await readCopies();      // "saving" and nobody at it: just after the browser started
+      if (s.phase === 'saving' && s.limits && !s.limits.pages && !sure.has(s.copy) && !busy && (found(s) > BIG || room && guess(s) > room.free * 0.9)) { sure.add(s.copy); big = s.copy; await noteBig(); await site.pause(); again_ = true; }
       notice(c, s);
     } while (again_);
   })().catch(e => console.warn('CEREBRO:', e)).finally(() => { reading = null; draw(); });
@@ -270,7 +274,7 @@ async function readCopies() {
   const got = await core.copies().catch(e => { wrong = trouble(e.message); return null; });
   if (!got) return;
   copies = got.copies.filter(x => x.state !== 'reading'); room = got.room;
-  pictures = await core.pictures(copies.map(c => c.id)).catch(() => ({})) || {};
+  extras = await core.extras(copies.map(c => c.id)).catch(() => ({})) || {};
   const gone = Object.keys(kinds).filter(id => !copies.some(c => c.id === id));
   if (gone.length) { for (const id of gone) delete kinds[id]; await chrome.storage.local.set({kinds}); }
   if (missingOf && place !== 'missing') missingOf = null;
@@ -285,7 +289,7 @@ function notice(c, s) {
   handled = key;
   if (halt && !halt.mine) halt = null;             // carried on or put away in another window
   const what = trouble(c.problem), waiting = (copies || []).find(x => x.state === 'paused');
-  if (s.phase === 'paused') halt = {kind: s.why || '', copy: s.copy};
+  if (s.phase === 'paused') halt = {kind: s.why || '', copy: s.copy, text: s.why === 'problem' ? s.problem : ''};
   else if (what && ['full', 'closed', 'told', 'cut'].includes(what.kind)) halt = {kind: what.kind, copy: (c.last && c.last.copy) || waiting?.id || ''};
   else if (c.last && c.last.done === 'paused') halt = {kind: '', copy: c.last.copy};
   else if (what) { wrong = what; if (what.kind === 'not_opened') dropEmpty(); }
@@ -320,13 +324,14 @@ function press(work) {
 }
 
 const remember = async (id, kind) => { kinds[id] = kind; await chrome.storage.local.set({kinds}); };
-const fresh = async () => { if (seen.core.last || seen.core.problem) await core.forget(); if (seen.site.phase) await site.forget(); halt = null; kept = null; big = null; handled = ''; };
-const limits = () => ({pages: set.pages, bytes: set.bytes, steps: set.steps, subdomains: set.subdomains});
+const fresh = async () => { if (seen.core.last || seen.core.problem) await core.forget(); if (seen.site.phase) await site.forget(); halt = null; kept = null; big = null; handled = ''; await noteBig(); };
+const noteBig = () => chrome.storage.session.set({sure: [...sure], big});         // the panel can be closed at any time
+const limits = steps => ({pages: set.pages, bytes: set.bytes, steps, subdomains: set.subdomains});
 
 // copy: only when it is there already. most: other limits for a whole site; a copy that is there keeps its own
 async function start(kind, tab, copy, most) {
   await fresh();
-  const got = kind === 'site' ? await site.start(tab, most || (copy ? {} : limits()), copy) : kind === 'page' ? await core.savePage(tab, copy, copy ? '' : (here && here.id === tab && here.title || '')) : await core.look(tab, copy);
+  const got = kind === 'site' ? await site.start(tab, most || (copy ? {} : limits(null)), copy) : kind === 'page' ? await core.savePage(tab, copy, copy ? '' : (here && here.id === tab && here.title || '')) : await core.look(tab, copy);
   if (!got) throw new Error(t(kind === 'site' ? 'not_ready_site' : 'could_not'));
   const id = got.copy || copy || (await core.state()).copy?.id;
   if (id) await remember(id, kind);
@@ -344,12 +349,17 @@ async function again(c, most) {
   try { await start(kind, mine.id, c.id); } catch (e) { if (mine !== here) await chrome.tabs.remove(mine.id).catch(() => 0); throw e; }
 }
 const carryOn = c => again(c, kinds[c.id] === 'site' ? {} : undefined);
+// What was found and left out because of a limit: as much again as was allowed the first time.
+function theRest(c) {
+  const {set: s, opened} = extras[c.id];
+  return start('site', here && here.id, c.id, {pages: s && s.pages && s.pages + opened, bytes: s && s.bytes && s.bytes + c.counts.bytes});
+}
 const byId = id => (copies || []).find(c => c.id === id);
 
 // The same run with other limits: it has to stop for a moment.
 async function goOnWith(most) {
   const {copy} = seen.site;
-  sure.add(copy); big = null;
+  sure.add(copy); big = null; await noteBig();
   await site.pause();
   for (let i = 0; i < 300 && running(await site.state()); i++) await new Promise(r => setTimeout(r, 200));
   await start('site', here && here.id, copy, most);
@@ -357,7 +367,7 @@ async function goOnWith(most) {
 
 // The person calls it finished. site.stop does the same for a whole site that is paused.
 async function finishNow(id) {
-  if (seen.site.phase === 'paused' && seen.site.copy === id) { const got = await site.stop(); big = null; kept = {done: 'saved', copy: id, left: (got && got.left) || []}; }
+  if (seen.site.phase === 'paused' && seen.site.copy === id) { const got = await site.stop(); big = null; await noteBig(); kept = {done: 'saved', copy: id, left: (got && got.left) || []}; }
   else { const {left} = await ask('ui.keep', {copy: id}); await fresh(); kept = {done: 'saved', copy: id, left}; }
   await readCopies();
 }
@@ -377,7 +387,7 @@ const haltedCopy = () => byId(halt?.copy);
 const pressed = {
   'hello-go': async () => { set.welcomed = true; await keep(); },
   'trouble-ok': async () => { await fresh(); wrong = null; },
-  'save-page': () => start('page', here.id), 'save-site': () => start('site', here.id), look: () => start('look', here.id),
+  'save-page': () => start('page', here.id), 'save-site': () => start('site', here.id), 'save-linked': () => start('site', here.id, '', limits(set.steps)), look: () => start('look', here.id),
   pause: () => running(seen.site) ? site.pause() : core.pause(),
   stop: () => running(seen.site) ? site.stop() : core.finish(),
   'big-first': () => goOnWith({pages: 500}), 'big-all': () => goOnWith({}), 'big-end': () => finishNow(seen.site.copy), 'over-all': () => goOnWith({pages: null, bytes: null}),
@@ -386,9 +396,9 @@ const pressed = {
   'halted-later': fresh, 'halted-room': async () => { await fresh(); place = 'copies'; },
   'halted-out': () => chrome.tabs.create({url: seen.site.sign_in || haltedCopy().start}),
   'done-open': () => open(lastOne().copy), 'done-folder': () => download(lastOne().copy), 'done-new': fresh,
-  'done-more': () => {                             // as much again as it was allowed the first time
-    const {limits: l, done, failed, bytes, copy} = seen.site;
-    return start('site', here && here.id, copy, {pages: l.pages && l.pages + (done || 0) + (failed || 0), bytes: l.bytes && l.bytes + (bytes || 0)});
+  'done-more': () => {                             // as much again as it was allowed the first time, or one click further
+    const {limits: l, why, copy} = seen.site;
+    return why ? theRest(byId(copy)) : start('site', here && here.id, copy, {steps: l.steps + 1});
   },
   'add-file': async () => { $('file').value = ''; $('file').click(); },
   'open-close': async () => { await core.close(); await core.forget(); put('aloud', t('copy_closed')); },
@@ -418,7 +428,8 @@ function choices() {
   const fill = (id, list, words, name) => { $(id).replaceChildren(...list.map(v => make('option', {value: String(v)}, words(v)))); $(id).value = String(set[name]); $(id).addEventListener('change', e => { set[name] = e.target.value === 'null' ? null : Number(e.target.value); keep(); }); };
   fill('limit-pages', PAGES, v => v === null ? t('no_limit') : count(v), 'pages');
   fill('limit-size', SIZES, v => v === null ? t('no_limit') : size(v), 'bytes');
-  fill('reach', REACH, v => t('reach_' + (v || 'all')), 'steps');
+  fill('reach', REACH, v => many('clicks', v), 'steps');
+  $('reach').addEventListener('change', draw);
   for (const [id, name] of [['subdomains', 'subdomains'], ['own-window', 'own']]) { $(id).checked = set[name]; $(id).addEventListener('change', e => { set[name] = e.target.checked; keep(); }); }
 }
 
@@ -427,7 +438,9 @@ let soon = 0;
 const later = () => { soon ||= setTimeout(() => { soon = 0; refresh(); }, 250); };
 const old = await chrome.storage.local.get(['set', 'kinds']);
 Object.assign(set, old.set); kinds = old.kinds || {};
-sure = new Set((await chrome.storage.session.get('sure')).sure);
+if (!REACH.includes(set.steps)) set.steps = 1;
+const asked = await chrome.storage.session.get(['sure', 'big']);
+sure = new Set(asked.sure); big = asked.big || null;
 fillWords(); choices();
 chrome.runtime.onMessage.addListener(m => { if (['core.changed', 'site.changed', 'export.changed'].includes(m && m.what)) later(); });
 for (const e of [chrome.tabs.onActivated, chrome.tabs.onUpdated, chrome.tabs.onRemoved, chrome.windows.onFocusChanged]) e.addListener(later);

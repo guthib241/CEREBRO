@@ -74,6 +74,9 @@
  "save_site_hint_none": {
   "message": "Everything this page leads to"
  },
+ "save_linked": {
+  "message": "Save this page and its links"
+ },
  "look": {
   "message": "Save while I look around"
  },
@@ -81,13 +84,13 @@
   "message": "You click through the site yourself, and everything you open is saved."
  },
  "limits": {
-  "message": "For a whole site"
+  "message": "How much to save, at most"
  },
  "limit_pages": {
-  "message": "Pages, at most"
+  "message": "Pages"
  },
  "limit_size": {
-  "message": "Size, at most"
+  "message": "Size"
  },
  "no_limit": {
   "message": "No limit"
@@ -100,22 +103,22 @@
   "description": "$1 is an address like shop.example.org"
  },
  "reach": {
-  "message": "Follow links"
+  "message": "How far"
  },
- "reach_all": {
-  "message": "Everywhere on the site"
+ "clicks_one": {
+  "message": "$1 click"
  },
- "reach_1": {
-  "message": "One click from this page"
+ "clicks_other": {
+  "message": "$1 clicks"
  },
- "reach_2": {
-  "message": "Two clicks from this page"
+ "reach_hint_one": {
+  "message": "This page, and every page it links to"
  },
- "reach_3": {
-  "message": "Three clicks from this page"
+ "reach_hint_more": {
+  "message": "This page, and all you reach from it in $1 clicks"
  },
  "limits_hint": {
-  "message": "It stops at whichever comes first. You can go on later."
+  "message": "For the whole site and for linked pages. It stops at whichever comes first, and you can go on later."
  },
  "paused_strip": {
   "message": "Not finished: $1",
@@ -167,6 +170,9 @@
  "working_site": {
   "message": "Saving the whole site"
  },
+ "working_linked": {
+  "message": "Saving this page and its links"
+ },
  "working_look": {
   "message": "Saving what you open"
  },
@@ -201,6 +207,9 @@
   "message": "Saving $1",
   "description": "$1 is the address of a page"
  },
+ "now_resting": {
+  "message": "The website asked for a short break. Going on in $1 seconds."
+ },
  "now_look": {
   "message": "Click through the site as usual. Whatever you open is saved."
  },
@@ -233,7 +242,7 @@
   "message": "Stop"
  },
  "stop_keep": {
-  "message": "Stop and keep this"
+  "message": "Stop and keep $1"
  },
  "finish": {
   "message": "Finish"
@@ -330,6 +339,9 @@
  "done_part_title": {
   "message": "Saved, with some things missing"
  },
+ "done_some_title": {
+  "message": "Saved a part of the site"
+ },
  "done_limit_pages": {
   "message": "It stopped at your limit of $1. The site has more.",
   "description": "$1 is like 500 pages"
@@ -342,6 +354,9 @@
  },
  "done_more": {
   "message": "Go on and save more"
+ },
+ "done_further": {
+  "message": "Go one click further"
  },
  "open_copy": {
   "message": "Open my copy"
@@ -598,6 +613,9 @@
  "copy_update": {
   "message": "Update"
  },
+ "copy_rest": {
+  "message": "Save the rest"
+ },
  "copy_rename": {
   "message": "Rename"
  },
@@ -606,6 +624,12 @@
  },
  "copy_paused": {
   "message": "Not finished"
+ },
+ "copy_part_one": {
+  "message": "A part of the site: $1 more page was found"
+ },
+ "copy_part_other": {
+  "message": "A part of the site: $1 more pages were found"
  },
  "copy_missing": {
   "message": "See what is missing"

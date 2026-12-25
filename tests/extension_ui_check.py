@@ -9,7 +9,10 @@ The parts:
   page       the real thing on a made-up site: first run, save this page, the list of what was not saved, open my copy with the site switched
              off, download as a folder, rename, update, delete
   look       save while I look around: pause, carry on, finish
-  site       save the whole site: pause and carry on, what was not saved, open my copy with the site switched off
+  site       save the whole site: pause and carry on, close the panel in the middle, what was not saved, open my copy with the site switched off
+  linked     this page and the pages it links to, then one click further; a limit that is reached, and the rest after that
+  restart    the browser is closed in the middle of a whole site, started again, and the saving is carried on
+  signed-out the website signs the person out in the middle; they sign in again and carry on
   stopped    the tab is closed in the middle, the computer is full, a page that never opens, pages that may not be touched
 
 Options: --extension FOLDER (another one than extension/), --port N (uses N and N+1), --shots FOLDER (a picture of every screen), --talk, --patience SECONDS, --keep
@@ -36,7 +39,7 @@ from sites.server import Ground  # noqa: E402
 
 EXT = HERE.parent / "extension"
 TECHNICAL = r"debug|request|origin|cache|service worker|script|server|\bURL\b|HTTP|cookie|token|\bAPI\b|\bHTML\b|\bZIP\b|\bcrawl|domain|session|storage|undefined|null|NaN|\[object|\$\d"
-PARTS = ["words", "screens", "page", "look", "site", "stopped"]
+PARTS = ["words", "screens", "page", "look", "site", "linked", "restart", "signed-out", "stopped"]
 
 
 class Panel:
@@ -88,7 +91,7 @@ def words(playwright, name, work, options, log):
     used = set(re.findall(r'data-t(?:-label)?="(\w+)"', text)) | set(re.findall(r"__MSG_(\w+)__", text))
     wrong += [f"the screens use \"{k}\", which has no words" for k in used if k not in have]
     said = set(re.findall(r"['\"`](\w+)['\"`]", text)) | used
-    made = [r"why_\w+", r"left_out_\w+", r"reach_\w+", r"working_\w+", r"\w+_title", r"\w+_(one|other)", r"now_\w+"]        # names put together from pieces
+    made = [r"why_\w+", r"left_out_\w+", r"clicks_\w+", r"reach_hint_\w+", r"copy_part_\w+", r"working_\w+", r"\w+_title", r"\w+_(one|other)", r"now_\w+"]        # names put together from pieces
     wrong += [f"\"{k}\" is not used anywhere" for k in have if k not in said and not any(re.fullmatch(m, k) for m in made)]
     for k, v in have.items():
         bad = re.search(TECHNICAL, re.sub(r"\$[1-9]", "", v), re.I)
@@ -117,7 +120,7 @@ LIST = [{"address": "https://birds.example/films/owl.mp4", "reason": "The site d
         {"address": "https://birds.example/logout", "reason": "This would sign you out.", "page": "", "times": 1, "held": True}]
 IDLE = {"what": "", "note": "", "problem": "", "last": None, "by": "", "copy": None, "tabs": []}
 RUN = {**IDLE, "what": "saving", "by": "site", "copy": {**COPY, "counts": {**COPY["counts"], "pages": 128, "bytes": 96_300_000}}, "saved": 2210, "tabs": [1]}
-SITE = {"phase": "saving", "copy": "a", "start": "https://birds.example/", "done": 128, "todo": 214, "now": "https://birds.example/birds-of-the-world/owls/long-eared-owl", "bytes": 96_300_000, "limits": {"pages": 500, "bytes": 500e6}}
+SITE = {"phase": "saving", "copy": "a", "start": "https://birds.example/", "done": 128, "todo": 214, "now": "https://birds.example/birds-of-the-world/owls/long-eared-owl", "bytes": 96_300_000, "limits": {"pages": 500, "bytes": 500e6, "steps": None, "subdomains": False}}
 WEB = "https://birds.example/owls"
 SCREENS = {
     "first-run": {"set": {"welcomed": False}},
@@ -130,15 +133,19 @@ SCREENS = {
     "saving-look": {"core": {**RUN, "by": "person", "note": "", "copy": {**COPY, "counts": {**COPY["counts"], "pages": 6}}}},
     "saving-site-over-the-limit": {"core": RUN, "site": {**SITE, "todo": 1130}},
     "saving-site": {"core": RUN, "site": SITE},
+    "saving-linked": {"core": RUN, "site": {**SITE, "done": 4, "todo": 31, "limits": {**SITE["limits"], "steps": 1}}},
+    "saving-site-resting": {"core": RUN, "site": {**SITE, "resting": 40}},
     "saving-site-finishing": {"core": {**RUN, "what": "finishing", "note": "Taking your sign-in out of the copy..."}, "site": {**SITE, "phase": "finishing"}},
     "big-site": {"core": RUN, "site": {**SITE, "phase": "saving", "done": 180, "todo": 4020, "limits": {"pages": None, "bytes": None}}, "then": {"phase": "paused"}},
     "paused": {"site": {**SITE, "phase": "paused", "why": ""}},
     "signed-out": {"site": {**SITE, "phase": "paused", "why": "signed_out"}},
+    "paused-by-a-problem": {"site": {**SITE, "phase": "paused", "why": "problem", "problem": "The website did not answer."}},
     "tab-closed": {"core": {**IDLE, "problem": "The tab was closed, so the saving stopped. What is saved is kept, and you can carry on.", "last": {"done": "paused", "copy": "a"}}},
     "cancel-pressed": {"core": {**IDLE, "problem": "The browser was told to stop. What is saved is kept, and you can carry on.", "last": {"done": "paused", "copy": "a"}}},
     "computer-full": {"core": {**IDLE, "problem": "There is no room left on this computer for this copy.", "last": {"done": "paused", "copy": "a"}}},
     "done-whole": {"core": {**IDLE, "last": {"done": "saved", "copy": "c", "left": []}}, "list": [], "copies": MORE},
     "done-some-missing": {"core": {**IDLE, "last": {"done": "saved", "copy": "a", "left": []}}},
+    "done-linked": {"core": {**IDLE, "last": {"done": "saved", "copy": "a", "left": []}}, "list": [], "site": {**SITE, "phase": "done", "why": "", "limits": {**SITE["limits"], "steps": 1}}},
     "done-at-the-limit": {"core": {**IDLE, "last": {"done": "saved", "copy": "a", "left": [{"address": "https://birds.example/app.js", "what": "token"}]}}, "site": {**SITE, "phase": "done", "why": "pages"}},
     "done-making-folder": {"core": {**IDLE, "last": {"done": "saved", "copy": "a", "left": []}}, "folder": {"what": "simple", "copy": "a", "done": 42, "total": 100}},
     "done-folder-ready": {"core": {**IDLE, "last": {"done": "saved", "copy": "a", "left": []}}, "folder": {"what": "", "last": {"what": "simple", "copy": "a", "file": "/home/kim/Downloads/The bird book - offline copy.zip", "left_out": 1}}},
@@ -153,11 +160,12 @@ SCREENS = {
 VIEWS = [("first-run", "hello"), ("home", "home"), ("saving", "working"), ("big", "big"), ("paused", "halted"), ("signed-out", "halted"), ("tab-", "halted"), ("cancel", "halted"), ("computer", "halted"), ("done", "done"),
          ("copy-open", "open"), ("copies", "copies"), ("missing", "missing"), ("settings", "settings")]
 STAGE = """(() => {
-  const s = %s, answers = {'core.state': s.core, 'site.state': s.site ?? undefined, 'export.state': s.folder, 'core.copies': {copies: s.copies, room: {used: 1.44e9, free: 58e9}}, 'ui.pictures': {},
+  const s = %s, answers = {'core.state': s.core, 'site.state': s.site ?? undefined, 'export.state': s.folder, 'core.copies': {copies: s.copies, room: {used: 1.44e9, free: 58e9}}, 'ui.extras': {a: {picture: '', waiting: 212, opened: 500, set: {pages: 500, bytes: 5e8}}},
     'core.notSaved': {list: s.list, opened: null}, state: {connected: false}};
   chrome.runtime.sendMessage = async m => { if (m.what === 'site.pause' && s.then) { Object.assign(s.site, s.then); answers['core.state'] = s.idle; } return answers[m.what] ?? undefined; };
   chrome.storage.local.get = async () => ({set: s.set, kinds: {a: 'site', b: 'site', c: 'page'}});
-  chrome.storage.local.set = async () => {};
+  chrome.storage.local.set = chrome.storage.session.set = async () => {};
+  chrome.storage.session.get = async () => ({});
   chrome.tabs.query = async () => [{id: 1, url: s.address, title: s.title}];
 })()"""
 
@@ -348,12 +356,10 @@ def page(playwright, name, work, options, log):
 
 
 def folder(p, work, words):
-    with p.page.expect_download(timeout=120000) as d:
-        p.press("Download as a folder")
-    file = work / "folder.zip"
-    d.value.save_as(file)
-    p.page.wait_for_timeout(500)
+    p.press("Download as a folder")
+    p.page.get_by_role("button", name="Show the file").wait_for(timeout=180000)
     p.shot("real-folder")
+    file = p.page.evaluate("() => chrome.runtime.sendMessage({what: 'export.state'})")["last"]["file"]     # where the browser says it put it
     names = zipfile.ZipFile(file).namelist()
     text = "".join(zipfile.ZipFile(file).read(n).decode("utf-8", "replace") for n in names if n.endswith(".html"))
     return [] if words in text else [f"the folder does not have the page in it: {names[:20]}"]
@@ -407,7 +413,19 @@ def site(playwright, name, work, options, log):
         p.wait("halted", 60)
         p.shot("real-site-paused")
         p.press("Carry on")
-        p.wait("done", 400)
+        p.wait("working", 60)
+        # The panel is closed, and opened again when all is done.
+        p.page.close()
+        wrong += p.errors
+        end = time.monotonic() + 400
+        while j.chrome.desk.evaluate("() => chrome.runtime.sendMessage({what: 'site.state'})")["phase"] != "done":
+            if time.monotonic() > end:
+                raise Error("the saving never ended after the panel was closed")
+            j.chrome.desk.wait_for_timeout(300)
+        if j.chrome.worker().evaluate("() => chrome.action.getBadgeText({})") != "✓":
+            wrong.append("the button in the browser does not show that the saving is done")
+        p = j.panel = Panel(j.chrome, options.shots, j.number)
+        p.wait("done", 20)
         p.page.wait_for_timeout(800)
         p.shot("real-site-done")
         log("  " + " | ".join(p.words().split("\n")))
@@ -424,6 +442,136 @@ def site(playwright, name, work, options, log):
             page.click("text=About")
             page.wait_for_function("() => document.body.innerText.includes('About this site')", timeout=options.patience * 1000)
         j.copy_shows("Welcome back", wrong, inside)
+        wrong += account(j.site) + p.errors
+    return wrong, []
+
+
+def saved_pages(chrome):
+    return {x["address"].replace("http://plain.test/", "") for x in chrome.ask("pages", copy=chrome.ask("copies")["copies"][0]["id"])["pages"]}
+
+
+def linked(playwright, name, work, options, log):
+    wrong = []
+    with Journey(playwright, work, options, "plain", "http://plain.test/lessons/1") as j:
+        p = j.panel
+        j.welcome()
+        if not p.page.locator("#save-linked").is_enabled():
+            return [], ["saving linked pages is not there yet"]
+        p.press("Save this page and its links")
+        p.wait("done", 200)
+        p.page.wait_for_timeout(600)
+        p.shot("real-linked")
+        first = saved_pages(j.chrome)
+        log(f"  one click: {sorted(first)}")
+        p.press("Go one click further")
+        p.wait("working", 60)
+        p.wait("done", 200)
+        more = saved_pages(j.chrome)
+        log(f"  two clicks: {sorted(more)}")
+        if not {"lessons/1", "lessons/2"} <= first or "lessons/3" in first:
+            wrong.append(f"one click away is not what was saved: {sorted(first)}")
+        if not first < more or "lessons/3" not in more:
+            wrong.append(f"one click further did not bring more: {sorted(more)}")
+        # ---- a limit, and the rest
+        p.press("Save something else")
+        p.wait("home")
+        p.press("My copies")
+        p.press("Delete: ")
+        p.press("Delete it")
+        p.page.get_by_text("No copies yet").wait_for(timeout=15000)
+        p.page.get_by_role("button", name="Save", exact=True).click()
+        p.page.evaluate("""() => { const e = document.getElementById('limit-pages'); e.append(new Option('2', '2')); e.value = '2'; e.dispatchEvent(new Event('change')); }""")      # a limit that this small site reaches
+        p.press("Save the whole site")
+        p.wait("done", 200)
+        p.page.wait_for_timeout(600)
+        p.shot("real-limit")
+        if "It stopped at your limit of 2 pages" not in p.words():
+            wrong.append(f"the limit is not told: {p.words()[:300]}")
+        p.press("My copies")
+        p.page.get_by_text("A part of the site:").wait_for(timeout=10000)
+        p.shot("real-copies-part")
+        few = len(saved_pages(j.chrome))
+        p.press("Save the rest: ")
+        p.wait("done", 200)
+        if len(saved_pages(j.chrome)) <= few:
+            wrong.append("Save the rest did not save more")
+        wrong += account(j.site) + p.errors
+    return wrong, []
+
+
+class Again(Chrome):
+    """The same browser, started once more."""
+
+    def __init__(self, playwright, old, port):
+        self.profile = old.profile
+        self.context = playwright.chromium.launch_persistent_context(
+            self.profile, executable_path=extension_core_check.BROWSER, headless=True, accept_downloads=True,
+            args=[f"--disable-extensions-except={EXT}", f"--load-extension={EXT}", "--no-proxy-server",
+                  f"--host-resolver-rules=MAP *.test 127.0.0.1:{port}, MAP *.localhost 127.0.0.1:{port}, MAP * ~NOTFOUND , EXCLUDE 127.0.0.1"])
+        self.id = old.id
+        self.desk = self.context.new_page()
+        self.desk.goto(f"chrome-extension://{self.id}/popup.html")
+
+
+def restart(playwright, name, work, options, log):
+    wrong = []
+    with Journey(playwright, work, options, "plain", "http://plain.test/home") as j:
+        p = j.panel
+        j.welcome()
+        if not p.page.locator("#save-site").is_enabled():
+            return [], ["whole-site saving is not there yet"]
+        p.press("Save the whole site")
+        p.page.wait_for_function("() => Number(document.getElementById('n-done').textContent) >= 1", timeout=60000)
+        wrong += p.errors
+        cookies = [c for c in j.chrome.context.cookies()]
+        j.chrome.close()
+        j.chrome = Again(playwright, j.chrome, options.port)
+        j.chrome.context.add_cookies(cookies)     # a browser forgets a sign-in "until the browser is closed"; this part is not about that
+        before = saved_pages(j.chrome)
+        j.tab, j.number = j.chrome.new_tab("http://plain.test/home")
+        p = j.panel = Panel(j.chrome, options.shots, j.number)
+        p.wait("home")
+        p.page.locator("#unfinished button").wait_for(timeout=20000)
+        p.shot("real-restarted")
+        log(f"  saved before the browser was closed: {sorted(before)}")
+        p.page.locator("#unfinished").get_by_role("button", name="Carry on").click()
+        p.wait("done", 300)
+        pages = saved_pages(j.chrome)
+        if not before <= pages or not {"lessons/1", "lessons/2", "lessons/3", "about", "account"} <= pages:
+            wrong.append(f"not all pages are there after carrying on: {sorted(pages)}")
+        if len(j.chrome.ask("copies")["copies"]) != 1:
+            wrong.append("carrying on made a second copy")
+        j.copy_shows("Welcome back", wrong)
+        wrong += account(j.site) + p.errors
+    return wrong, []
+
+
+def signed_out(playwright, name, work, options, log):
+    wrong = []
+    with Journey(playwright, work, options, "plain", "http://plain.test/home") as j:
+        p, context = j.panel, j.chrome.context
+        j.welcome()
+        if not p.page.locator("#save-site").is_enabled():
+            return [], ["whole-site saving is not there yet"]
+        p.press("Save the whole site")
+        p.page.wait_for_function("() => Number(document.getElementById('n-done').textContent) >= 1", timeout=60000)
+        cookies = context.cookies()
+        context.clear_cookies()
+        p.wait("halted", 120)
+        p.shot("real-signed-out")
+        if "You were signed out" not in p.words():
+            wrong.append(f"being signed out is not told: {p.words()}")
+        with context.expect_page() as opened:
+            p.press("Go to the website")
+        log(f"  the page to sign in: {opened.value.url}")
+        context.add_cookies(cookies)
+        opened.value.close()
+        p.press("Carry on")
+        p.wait("done", 300)
+        pages = saved_pages(j.chrome)
+        if not {"lessons/1", "lessons/2", "lessons/3", "about", "account"} <= pages:
+            wrong.append(f"not all pages are there after signing in again: {sorted(pages)}")
+        j.copy_shows("Welcome back", wrong)
         wrong += account(j.site) + p.errors
     return wrong, []
 
@@ -531,7 +679,7 @@ def main():
         work = Path(tempfile.mkdtemp(prefix=f"cerebro-ui-{part}-"))
         try:
             with sync_playwright() as playwright:
-                wrong, notes = globals()[part](playwright, part, work, options, print if options.talk else lambda s: None)
+                wrong, notes = globals()[part.replace("-", "_")](playwright, part, work, options, print if options.talk else lambda s: None)
         except Exception as e:                     # one part that breaks must not hide the others
             wrong, notes = [f"{type(e).__name__}: {e}"], []
         finally:

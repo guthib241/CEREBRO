@@ -44,9 +44,15 @@
     </div>
     <div id="no-touch" class="notice" hidden><h1 id="no-touch-title" tabindex="-1"></h1><p id="no-touch-text"></p></div>
 
+    <div id="unfinished"></div>
+
     <div class="choices">
       <button id="save-page" class="big main"><b data-t="save_page"></b><small data-t="save_page_hint"></small></button>
       <button id="save-site" class="big main"><b data-t="save_site"></b><small id="save-site-hint"></small></button>
+      <div class="linked">
+        <button id="save-linked" class="big second"><b data-t="save_linked"></b><small id="save-linked-hint"></small></button>
+        <label><span data-t="reach"></span><select id="reach"></select></label>
+      </div>
     </div>
     <p id="site-reason" class="quiet" data-t="not_ready_site" hidden></p>
 
@@ -56,14 +62,11 @@
         <label><span data-t="limit_pages"></span><select id="limit-pages"></select></label>
         <label><span data-t="limit_size"></span><select id="limit-size"></select></label>
       </div>
-      <label id="reach-row"><span data-t="reach"></span><select id="reach"></select></label>
       <label class="tick"><input id="subdomains" type="checkbox"><span><span data-t="subdomains"></span><small id="subdomains-hint"></small></span></label>
       <p class="quiet" data-t="limits_hint"></p>
     </fieldset>
 
     <button id="look" class="row"><b data-t="look"></b><small data-t="look_hint"></small></button>
-
-    <div id="unfinished"></div>
   </section>
 
   <section id="working" hidden>
@@ -80,7 +83,7 @@
     <p id="more-found" class="quiet" data-t="more_found"></p>
     <div class="buttons">
       <button id="pause" class="second" data-t="pause"></button>
-      <button id="stop" class="second" data-t="stop"></button>
+      <button id="stop" class="second" ></button>
     </div>
     <p id="keep-open" class="quiet"></p>
     <p id="bar-hint" class="quiet" data-t="bar_hint"></p>
@@ -116,7 +119,7 @@
     <button id="done-open" class="big main"><b data-t="open_copy"></b><small data-t="open_hint"></small></button>
     <button id="done-folder" class="big second"><b data-t="folder"></b><small id="done-folder-hint"></small></button>
     <div id="done-folder-state" class="notice" hidden></div>
-    <button id="done-more" class="row" hidden><b data-t="done_more"></b></button>
+    <button id="done-more" class="row" hidden><b id="done-more-text"></b></button>
     <h2 data-t="missing_title"></h2>
     <div id="done-missing" class="missing"></div>
     <button id="done-new" class="plain" data-t="new_save"></button>

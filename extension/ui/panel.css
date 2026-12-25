@@ -54,6 +54,13 @@ button small { display: block; line-height: 1.35; }
 .buttons { display: flex; gap: 10px; margin: 0 0 14px; flex-wrap: wrap; }
 .buttons button { flex: 1 1 110px; }
 
+.linked { display: grid; grid-template-columns: 1fr auto; border: 1px solid var(--edge); border-radius: 8px; margin: 0 0 16px; }
+.linked .big { margin: 0; border: 0; border-radius: 8px 0 0 8px; }
+.linked label { padding: 8px 10px 10px; border-inline-start: 1px solid var(--line); font-size: 13px; }
+.linked label > span { display: block; }
+.linked select { width: 92px; }
+@media (max-width: 300px) { .linked { grid-template-columns: 1fr; } .linked label { border-inline-start: 0; border-top: 1px solid var(--line); display: flex; gap: 10px; align-items: center; } .linked .big { border-radius: 8px 8px 0 0; } }
+
 .notice { background: var(--note-back); border-radius: 8px; padding: 12px 14px; margin: 0 0 14px; }
 .notice.bad { background: var(--bad-back); }
 .notice h2, .notice h1 { margin: 0 0 4px; font-size: 15px; }

@@ -28,7 +28,8 @@ export const core = {
   open: (copy, own) => ask('core.open', {copy, window: own}),
   copies: () => ask('core.copies'), remove: copy => ask('core.delete', {copy}), rename: (copy, name) => ask('core.rename', {copy, name}),
   notSaved: copy => ask('core.notSaved', {copy}),
-  pictures: copies => ask('ui.pictures', {copies}),
+  // {copy: {picture, waiting: pages that were found and not saved, set: what was chosen for a whole site, opened: pages it has had}}
+  extras: copies => ask('ui.extras', {copies}),
 };
 
 // What core says it is doing, as one of our own sentences.

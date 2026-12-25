@@ -32,6 +32,14 @@ async function picture(tabId) {
   return 'data:image/jpeg;base64,' + btoa(String.fromCharCode(...bytes));
 }
 
+// A whole site that ended or stopped while nobody was looking: a sign on the button. It goes when the screens have shown it.
+chrome.storage.session.onChanged.addListener(({site}) => {
+  if (!site) return;
+  const {phase, why} = site.newValue || {};
+  chrome.action.setBadgeText({text: phase === 'done' ? '✓' : phase === 'paused' && why ? '!' : ''});
+  if (phase) chrome.action.setBadgeBackgroundColor({color: phase === 'done' ? '#2f6f4f' : '#b3261e'});
+});
+
 const messages = {
   // Before a finished whole site is saved again: its pages wait to be opened once more. The list is the one of site/crawl.js.
   'ui.renew': async m => {
@@ -41,7 +49,14 @@ const messages = {
   },
   // A paused copy that the person calls finished.
   'ui.keep': async m => { const copy = await (await openStore()).copy(m.copy), left = await copy.clean({final: true}); await copy.update({state: 'done'}); return {left}; },
-  'ui.pictures': async m => { const store = await openStore(), out = {}; for (const id of m.copies) out[id] = await (await store.copy(id)).noted('ui', 'picture') || ''; return out; },
+  'ui.extras': async m => {
+    const store = await openStore(), out = {};
+    for (const id of m.copies) {
+      const copy = await store.copy(id), pages = (await copy.notes('site-page')).map(n => n.value.state), of = (...states) => pages.filter(s => states.includes(s)).length;
+      out[id] = {picture: await copy.noted('ui', 'picture') || '', waiting: of('todo', 'taken'), opened: of('done', 'failed'), set: await copy.noted('site', 'run') || null};
+    }
+    return out;
+  },
 };
 
 chrome.runtime.onMessage.addListener((m, sender, answer) => {
